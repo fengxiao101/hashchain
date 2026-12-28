@@ -2,10 +2,10 @@
 
 **A small, working blockchain with quantum-resistant signatures.**
 
-Most blockchains sign payments with elliptic curves, which a large enough quantum
-computer could break. hashchain signs them with **SLH-DSA**, a NIST standard built
-only from hash functions, and is designed around the much larger signatures that
-come with it.
+Most blockchains sign payments with elliptic curves. A large enough quantum
+computer could break those, and AI is now finding new ways to attack them too.
+hashchain uses **SLH-DSA** instead, a NIST standard built only from hash functions,
+and is designed around the much larger signatures that come with it.
 
 > [!WARNING]
 > This is for learning and testing. It has had no outside security audit.
@@ -31,11 +31,20 @@ come with it.
 In a blockchain, a signature is the only thing protecting your coins. Anyone who
 can forge yours can spend your money, and no bank can reverse it.
 
-**Quantum computers threaten this.** Elliptic curve signatures are safe because
-nobody can work out a private key from its public key. A quantum computer running
-Shor's algorithm could. No machine today is large enough, but the estimates are
-falling: in 2026, researchers estimated that [fewer than 500,000 physical
-qubits](https://arxiv.org/abs/2603.28846) could do it in minutes.
+Elliptic curve signatures are safe only while nobody can work out a private key
+from its public key. That is now under pressure from two sides:
+
+- **Quantum computers** could do it with Shor's algorithm. No machine today is large
+  enough, but the estimates are falling: in 2026, researchers estimated that [fewer
+  than 500,000 physical qubits](https://arxiv.org/abs/2603.28846) could do it in
+  minutes.
+- **AI** is speeding up the search for better attacks that run on ordinary computers.
+  In December 2026, a mostly AI-written paper claimed [a faster method against every
+  elliptic curve](https://hexagonmath.org/2612.02490v1). It is too slow to
+  threaten real keys today, and people have not fully checked it yet.
+
+Quantum computers have to be built, so there is some warning. A better attack found
+by AI could arrive with none.
 
 **Blockchains are especially exposed**, for two reasons:
 
@@ -45,28 +54,40 @@ qubits](https://arxiv.org/abs/2603.28846) could do it in minutes.
 - **Switching is slow.** A bank can update its own systems. On a blockchain, the
   network has to agree on new rules, and then every owner has to move their coins.
 
-Standards bodies are already moving. NIST plans to [deprecate elliptic curve
-signatures after 2030 and disallow them after
-2035](https://csrc.nist.gov/pubs/ir/8547/final). hashchain explores what a
-blockchain looks like if it starts with quantum-resistant signatures.
+That makes it risky to wait for a real break. NIST planned to [phase out elliptic
+curve signatures between 2030 and 2035](https://csrc.nist.gov/pubs/ir/8547/final),
+and after the recent AI results it said it would [move faster than
+that](https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security).
+hashchain explores what a blockchain looks like if it never depends on elliptic
+curves at all.
 
 ## Why hash-based signatures?
 
-There are several kinds of quantum-resistant signature. These were the main
-options:
+Resisting quantum computers is not enough. The replacement also has to hold up as AI
+gets better at finding flaws in math. These were the main options:
 
 | Option | Signature size | Why it was or was not chosen |
 | --- | --- | --- |
-| Lattices (ML-DSA) | 2,420 bytes | Smaller, and NIST's main choice, but relies on a newer math problem. |
+| Lattices (ML-DSA) | 2,420 bytes | Smaller, and NIST's main choice. But it relies on newer, highly structured math, where AI has already found [a theoretical quantum attack](https://github.com/anthropics/formal-math/tree/main/lattices) and [weakened a related signature, HAWK](https://www.anthropic.com/research/discovering-cryptographic-weaknesses). ML-DSA itself is not broken. |
 | Isogenies | Very small | A leading isogeny scheme, SIKE, was [broken in 2022](https://eprint.iacr.org/2022/975) in about ten minutes on one processor core. |
 | Older hash-based (XMSS) | About 2,500 bytes | The wallet must never use the same one-time key twice. Restoring an old backup could break that rule. |
 | **Hash-based (SLH-DSA)** | **7,856 bytes** | **Chosen.** Relies only on hash functions, and the wallet has nothing to keep track of. |
 
-The deciding reason was having **fewer things that can break**. A proof-of-work
-blockchain already depends on its hash function. With SLH-DSA, the signatures
-depend on that same function, SHA-256, so there is no second math problem to trust.
+The deciding reason was to **give attackers as little as possible to work with**:
+
+- **Less structure to exploit.** Attacks on elliptic curves and lattices, whether by
+  people, AI or quantum computers, use patterns in the math behind them. Hash
+  functions are designed to have as few patterns as possible.
+- **Fewer things that can break.** A proof-of-work blockchain already depends on its
+  hash function. With SLH-DSA, the signatures depend on that same function, SHA-256,
+  so there is no second math problem to trust.
+
 NIST standardized SLH-DSA for a similar reason: as a [backup in case ML-DSA proves
 vulnerable](https://www.nist.gov/news-events/news/2024/08/nist-releases-first-3-finalized-post-quantum-encryption-standards).
+
+This does not make hashchain AI-proof. Someone could still find a flaw in SHA-256 one
+day. So the rules can also be changed from a chosen block onward, for example to
+retire a broken kind of key, without starting a new chain.
 
 **The exact method** is SLH-DSA-SHA2-128s, defined in
 [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) and previously known as
