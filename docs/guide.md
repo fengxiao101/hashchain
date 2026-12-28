@@ -1,6 +1,5 @@
-# Straightchain: the full guide
+# hashchain: the full guide
 
-The program is called `hashchain`, the project's first name.
 For a short introduction, start with the [README](../README.md). Run every
 command here from the top folder of the project.
 

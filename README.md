@@ -1,11 +1,11 @@
-# Straightchain
+# hashchain
 
 **A small, working blockchain with quantum-resistant signatures.**
 
 Most blockchains sign payments with elliptic curves, which a large quantum
-computer could break. Straightchain uses signatures built from SHA-256 instead, the
+computer could break. hashchain uses signatures built from SHA-256 instead, the
 same hash function that Bitcoin uses for mining. No known quantum attack breaks
-them. The name comes from that: a chain with no curves.
+them.
 
 > [!WARNING]
 > This is for learning and testing. It has had no outside security audit.
@@ -53,8 +53,6 @@ You need **Python 3.10+** and **OpenSSL 3.5+**. It has been tested on macOS;
 Windows is not supported. Run every command from the project folder. If you get
 an error about OpenSSL, set `HASHCHAIN_OPENSSL` to the full path of the `openssl`
 program you want to use.
-
-The program itself is called `hashchain`, the project's first name.
 
 **1. Make two wallets.** Each command asks for a new password and prints an
 address.
@@ -118,7 +116,7 @@ python3 -m unittest discover -s tests -t .
 
 ## The hard parts
 
-These were the most difficult problems in building Straightchain, and how each one
+These were the most difficult problems in building hashchain, and how each one
 was solved.
 
 ### 1. Living with very large signatures
@@ -187,7 +185,7 @@ agree on it.
 ### 5. Keeping blocks fast as accounts grow
 
 Every block header includes a hash of all balances. Recalculating that from
-scratch gets slower with every new account. Straightchain keeps balances in a sparse
+scratch gets slower with every new account. hashchain keeps balances in a sparse
 Merkle tree, so it recalculates only the parts that changed.
 
 | Accounts | Recalculating everything | With the tree |
