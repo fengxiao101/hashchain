@@ -1,0 +1,2270 @@
+"""What a wallet knows, and how it sends.
+
+Three things live here:
+
+- `Nodes`: one or more nodes, none of them believed. Questions are answered
+  by whichever gives an answer that checks out; payments go to all of them.
+- `open_view`: which chain to go by, and who vouches for it (see light.py).
+  Nothing is signed, locked, revealed or given up on a chain that nobody
+  vouches for in this very run.
+- `Record` and `send`: what this key has sent and may still happen.
+
+**Every payment names the last block it may be mined in.** So each one ends
+in one of two ways, and the wallet can tell which from headers and proofs
+alone: it is mined, or it is dead. While neither is certain the wallet
+keeps it, gives it to nodes again, and numbers new payments around it.
+There is nothing to guess, and no node whose word is needed.
+"""
+
+import contextlib
+import copy
+import fcntl
+import json
+import os
+import hashlib
+import stat
+import subprocess
+import time
+import urllib.parse
+from dataclasses import dataclass, replace
+
+from . import files, pool, sig
+from .chain import (CLAIM, DEPOSIT, ISSUE, LOCK, MULTI_SUITE, ORDER, REFUND, TRADES, TRANSFER, WITHDRAW, ZERO_HASH,
+                    Block, Invalid, Params, Tx, address, escrow_key, parse_policy, pool_key, sign_tx, tx_root, verify_tx)
+from .encoding import DecodeError, H, Reader
+from .light import MAX_HEADERS_PER_REPLY, OUTDATED, Disagreement, LightClient, decode_header
+from .net import NotConnected, http_json
+from .state import share_key, token_balance_key
+
+STALE_INTERVALS = 30        # a chain whose newest block is older than this many intervals is stale
+LOOK_SECONDS = 300          # longest spent following nodes' headers in one command
+DEAD_DEPTH = 10             # blocks past its last one before an unmined payment is called dead
+EXPIRES_IN = 120            # blocks a payment has to be mined, unless told otherwise
+HIGH_FEE_FACTOR = 100       # a fee above this many times the least needs saying so
+CONGESTED_FACTOR = 20       # the most nodes' advice can raise the default fee above our own least
+AGREE_WITHIN = 12           # two nodes "agree" if they part no further below the tip than this
+LOOK_BACK = 100             # blocks before signing that are also searched (reorganisations)
+DATED_AHEAD = 12            # intervals by which a block's time may be ahead of the clock
+OTHERS_SECONDS = 5          # longest spent on other nodes, in all, once the user's own has answered
+OWN_TRIES = 3               # times a claim is given to the user's own node before others see its secret
+ROUND_SECONDS = 30          # longest one look at the chain may take while watching it
+SLOW = 2                    # a node that took longer than this is asked last from then on
+SMALLEST_PAYMENT = 7_988    # bytes of the smallest payment there can be
+SEARCH_SECONDS = 60         # longest spent looking through blocks for what used a number
+LOCK_WAIT = 30              # seconds one wallet run waits for another using the same key
+OFFER_AGAIN = 15            # seconds between giving nodes the payment again while waiting
+DRAFT_EXPIRES_IN = 2000     # blocks the owners of a shared account have to sign and send a draft
+OWN_SECONDS = 20            # longest spent, in all those times, on the user's own nodes
+FAR_DEPTH = 100             # blocks after which a mined payment is remembered without its signature
+MAX_RECORD = 256 * 1024 * 1024      # bytes of one account's record
+MAX_REMEMBERED = 64         # payments kept in one key's record
+
+
+class Stop(Exception):
+    """The command ends here. The text is for the user, and says what was
+    and was not done."""
+
+
+class SecretOut(Stop):
+    """A claim was signed and shown, and no node has said that it holds it.
+    An escrow can be settled only once, so giving it out again, as often as
+    it takes, is safe, and stopping is what loses the coin."""
+
+    def __init__(self, text: str, entry, known: set, refused: bool = False):
+        super().__init__(text)
+        self.entry, self.known, self.refused = entry, known, refused
+
+
+class NotShown(Stop):
+    """A claim was signed, but nobody is known to have it."""
+    until = 0.0                 # when trying again stops being wise
+
+
+class NumberTaken(Stop):
+    """Another payment with this one's number was mined."""
+
+
+class Shallow(Stop):
+    """Mined, but not yet as deep as was asked for."""
+
+
+class Refused(Stop):
+    """A claim given out again is not taken as it stands."""
+
+
+class Over(Stop):
+    """Nothing that is tried again can change this."""
+
+
+class Gone(Over):
+    """The escrow is not there. That may be because the block it was made in
+    was undone, and then it comes back."""
+
+    def __init__(self, text: str, height: int):
+        super().__init__(text)
+        self.height = height
+
+
+class Done(Stop):
+    """There is nothing left to do. The text says why."""
+
+
+def safe(value) -> str:
+    """Text from a node, made harmless to print: a hostile node must not be
+    able to move the cursor or forge lines of wallet output."""
+    text = value if isinstance(value, str) else repr(value)
+    return "".join(c if " " <= c <= "~" else "?" for c in text)[:200]
+
+
+def same_url(url: str) -> str:
+    """One spelling for one node."""
+    parts = urllib.parse.urlsplit(url if "//" in url else "http://" + url)
+    host = (parts.hostname or "").lower()
+    try:
+        port = parts.port or 80
+    except ValueError:
+        port = 0
+    if parts.scheme != "http" or not host or not port or parts.path.strip("/") or parts.query:
+        raise Stop(f"error: {safe(url)} is not a node's address (http://HOST:PORT)")
+    host = "127.0.0.1" if host == "localhost" else host
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
+
+
+def host_of(url: str) -> str:
+    """Who a node counts as when two are asked to agree: its host. (On this
+    machine itself, each port: those are the user's own.)"""
+    host = urllib.parse.urlsplit(url).hostname
+    return url if host.startswith("127.") else host
+
+
+# ---- nodes -----------------------------------------------------------------
+
+class Nodes:
+    own_said = None         # what the user's own nodes answered to the last offer, if clearly
+    own_reason = ""         # and if they refused, why
+    exposed = True          # whether some node has it now, or somebody else's was sent it
+    asked = False           # whether a node of the user's own was sent it and gave no answer
+
+    def __init__(self, urls: list, own: list = ()):
+        self.urls = list(dict.fromkeys(same_url(u) for u in urls))
+        self.own = [u for u in self.urls if u in own]
+        self._slow = set()
+        self.rested()
+
+    def rested(self) -> None:
+        """Other nodes may be waited for again, OTHERS_SECONDS in all."""
+        self._spare = OTHERS_SECONDS
+
+    def _in_turn(self) -> list:
+        """The user's own first, however slow they once were; then the quick
+        ones: a node that answers just inside the time limit would otherwise
+        cost that much again for every question."""
+        return sorted(self.urls, key=lambda u: (u not in self.own, u in self._slow))
+
+    def _http(self, method: str, url: str, path: str, payload=None, limit: float = None, connected=None):
+        began = time.time()
+        try:
+            return http_json(method, url + path, payload, limit=limit,
+                             **({} if connected is None else {"connected": connected})) if payload is not None else \
+                http_json(method, url + path, limit=limit)
+        finally:
+            (self._slow.add if time.time() - began > SLOW else self._slow.discard)(url)
+
+    def ask(self, path: str, limit: float = None) -> dict:
+        """The first plain answer any node gives. Its content is unchecked."""
+        problem = None
+        for url in self._in_turn():
+            try:
+                status, reply = self._http("GET", url, path, limit=limit)
+            except (OSError, ValueError) as error:
+                problem = problem or f"no answer ({safe(str(error))})"
+                continue
+            if status == 200:
+                return reply
+            problem = safe(reply.get("error", status))
+        raise Stop(f"error: node refused: {problem}")
+
+    def prove(self, client: LightClient, kind: str, key: bytes, confirmations: int, check):
+        """`check(proof)` of the first proof, from any node, that holds
+        against our own view of the chain. Anything else is ignored."""
+        block_hash = client.confirmed(confirmations).hash.hex()
+        problem = "no node answered"
+        for url in self._in_turn():
+            try:
+                status, reply = self._http("GET", url, f"/proof/{kind}/{key.hex()}/{block_hash}")
+                if status != 200:
+                    problem = f"node refused: {safe(reply.get('error', status))}"
+                    continue
+                return check(reply.get("proof"))
+            except (OSError, ValueError, Invalid) as error:
+                problem = safe(str(error))
+        raise Stop(f"error: no node gave a proof that holds: {problem}")
+
+    def account(self, client: LightClient, addr: bytes, confirmations: int = 0) -> tuple:
+        return self.prove(client, "account", addr, confirmations,
+                          lambda proof: client.balance(addr, proof, confirmations))
+
+    def entry(self, client: LightClient, key: bytes, confirmations: int = 0):
+        return self.prove(client, "entry", key, confirmations,
+                          lambda proof: client.entry(key, proof, confirmations))
+
+    def offer(self, tx: Tx, limit: float = None, showing=None, sending=None) -> tuple:
+        """Give a payment to every node. Returns (outcome, reason):
+        "taken", "held" (it was there already), "refused" by all that
+        answered, "unclear" if one that did not answer may have it, or
+        "away" if none was even reached. When it was taken but some node
+        refused, the reason says so. `own_said`, `exposed` and `asked` tell
+        more. `showing()` is called just before anybody but the user's own
+        nodes is asked, and `sending()` when such a one has answered the call
+        and is about to be sent it. Both may raise to prevent it.
+
+        The user's own nodes come first, and pass it on. A claim shows its
+        secret to whoever is asked, so a busy node of the user's own is
+        asked a few times before anybody else is."""
+        self.exposed = self.asked = False
+        self.own_said, self.own_reason = None, ""
+        if tx.kind == CLAIM and self.own:
+            end = time.time() + (OWN_SECONDS if limit is None else min(OWN_SECONDS, limit))
+            for attempt in range(OWN_TRIES):
+                if attempt:
+                    time.sleep(1)
+                answers = self._offer_to(self.own, tx, max(0.05, end - time.time()), {})
+                if {"taken", "held"} & set(answers) or time.time() >= end - 1:
+                    break
+        else:
+            answers = self._offer_to(self.own, tx, limit, {})
+        self.own_said = next((o for o in ("taken", "held", "refused") if o in answers), None)
+        self.own_reason = safe(answers.get("refused", ""))
+        others = [u for u in self._in_turn() if u not in self.own]
+        if others and showing is not None:
+            showing()
+        self._offer_to(others, tx, limit, answers, sending)
+        for outcome in ("taken", "held", "unclear", "refused", "away"):
+            if outcome in answers:
+                return outcome, safe(answers.get("refused", ""))
+        return "unclear", ""
+
+    def _offer_to(self, urls: list, tx: Tx, limit: float, answers: dict, sending=None) -> dict:
+        """Adds to `answers`: {"taken", "held", "unclear", "refused" or
+        "away": reason}."""
+        payload = {"tx": tx.encode().hex()}
+        for url in urls:
+            own = url in self.own
+            extra = not own and (self.own_said is not None or bool({"taken", "held"} & set(answers)))
+            if extra:                                   # no long waits for these, however many
+                if self._spare < 0.2:
+                    break
+                limit = self._spare if limit is None else min(limit, self._spare)
+            began, before, reached = time.time(), (self.exposed, self.asked), []
+
+            def connected():
+                """It has answered the call and is about to be sent it: from
+                here on it may have it, if this is interrupted at any moment.
+                (Not before: a call that nobody answers shows nothing.)"""
+                if sending is not None and not own:
+                    sending()
+                reached.append(url)
+                if own:
+                    self.asked = True
+                else:
+                    self.exposed = True
+            try:
+                status, reply = self._http("POST", url, "/tx", payload, limit=limit, connected=connected)
+                if status == 429 and tx.kind == CLAIM:
+                    status = 503            # too busy to look at it is not a no
+            except Stop:                        # from `sending`: it was not sent
+                self.exposed, self.asked = before
+                raise
+            except (NotConnected, ConnectionRefusedError):
+                self.exposed, self.asked = before
+                answers["away"] = ""
+                continue
+            except (OSError, ValueError) as error:
+                # (An address that cannot be one is never called.)
+                answers["away" if isinstance(error, ValueError) and not reached else "unclear"] = ""
+                continue
+            finally:
+                if extra:
+                    self._spare -= time.time() - began
+            if status == 200:
+                answers["taken"] = ""
+            elif status >= 500:
+                answers["unclear"] = ""
+            else:
+                reason = str(reply.get("error", status))
+                answers["held" if reason == pool.SAME else "refused"] = reason
+            if own:
+                self.asked = before[1]
+                # The user's own keeps nothing that it refuses, or is too
+                # busy or too broken to check.
+                self.exposed = before[0] or status == 200 or 400 <= status < 500 and reason == pool.SAME
+        return answers
+
+    def block(self, params: Params, header, limit: float = None) -> Block:
+        """A block of our own chain, from whichever node gives the right
+        one: it must match the header we already hold. Raises Stop if none
+        does. (Taking the first answer let one bad node hide a block that
+        an honest one, asked next, would have shown.)"""
+        deadline = None if limit is None else time.time() + limit
+        for url in self._in_turn():
+            left = None if deadline is None else deadline - time.time()
+            if left is not None and left <= 0:
+                break
+            try:
+                # Without the signatures, which we would not check: a
+                # fiftieth of the bytes. (Older nodes do not know of that.)
+                status, reply = (404, {}) if params.aggregation else \
+                    self._http("GET", url, f"/block/slim/{header.hash.hex()}", limit=left)
+                if status == 200:
+                    block = Block.read_slim(bytes.fromhex(reply["slim"]), params.max_txs)
+                else:
+                    left = None if deadline is None else max(0.05, deadline - time.time())
+                    status, reply = self._http("GET", url, f"/block/raw/{header.hash.hex()}", limit=left)
+                    if status != 200:
+                        continue
+                    block = Block.decode(bytes.fromhex(reply["block"]), params.max_txs, params.aggregation)
+                if block.hash == header.hash and tx_root(block.txs) == header.tx_root:
+                    return block
+            except (OSError, ValueError, KeyError, TypeError, Invalid):
+                continue
+        raise Stop(f"error: no node would show block {header.height}")
+
+    def headers_below(self, low: int, high: int, top: bytes, limit: float) -> dict:
+        """{height: header} for `low` to `high`, known to be of our chain
+        because they link up to `top`, the hash of the one at `high`."""
+        end = time.time() + limit
+        for url in self._in_turn():
+            left = end - time.time()
+            if left <= 0:
+                break
+            try:
+                status, reply = self._http("GET", url, f"/headers/from/{low}", limit=left)
+                batch = [decode_header(bytes.fromhex(h)) for h in reply["headers"]][:high - low + 1]
+                if status == 200 and len(batch) == high - low + 1 and batch[-1].hash == top \
+                        and all(h.height == low + i for i, h in enumerate(batch)) \
+                        and all(b.prev == a.hash for a, b in zip(batch, batch[1:])):
+                    return {h.height: h for h in batch}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+        raise Stop("error: no node would show the old blocks")
+
+    def fee_rates(self) -> tuple:
+        """(least, going rate) per 1,000 bytes: what the user's own nodes
+        say, or if none answers the highest that any names. Advice only; the
+        caller caps what it will act on. (To ask a stranger just before
+        signing would also tell them when.)"""
+        return self._rates(self.own) or self._rates(self.urls) or (0, 0)
+
+    def _rates(self, urls: list):
+        least, now, answered = 0, 0, False
+        for url in urls:
+            try:
+                status, reply = self._http("GET", url, "/fees", limit=5)
+            except (OSError, ValueError):
+                continue
+            a, b = reply.get("least"), reply.get("now")
+            if status == 200 and type(a) is int and type(b) is int and 0 <= a <= b < 2**50:
+                least, now, answered = max(least, a), max(now, b), True
+        return (least, now) if answered else None
+
+
+# ---- the wallet's own view of the chain -------------------------------------
+
+def home() -> str:
+    """The wallet's own folder. What is in it is believed (it says which
+    nodes are the user's), so nobody else may be able to write there."""
+    path = os.environ.get("HASHCHAIN_HOME") or os.path.join(os.path.expanduser("~"), ".hashchain")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    info = os.stat(path)
+    if info.st_uid != os.getuid():
+        raise Stop(f"error: {path} belongs to another user of this machine")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        os.chmod(path, 0o700)
+    return path
+
+
+def view_path(params: Params) -> str:
+    return os.path.join(home(), params.chain_id.hex()[:32] + ".view")
+
+
+def own_nodes(params: Params) -> list:
+    """The nodes the user has said are their own, for this network."""
+    try:
+        stored = json.loads(files.read(os.path.join(home(), "own-nodes.json"), 1 << 20))
+        return [same_url(u) for u in stored.get(params.chain_id.hex(), ()) if isinstance(u, str)]
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError, Stop):
+        return []
+
+
+def remember_own_nodes(params: Params, urls: list) -> None:
+    path = os.path.join(home(), "own-nodes.json")
+    try:
+        stored = json.loads(files.read(path, 1 << 20))
+        stored = stored if isinstance(stored, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        stored = {}
+    known = own_nodes(params)
+    if set(urls) <= set(known):
+        return                      # (said every time; a full disk must not matter then)
+    stored[params.chain_id.hex()] = known + [u for u in urls if u not in known]
+    try:
+        files.replace(path, json.dumps(stored).encode())
+    except OSError as error:
+        print(f"NOTE: cannot write {path} ({error.strerror}), so your own node is not remembered: name it "
+              f"again the next time")          # no reason to hold up a claim
+
+
+def forget_own_nodes(params: Params, urls: list) -> None:
+    path = os.path.join(home(), "own-nodes.json")
+    kept = [u for u in own_nodes(params) if u not in urls]
+    try:
+        stored = json.loads(files.read(path, 1 << 20))
+        stored[params.chain_id.hex()] = kept
+        files.replace(path, json.dumps(stored).encode())
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError) as error:
+        raise Stop(f"error: cannot change {path} ({safe(str(error))})") from None
+
+
+def open_view(params: Params, nodes: Nodes, own: list = (), allow_stale: bool = False,
+              client: LightClient = None, deadline: float = None, say=print) -> LightClient:
+    """The chain to go by, brought up to date from every node, and
+    `client.vouched`: whether anybody shows it whom the user has reason to
+    believe. Decided afresh each time; see light.py for why.
+
+    If one of the user's `own` nodes answers, its chain is the one, whatever
+    others show (with several of them, the one with the most work). Otherwise it is the heaviest shown or remembered, and it is
+    vouched for only as far as two nodes on different hosts show the same.
+    """
+    path = view_path(params)
+    deadline = time.time() + LOOK_SECONDS if deadline is None else deadline
+    if client is None:
+        client = LightClient.load(params, path) or LightClient(params)
+    client.beyond, client.told_newer = None, 0
+    before = copy.copy(client)
+
+    def reader(url, others_left=0):
+        # A node that stalls may use up only its own share of the time.
+        limit = time.time() + max(0.0, deadline - time.time()) / (others_left + 1)
+
+        def fetch(height):
+            left = limit - time.time()
+            if left <= 0:
+                raise TimeoutError("out of time following this node's headers")
+            status, reply = http_json("GET", f"{url}/headers/from/{height}", limit=left)
+            headers = reply.get("headers")
+            if status != 200 or not isinstance(headers, list) \
+                    or not all(isinstance(h, str) for h in headers):
+                raise Invalid("malformed header reply")
+            return [bytes.fromhex(h) for h in headers]
+        return fetch
+
+    def follow(client, url, others_left, is_own):
+        """`client` after looking at one node's chain (maybe a new one)."""
+        try:
+            client.sync(reader(url, others_left), whatever_its_work=is_own)
+            return client
+        except Disagreement:
+            other = LightClient.weigh(params, reader(url, others_left), client._clock, client.to_outweigh)
+            if is_own or other.total_work > client.total_work:
+                return other
+            client.heed(other)
+            return client
+
+    answered, problems, own_view, answered_at = [], [], None, time.time()
+    own = [u for u in own if u in nodes.urls]
+    order = own + [u for u in nodes.urls if u not in own]
+    for position, url in enumerate(order):
+        others = len(order) - 1 - position
+        try:
+            if url in own:                  # its chain, whatever is remembered or shown elsewhere
+                shown = follow(copy.copy(client), url, others, True)
+                if own_view is None or shown.total_work > own_view.total_work:
+                    own_view = shown
+                answered.append(url)
+                continue
+            if own_view is not None:        # others are only compared with it, and briefly
+                deadline = min(deadline, answered_at + OTHERS_SECONDS)
+                other = follow(copy.copy(own_view), url, others, False)
+                own_view.heed(other)
+                if other.total_work > own_view.total_work and other.height > own_view.height + 6:
+                    say(f"note: {url} shows a chain with more work than your own node's, "
+                        f"{other.height} blocks against {own_view.height}. Your node may be cut "
+                        f"off from the network, or that one may be lying.")
+                continue
+            client = follow(client, url, others, False)
+            answered.append(url)
+        except (OSError, ValueError, Invalid) as error:
+            problems.append(f"{url}: {safe(str(error))}")
+        finally:
+            answered_at = time.time() if url in own else answered_at
+    if own_view is not None:
+        client = own_view
+        if client.height == 0 and not allow_stale:
+            raise Stop("error: your own node has no blocks yet. Try again when it has caught up "
+                       "with its network." if client.unseen < CLOCK_SLOW else f"error: {SLOW_CLOCK}")
+    if not answered:
+        _save_view(client, path)            # keep what a long first look got through
+        raise Stop("error: no node gave a chain that holds: " + "; ".join(problems) + "."
+                   + (f" {START_IT}" if any("refused" in p for p in problems) else ""))
+    for problem in problems:
+        say(f"note: a node was not followed. {problem}")
+    client.vouched = "your own node" if own_view is not None else False
+    client.own_quiet = own if own_view is None else []
+    if own_view is not None:
+        client.told_newer = max((_says_newer(url) for url in own if url in answered), default=0)
+    if not client.vouched and len({host_of(u) for u in answered}) > 1:
+        height = _agreed(client, answered, reader)
+        if height is not None and client.height - height <= AGREE_WITHIN:
+            # Go by no more than both show: the blocks above may be one
+            # node's invention, and what is read is read at the tip.
+            if not client.newer and client.beyond:      # (what did not outweigh the whole of this chain does
+                client.beyond = *client.beyond[:2], 0   # not come to by looking at less of it)
+            client.cut(height)
+            client.vouched = "two nodes on different hosts"
+    if client.newer:
+        note_newer(client, say)
+    else:
+        note_clock(client.unseen, say)
+    if _parted_far_below(before, client):
+        say("WARNING: the chain this wallet knew has been replaced by another that splits off "
+            "far below its tip. Payments you saw mined may be undone.")
+    _save_view(client, path, client.vouched)
+    client.age = max(0, int(time.time()) - client.tip.timestamp)    # a little ahead is not "old"
+    # (Where others follow later rules nothing here is new, and nobody is kept
+    # from knowing it. That stops all but a claim whose secret is out: see
+    # need_vouched. This would stop that too, and lose the coin.)
+    if client.age > STALE_INTERVALS * params.block_seconds and not allow_stale and not client.newer:
+        raise Stop(f"error: the newest block shown is {client.age} seconds old. The node "
+                   f"may be withholding recent blocks, so nothing it shows can be relied on. "
+                   f"Try another node, or pass --allow-stale if the network is known to be idle.")
+    # Where the real chain has probably got to by now, block or no block
+    # shown: deadlines are judged by this, not by what a node lets us see.
+    client.read_at = answered_at
+    client.likely_height = likely_now(client, params)
+    return client
+
+
+def _says_newer(url: str) -> int:
+    """From which height others follow later rules, as a node of the user's
+    own says; 0 if from none, or if it does not answer."""
+    try:
+        height = http_json("GET", url + "/status", limit=5)[1].get("newer")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return height if type(height) is int and 0 < height < MANY_BLOCKS else 0
+
+
+def _save_view(client: LightClient, path: str, whatever_its_work=False) -> None:
+    """What is saved only shortens the next look. A full disk must not end a
+    claim whose secret is out."""
+    try:
+        client.save(path, whatever_its_work=whatever_its_work)
+    except OSError as error:
+        print(f"note: what was read of the chain could not be saved ({error.strerror})")
+
+
+def likely_now(client: LightClient, params: Params) -> int:
+    """Where the chain should be at this moment, however long ago it was read.
+
+    A block's time is its miner's word, and may be up to 12 intervals ahead:
+    a tip dated so would hide that newer blocks are kept back. So the two
+    before it are asked as well, and the clock since the chain was read. The
+    older ones count for no more than a false date could have hidden, or one
+    long pause would look like many blocks."""
+    now, spacing, height = int(time.time()), params.block_seconds, client.height
+
+    def since(moment) -> int:
+        return max(0, int(now - moment)) // spacing
+    tip = client.at(height).timestamp
+    best = max(getattr(client, "likely_height", 0), height + since(tip),
+               height + since(getattr(client, "read_at", now)), height + since(getattr(client, "silent_since", now)))
+    most = height + since(tip - DATED_AHEAD * spacing)
+    for back in (1, 2):
+        if height - back >= max(client.base, 1):
+            best = max(best, min(most, height - back + since(client.at(height - back).timestamp)))
+    return best
+
+
+def _parted_far_below(before: LightClient, now: LightClient) -> bool:
+    """Whether the chain we knew has been left at a point well below its
+    tip (an ordinary reorganisation changes only the last few blocks)."""
+    top, low = min(before.height, now.height), max(before.base, now.base)
+    height = top
+    while height >= low and before.hash_at(height) != now.hash_at(height):
+        height -= 1
+    return height < top and before.height - height > AGREE_WITHIN
+
+
+def _agreed(client: LightClient, urls: list, reader):
+    """The highest block of `client` that two nodes on different hosts show."""
+    window = 4 * AGREE_WITHIN
+    first = max(client.base, client.height - window)
+    ours = client.hashes[first - client.base:]
+    tops = {}                               # host -> how many of `ours` it shows, from the first on
+    for url in urls:
+        try:
+            shown = [decode_header(raw).hash for raw in reader(url)(first)[:window + 1]]
+        except (OSError, ValueError, Invalid, TypeError):       # DecodeError is a ValueError
+            continue
+        same = 0
+        while same < min(len(ours), len(shown)) and ours[same] == shown[same]:
+            same += 1
+        tops[host_of(url)] = max(same, tops.get(host_of(url), 0))
+    best = sorted(tops.values(), reverse=True)
+    return first + best[1] - 1 if len(best) > 1 and best[1] else None
+
+
+OFFLINE_HINT = (" (on a machine that is never online: sign with --chain-height and the height you read "
+                "on another screen)")
+
+START_IT = "Is the node running? Start it as before, with the same --data, and try again."
+
+FIRST_LOOK = ("NOT VOUCHED FOR: nobody this wallet has reason to believe shows this chain, and a "
+              "false one can be made in seconds. If you run a node, name it once with --trust-node "
+              "http://HOST:PORT (it is remembered). Otherwise name two nodes run by different "
+              "people, each with --node.")
+
+
+def need_vouched(client: LightClient, what: str, hint: str = None, out: bool = False) -> None:
+    """Stop unless there is reason to go by this chain. (`out`: a secret is
+    out already, and to stop now would lose what it opens.)"""
+    if client.newer and not out:
+        raise Stop(f"STOPPED: {what} rests on the chain that everybody goes by, and {OUTDATED.format(client.newer)}. "
+                   f"{(hint or 'Nothing was sent.').replace(FIRST_LOOK, '').strip()}")
+    if not client.vouched and getattr(client, "own_quiet", None):
+        raise Stop(f"STOPPED: {what} rests on the chain being the real one, and your own node "
+                   f"({', '.join(client.own_quiet)}) does not answer. "
+                   f"{(hint or 'Nothing was sent.').replace(FIRST_LOOK, '').strip()} {START_IT} "
+                   f"If it is yours no longer, --forget-node takes it off the list.")
+    if not client.vouched:
+        raise Stop(f"STOPPED: {what} rests on the chain being the real one. {hint or FIRST_LOOK}")
+
+
+# ---- what this key has sent --------------------------------------------------
+
+@dataclass
+class Entry:
+    """A payment this key signed.
+
+    waiting  it may still be mined, and nodes were last willing to take it
+    refused  every node that answered turned it down; it holds no number,
+             but it was signed and shown, so it could still turn up
+    replaced a later version with the same number was offered instead
+    lapsed   its last block has passed. A reorganisation of the last few
+             blocks could still bring it back, so it is remembered; but its
+             number may be used again at once, since only one payment per
+             number can ever be mined
+    unclear  its number has been used, and no node would show the blocks
+             that tell by what. Asked again every time, and never let go
+             of until answered
+    settled  it was seen in a block (`at`). Kept for EXPIRES_IN blocks after
+             that was found out or repeating it was last refused, so that a
+             command given again, or a script that keeps trying, is noticed
+    beaten   its number was used by another payment, in the block `at`. Until
+             that block is DEAD_DEPTH deep it may be undone, and this one
+             mined after all, so until then it is not called dead and
+             repeating it is refused
+    drafted  (shared accounts) written or signed here, never sent from here.
+             Whoever holds the draft may complete and send it, so it is
+             possible; but it holds no number
+    """
+    tx: Tx
+    state: str = "waiting"
+    since: int = 0              # height of the chain when it was signed (-1: not known)
+    rivals: tuple = ()          # ids of earlier versions with the same number (bumped, cancelled)
+    at: tuple = None            # (height, hash) of the block in which its number was used
+    asked: int = 0              # height when it was found settled, or repeating it last refused
+    read: tuple = None          # (low, high, hash of high, hash below low): blocks known not to
+                                # hold anything with its number
+    offered: bool = False       # given to nodes, as far as this run knows (not kept in the file)
+    swap: dict = None           # (locks drafted here) what it answers; {}: nothing. None: not drafted here
+
+
+OUT, MAYBE = "out", "maybe"     # what is known of a secret: see Record.known
+
+
+def _checksum(whole: dict) -> str:
+    """Against damage, not against people: whoever can write the file can
+    write this too."""
+    return hashlib.sha256(json.dumps(whole, sort_keys=True).encode()).hexdigest()
+
+
+STATES = ("waiting", "refused", "replaced", "lapsed", "unclear", "settled", "beaten", "drafted")
+
+
+class Record:
+    """The payments one account has sent: in a file beside the key, or for a
+    shared account in the wallet's own folder.
+
+    It holds only what was already shown to a network. It is still not
+    believed: an entry counts only if it decodes, is this sender's, and its
+    signature verifies. `with Record(...)` holds a lock, so two wallet runs
+    for one key take turns; otherwise both would use the same number.
+    """
+
+    def __init__(self, base: str, chain_id: bytes, sender: bytes, say=print, keep: int = None):
+        self.keep = keep or EXPIRES_IN      # blocks a settled payment is remembered
+        self.told = 0               # a height the user gave, good for this command only
+        self.path = base + ".sent"
+        self.chain_id, self.sender, self._say = chain_id, sender, say
+        self.entries, self._others = [], []
+        self.secrets = {}           # hash of a secret -> OUT or MAYBE, for good. The one place where it
+                                    # is known whether a claim may still be held back (see `out`)
+        self.seen = 0               # height of the last chain somebody vouched for
+
+    def __enter__(self):
+        try:
+            self._lock = files.open_ordinary(self.path + ".lock", os.O_WRONLY | os.O_CREAT)
+        except OSError as error:
+            raise Stop(f"error: cannot keep a record of payments at {self.path} "
+                       f"({error.strerror}). Nothing was sent.") from None
+        deadline, told = time.time() + LOCK_WAIT, False
+        while True:
+            try:
+                fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    os.close(self._lock)
+                    raise Stop("error: another wallet run for this key has not finished. "
+                               "Nothing was sent. Try again when it has.") from None
+                if not told:
+                    self._say("waiting for another wallet run for this key to finish...")
+                    told = True
+                time.sleep(0.2)
+        try:
+            self._load()
+        except BaseException:
+            os.close(self._lock)
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self._lock)
+
+    def _load(self) -> None:
+        """A record that cannot be read whole is not an empty one: what is
+        missing from it could be paid again."""
+        damaged = Stop(f"STOPPED: the record of payments sent, {self.path}, is damaged. Nothing was "
+                       f"sent. Something may still be waiting that this wallet no longer knows of. "
+                       f"Look at the balance; if you are sure nothing is, move that file away.")
+        try:
+            whole = json.loads(files.read(self.path, MAX_RECORD))
+            stored, self.seen = whole["sent"], int(whole.get("seen", 0))
+            if "sum" in whole and whole.pop("sum") != _checksum(whole):
+                raise damaged
+            secrets = whole.get("secrets", [])
+            before = not isinstance(secrets, dict)      # written before stage 15, when each claim had its own
+            self.secrets = {bytes.fromhex(h): OUT if before else secrets[h] for h in secrets}
+            if not set(self.secrets.values()) <= {OUT, MAYBE}:
+                raise damaged
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise damaged from None
+        if not isinstance(stored, list):
+            raise damaged
+        for item in stored:
+            try:
+                if item["state"] == "drafted" or item.get("unsigned"):
+                    r = Reader(bytes.fromhex(item["tx"]))
+                    tx = Tx.read(r, signed=False)
+                    r.done()
+                else:
+                    tx = Tx.decode(bytes.fromhex(item["tx"]))
+                at, read = item.get("at"), item.get("read")
+                entry = Entry(tx, item["state"] if item["state"] in STATES else "waiting",
+                              max(-1, int(item["since"])),
+                              tuple(bytes.fromhex(r) for r in item["rivals"][:64]),
+                              (int(at[0]), bytes.fromhex(at[1])) if at else None,
+                              int(item.get("asked", 0)),
+                              (int(read[0]), int(read[1]), bytes.fromhex(read[2]),
+                               bytes.fromhex(read[3])) if read else None, offered=True,
+                              swap=item.get("swap") if isinstance(item.get("swap"), dict) else None)
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError, DecodeError):
+                raise damaged from None
+            if tx.sender != self.sender:
+                continue                            # another key's: not ours to judge
+            if before and tx.kind == CLAIM and not self.out(tx.action):
+                # Where nothing was said it counts as out: held back, the
+                # coin would be lost if it was.
+                known = OUT if item.get("out") is not False else MAYBE if item.get("maybe") is True else None
+                self.learn(tx.action, known or self.known(tx.action))
+            if tx.chain_id != self.chain_id:
+                self._others.append(entry)
+            elif entry.state == "settled" or tx.suite == MULTI_SUITE and not tx.sig or verify_tx(tx):
+                # (A draft, or what was mined, can only make this wallet more
+                # careful; and there may be hundreds of the latter.)
+                self.entries.append(entry)
+            else:
+                raise damaged
+
+    def save(self) -> None:
+        # Nothing that may still be mined is ever dropped to save space:
+        # `room()` stops new payments first. Only finished ones make way.
+        def finished(e) -> bool:
+            return e.state == "settled" or e.state == "drafted" and bool(e.tx.expires) \
+                and e.tx.expires + DEAD_DEPTH < self.seen
+        live = [e for e in self.entries if not finished(e) or e.state == "settled"]
+        done = [e for e in self.entries if e.state != "settled" and finished(e)][-MAX_REMEMBERED:]
+        kept = self._others + done + live
+        # (What is settled is let go by age, in `settle`, never by number: a
+        # repeat of it would pay twice.)
+        for e in live:
+            if e.state == "settled" and e.tx.sig and e.at[0] + FAR_DEPTH < self.seen:
+                # Too deep to be undone, so never to be given out again. Its
+                # signatures are nearly all of its size, and a busy account
+                # has thousands of these.
+                e.tx, e.at = replace(e.tx, sig=b""), (e.at[0], b"")
+        whole = {"seen": self.seen, "secrets": {h.hex(): what for h, what in self.secrets.items()}, "sent": [
+            {"tx": (e.tx.encode() if e.tx.sig else e.tx.body()).hex(), "unsigned": not e.tx.sig,
+             "state": e.state, "since": e.since,
+             "rivals": [r.hex() for r in e.rivals],
+             "at": [e.at[0], e.at[1].hex()] if e.at else None, "asked": e.asked,
+             "read": [*e.read[:2], e.read[2].hex(), e.read[3].hex()] if e.read else None,
+             **({} if e.swap is None else {"swap": e.swap})}
+            for e in kept]}
+        text = json.dumps({**whole, "sum": _checksum(whole)}).encode()
+        if len(text) > MAX_RECORD:
+            raise Stop(f"STOPPED: the record of payments sent, {self.path}, would grow past what can "
+                       f"be read back. Nothing new was sent.")
+        files.replace(self.path, text)
+
+    def known(self, action: tuple) -> str:
+        """Of a claim's secret: OUT if anybody has it, or may (by this claim,
+        or by one of another escrow that the same secret opens); MAYBE if the
+        user's own node was sent it and has not answered; None if it has not
+        left this machine. Signed is not shown: until it is OUT, every check
+        that comes before showing a secret is made again each time."""
+        return self.secrets.get(hashlib.sha256(action[2]).digest()) if action[:1] == (CLAIM,) else None
+
+    def out(self, action: tuple) -> bool:
+        return self.known(action) == OUT
+
+    def learn(self, action: tuple, what: str) -> None:
+        """`what` as `known` gives it."""
+        hashed = hashlib.sha256(action[2]).digest()
+        if what is None:
+            self.secrets.pop(hashed, None)
+        else:
+            self.secrets[hashed] = what
+
+    def over(self, e: Entry) -> bool:
+        """Its time ended well before the last chain somebody vouched for:
+        whatever became of it, it cannot happen now."""
+        return bool(e.tx.expires) and e.tx.expires + DEAD_DEPTH < max(self.seen, self.told)
+
+    def room(self, whose: str = "this key", secret_out: bool = False) -> None:
+        """Stop, before anything is signed, if there is no place for more.
+        (Never for a claim whose secret is out, unless no node would take it.)"""
+        waiting = len(self.live())
+        if waiting >= pool.WINDOW:
+            raise Stop(f"STOPPED: {waiting} payments from {whose} are waiting to be mined, the most "
+                       f"a node takes. Nothing new was sent. Try again once some are mined.")
+        if not secret_out and sum(e.state not in ("settled", "unclear") and not self.over(e)
+                                  for e in self.entries) >= MAX_REMEMBERED:
+            shared = whose != "this key"
+            raise Stop(f"STOPPED: too many payments from {whose} were refused, replaced or signed and "
+                       f"could still turn up. Nothing new was signed or sent. They run out once their "
+                       f"last blocks have passed. Run '{'multisig-pending' if shared else 'pending'}', "
+                       f"which looks at the chain and shows them"
+                       + (OFFLINE_HINT if shared else "") + ".")
+
+    def settle(self, client: LightClient, count: int, find_used) -> tuple:
+        """Bring entries up to date with the sender's proven count. Returns
+        (dead, news): entries that now never can be mined, and
+        [(mined, height, others), ...] for numbers just found to have been
+        used, where `mined` is the version that was, or None if the number
+        went to a payment this record does not know.
+
+        Nothing is assumed: `find_used({number: lowest height it was signed
+        at})` looks through the blocks and returns {number: (id, height)}
+        for what it found, with id None if every block that any version
+        could be in was read and none was in them. (A cancelled payment may have won its race, and
+        another copy of this key may have used the number.) Numbers not
+        found stay open. And nothing is final before it is DEAD_DEPTH blocks
+        deep: a reorganisation of a block or two is ordinary, and brings
+        back what an undone block had beaten.
+        """
+        horizon, self.seen = client.height - DEAD_DEPTH, client.height
+        for e in self.entries:
+            if e.since < 0 and e.tx.nonce >= count:
+                e.since = client.height     # its number is unused so far: no block below holds it
+
+        def stands(at) -> bool:
+            # One below what we hold is looked up again: it may have been
+            # undone while nobody was looking. (No hash: it was already that
+            # deep when it was found.)
+            return at is not None and (not at[1] or (
+                client.base <= at[0] <= client.height and client.hash_at(at[0]) == at[1]))
+        for e in self.entries:
+            if e.state in ("settled", "beaten") and not stands(e.at):
+                e.state, e.at = "waiting" if e.state == "settled" else "replaced", None
+        freed = {}                          # numbers given back that several versions claim
+        for e in self.entries:
+            if e.state == "unclear" and e.tx.nonce >= count:
+                if e.tx.nonce in freed:
+                    freed[e.tx.nonce].state = "replaced"
+                e.state, freed[e.tx.nonce] = "waiting", e
+        open_numbers = {}
+        for e in self.entries:
+            if e.at is None and e.tx.nonce < count:
+                open_numbers[e.tx.nonce] = min(e.since, open_numbers.get(e.tx.nonce, e.since))
+        news, used = [], find_used(open_numbers) if open_numbers else {}
+        for number in sorted(open_numbers):
+            versions = [e for e in self.entries if e.tx.nonce == number]
+            if number not in used:
+                for e in versions:
+                    e.state = "unclear"
+                continue
+            txid, height = used[number]
+            for e in versions:
+                e.state = "settled" if e.tx.txid == txid else "beaten"      # (txid may be None)
+                if e.state == "settled" and e.tx.kind == CLAIM:
+                    self.learn(e.tx.action, OUT)            # there for all to read
+                e.at = (height, client.hash_at(height) if height >= client.base else b"")
+                e.asked = client.height     # known from now on, however long ago it was
+            news.append((next((e for e in versions if e.state == "settled"), None),
+                         height if txid else None,
+                         [e for e in versions if e.state == "beaten"]))
+        dead, kept = [], []
+        for e in self.entries:
+            past = bool(e.tx.expires) and e.tx.expires < horizon
+            if e.state == "waiting" and e.tx.expires and e.tx.expires <= client.height:
+                e.state = "lapsed"
+            if e.state == "beaten" and (past or e.at[0] <= horizon and e.tx.kind != CLAIM):
+                # (That a claim's secret is out is remembered to its deadline.)
+                dead.append(e)
+            elif e.state == "lapsed" and past:
+                dead.append(e)
+            elif e.state == "settled":
+                if any(e is mined for mined, _, _ in news) or \
+                        max(e.at[0], e.asked) + self.keep >= client.height:
+                    kept.append(e)
+            elif e.state == "unclear" or not past:
+                kept.append(e)
+        self.entries = kept
+        return dead, news
+
+    def live(self) -> list:
+        """What may still be mined and nodes were last willing to take, by number."""
+        return sorted((e for e in self.entries if e.state == "waiting"), key=lambda e: e.tx.nonce)
+
+    def twins(self, outputs: tuple, action: tuple, number: int, but: bytes = None) -> list:
+        """Entries that pay exactly this under another number, so that both
+        could be mined. (One that holds no number and had this very one is
+        no danger: only one payment per number can ever be mined. A replaced
+        one counts: it may still win. `but` is the payment itself.)"""
+        if action[:1] in ((CLAIM,), (REFUND,)):
+            return []                       # an escrow is settled once, whatever is sent
+        def deed(outs, act):
+            # In whatever order or parts the same people get the same. And a
+            # lock's deadline is counted from the newest block, so typing the
+            # same command a block later gives another one. So does the
+            # least that a trade takes: it is reckoned from the price now.
+            each = {}
+            for to, amount in outs:
+                each[to] = each.get(to, 0) + amount
+            return each, act[:{LOCK: 5, ORDER: 4, DEPOSIT: 2, WITHDRAW: 3}.get(act[0])] if act else act
+
+        def near(act):
+            # A deposit offers what fits the price now, so its amounts move
+            # with the price. Those of about the same size are taken for one.
+            return action[:1] != (DEPOSIT,) or all(abs(a - b) * 10 <= max(a, b) for a, b in zip(act[2:4], action[2:4]))
+        return [e for e in self.entries if deed(e.tx.outputs, e.tx.action) == deed(outputs, action)
+                and near(e.tx.action)
+                and e.tx.txid != but
+                and not (e.state in ("refused", "lapsed", "drafted") and e.tx.nonce == number)]
+
+    def next_number(self, count: int) -> int:
+        """The lowest number no live payment holds. (Not always one past the
+        last: if one in the middle died, its number must be used, or nothing
+        after it could ever be mined.)"""
+        taken = {e.tx.nonce for e in self.live()}
+        while count in taken:
+            count += 1
+        return count
+
+    def put(self, entry: Entry) -> list:
+        """Add an entry. A waiting one with the same number is now replaced
+        (and still remembered: it was shown, and may yet win the race).
+        Returns those."""
+        put_aside = [e for e in self.entries if e.state == "waiting" and e.tx.nonce == entry.tx.nonce]
+        for e in put_aside:
+            e.state = "replaced"
+        self.entries.append(entry)
+        return put_aside
+
+
+# ---- what became of a number ---------------------------------------------------
+
+class Search:
+    """Finds what used a number, by reading blocks from the newest down. How
+    far it got is kept with the entries (`Entry.read`), so a search too long
+    for one command is finished by later ones."""
+
+    def __init__(self, nodes: Nodes, params: Params, client: LightClient, sender: bytes):
+        self.nodes, self.params, self.client, self.sender = nodes, params, client, sender
+        self.end = time.time() + SEARCH_SECONDS
+        self._ours = {}             # height -> [(number, id)] of this sender's payments there
+        self._old = {}              # height -> header, below what `client` holds
+
+    def _header(self, height: int, expected: bytes):
+        """The header at `height`. `expected`: its hash, if already known."""
+        client = self.client
+        if height >= client.base:
+            return client.at(height)
+        while height not in self._old:
+            if expected is not None:
+                high, top = height, expected
+            else:                   # down from the lowest one that links up to what we hold
+                high = min((h for h in self._linked), default=client.base) - 1
+                top = (self._old[high + 1] if high + 1 in self._old else client.headers[0]).prev
+            low = max(1, high - MAX_HEADERS_PER_REPLY + 1)
+            batch = self.nodes.headers_below(low, high, top, self.end - time.time())
+            self._old.update(batch)
+            if expected is None:
+                self._linked.update(batch)
+        return self._old[height]
+
+    @property
+    def _linked(self) -> set:
+        return self.__dict__.setdefault("_links", set())
+
+    def _in_block(self, header) -> list:
+        if header.height not in self._ours:
+            block = self.nodes.block(self.params, header, self.end - time.time())
+            self._ours[header.height] = [(t.nonce, t.txid) for t in block.txs if t.sender == self.sender]
+        return self._ours[header.height]
+
+    def what_used(self, entries: list):
+        """(id, height) of the payment that used these versions' number; or
+        (None, our height) if every block that any of them could be in was
+        read, in this run or before, and none has it; or None: not known."""
+        client, number = self.client, entries[0].tx.nonce
+        final = client.height - DEAD_DEPTH          # what was read above this is read again
+        high = max(min(e.tx.expires or client.height, client.height) for e in entries)
+        low = 1 if any(e.since < 0 for e in entries) else max(1, min(e.since for e in entries) - LOOK_BACK)
+        done = next((e.read for e in entries if e.read), None)
+        if done and client.base <= done[1] and (done[1] > client.height
+                                                or client.hash_at(done[1]) != done[2]):
+            done = None                             # it was undone
+        height, expected, whole, top = high, None, True, None
+        while height >= low:
+            if done and height <= done[1]:          # joined to what was read before
+                if top is None:
+                    top = done[1], done[2]
+                height, expected, done = done[0] - 1, done[3], None
+                continue
+            try:
+                header = self._header(height, expected)
+            except Stop:
+                whole = False
+                break
+            try:
+                hit = next((txid for n, txid in self._in_block(header) if n == number), None)
+                if hit is not None:
+                    return hit, height
+            except Stop:                            # nobody would show this one: look on, but it
+                whole = False                       # may be there, so nothing below it counts
+                if time.time() > self.end:
+                    break
+            if whole and height <= final:
+                top = top or (height, header.hash)
+                for e in entries:
+                    e.read = height, *top, header.prev
+            height, expected = height - 1, header.prev
+        return (None, client.height) if whole else None
+
+
+# ---- fees --------------------------------------------------------------------
+
+def tx_size(tx: Tx, sig_len: int) -> int:
+    return len(tx.body()) + sig_len + 1
+
+
+def choose_fee(size: int, given: int, rates: tuple, floor_rate: int, allow_high: bool, say) -> int:
+    """The fee to pay. Unless given one: what nodes say it takes to be mined
+    next, but never more than a set multiple of the least on their word."""
+    own_least = -(-size * floor_rate // 1000)
+    most = own_least * CONGESTED_FACTOR         # nodes' words alone never take us past this
+    least = min(max(own_least, -(-size * rates[0] // 1000)), max(most, own_least))
+    if given is None:
+        going = -(-size * rates[1] // 1000)
+        if going > most:
+            say(f"the network is busy: a node says {going} would be needed to be mined next. "
+                f"Paying {most}; use --fee to offer more.")
+        return max(least, min(going, most))
+    if given > HIGH_FEE_FACTOR * max(own_least, 1) and not allow_high:
+        raise Stop(f"error: a fee of {given} is more than {HIGH_FEE_FACTOR} times the usual "
+                   f"minimum ({own_least}). Pass --allow-high-fee if you mean it. Nothing was sent.")
+    return given
+
+
+def coin_needed(tx: Tx, params: Params) -> int:
+    """Coin a payment takes from its sender (storage costs that depend on
+    the state are left out: the node will say)."""
+    need = tx.fee + (sum(a for _, a in tx.outputs) if tx.kind is None else 0)
+    if tx.kind == LOCK:
+        need += params.entry_cost + (tx.action[2] if tx.action[1] == ZERO_HASH else 0)
+    if tx.kind == ISSUE:
+        need += 2 * params.entry_cost
+    if tx.kind == DEPOSIT or tx.kind == ORDER and tx.action[2]:
+        need += tx.action[2 if tx.kind == DEPOSIT else 3]
+    return need
+
+
+# ---- sending -------------------------------------------------------------------
+
+class Account:
+    """An address, and what is on record about its payments. (`Sender` is one
+    held by a single key, `Shared` one that needs several signatures.)"""
+    whose = "this key"
+    another = "Is another copy of this key in use?"
+    count = None                # numbers used, as of the last look at the chain
+    keep = None                 # blocks a settled payment is remembered (None: the usual)
+
+    def record(self) -> Record:
+        return Record(self.record_base, self.params.chain_id, self.address, self.say, self.keep)
+
+    def _believed_view(self, what: str, out: bool = False) -> LightClient:
+        try:
+            client = self.view()
+        except Stop as stop:
+            raise Stop(f"{stop} Nothing was sent.") from None
+        need_vouched(client, what, f"Nothing was sent. {FIRST_LOOK}", out=out)
+        self._note_retiring(client)
+        return client
+
+    def suites(self) -> set:
+        """The kinds of signatures that open this account."""
+        return {suite for suite, _ in parse_policy(self.policy)[1]} if self.suite == MULTI_SUITE else {self.suite}
+
+    def _note_retiring(self, client: LightClient) -> None:
+        """A kind of signature that is given up takes with it whatever its
+        keys still hold on that day."""
+        kinds = self.suites()
+        height = self.params.retiring(kinds)
+        if height is None:
+            return
+        left = height - 1 - client.height
+        some = "" if len(kinds) == 1 else " (at least one of those of this account)"
+        self.say(f"WARNING: from block {height} on, keys of this kind{some} no longer count"
+                 + (f": {left} blocks from now, about {left * self.params.block_seconds // 86_400} days. Move what "
+                    f"this one holds, tokens and shares too, to an address of another kind before then."
+                    if left > 0 else ". No block takes a payment signed with one any more."))
+
+    def _settle(self, record: Record, client: LightClient) -> tuple:
+        balance, count = self.nodes.account(client, self.address)
+        self.count = count
+        search = Search(self.nodes, self.params, client, self.address)
+        dead, news = record.settle(client, count, lambda numbers: {
+            n: hit for n in sorted(numbers) if (hit := search.what_used(
+                [e for e in record.entries if e.tx.nonce == n])) is not None})
+        for mined, height, others in news:
+            if height is None:
+                for e in others:
+                    self.say(f"payment number {e.tx.nonce} (id {e.tx.txid.hex()[:16]}...) was beaten: "
+                             f"another payment from {self.whose} has used that number, and this one is "
+                             f"in none of the blocks it could be in. It was: "
+                             f"{describe(e.tx, self.address)}")
+                continue
+            deep = client.height - height + 1
+            if mined is not None:
+                self.say(f"payment number {mined.tx.nonce} (id {mined.tx.txid.hex()[:16]}...) is "
+                         f"settled: it was mined in block {height}, {deep} deep"
+                         + (f" ({len(others)} other version(s) of it lost)" if others else "")
+                         + f": {describe(mined.tx, self.address)}")
+                continue
+            for e in others:
+                self.say(f"payment number {e.tx.nonce} (id {e.tx.txid.hex()[:16]}...) was beaten: "
+                         f"block {height}, {deep} deep, holds a different payment from {self.whose} with "
+                         f"that number. {self.another} It was: "
+                         f"{describe(e.tx, self.address)}")
+        self._drop_settled_escrows(record, client, count)
+        unclear = sorted({e.tx.nonce for e in record.entries if e.state == "unclear"})
+        if unclear:
+            self.say(f"it is NOT KNOWN what became of payment number(s) "
+                     f"{', '.join(map(str, unclear))}: the numbers are used, and the blocks that tell "
+                     f"by what have not all been read" + self._how_far(record) +
+                     ". Each command reads on from there. Do not pay them again yet.")
+        for e in dead:
+            why = f"was not mined by its last block, {e.tx.expires}," if e.state == "lapsed" else \
+                "was beaten by another payment with its number"
+            self.say(f"payment number {e.tx.nonce} (id {e.tx.txid.hex()[:16]}..., "
+                     f"{describe(e.tx, self.address)}) {why} and now never can be mined. It is "
+                     f"forgotten" + ("." if e.tx.kind == CLAIM else "; send it again if it is still wanted."))
+        return balance, count
+
+    @staticmethod
+    def _how_far(record: Record) -> str:
+        reads = [e.read for e in record.entries if e.state == "unclear" and e.read]
+        return f" (so far blocks {min(r[0] for r in reads)} to {max(r[1] for r in reads)})" if reads else ""
+
+    def _drop_settled_escrows(self, record: Record, client: LightClient, count: int) -> None:
+        """Anyone may settle an escrow; the coin goes where it should all
+        the same. But then our own claim can never be mined, though its
+        number is unused. Left waiting it would block every later payment
+        until the deadline, for the price of one small fee.
+
+        An escrow that is not there may also have been UNDONE, with the
+        block it was made in, and come back. Then a claim whose secret is
+        out must go out again at once."""
+        for e in list(record.entries):
+            if e.tx.kind not in (CLAIM, REFUND) or e.tx.nonce < count \
+                    or e.state not in ("waiting", "refused") or (e.state, e.tx.kind) == ("refused", REFUND):
+                continue
+            there = self.nodes.entry(client, escrow_key(e.tx.action[1])) is not None
+            label = f"payment number {e.tx.nonce} (id {e.tx.txid.hex()[:16]}..., " \
+                    f"{describe(e.tx, self.address)})"
+            if not there and e.state == "waiting":
+                e.state = "refused"             # remembered: it may come back
+                self.say(f"{label} cannot be mined now: that escrow is gone. Either somebody else "
+                         f"settled it, and what it held went where its rules say; or the block it "
+                         f"was made in was undone, and it may be made again. Look at the balance. "
+                         f"The number is free again.")
+            elif there and e.state == "refused":
+                if any(o.tx.nonce == e.tx.nonce for o in record.live()):
+                    self.say(f"NOTE: the escrow of {label} is there again, but its number has been "
+                             f"given to another payment. ITS SECRET IS OUT: claim it again now.")
+                else:
+                    e.state = "waiting"
+                    self.say(f"the escrow of {label} is there again, so it is offered again")
+
+    def _refuse_twin(self, record: Record, outputs: tuple, action: tuple, number: int,
+                     but: bytes = None, twins: list = None) -> None:
+        twins = record.twins(outputs, action, number, but) if twins is None else twins
+        if not twins:
+            return
+        for e in twins:
+            if e.state == "settled":
+                e.asked = record.seen       # whoever keeps repeating it must keep being told
+        e = min(twins, key=lambda e: e.state == "settled")      # first what may still happen
+        record.save()
+        until = f", possible up to block {e.tx.expires}" if e.tx.expires else ""
+        raise Stop(
+            f"STOPPED: {'a deposit of about this size' if e.tx.kind == DEPOSIT else 'this exact payment'} is "
+            f"already on record: number {e.tx.nonce}, "
+            + ("and it was mined, or may have been" if e.state in ("settled", "unclear") else
+               "replaced or cancelled but still possible" if e.state == "replaced" else
+               f"beaten by another version or payment by block {e.at[0]}, though until that is "
+               f"{DEAD_DEPTH} blocks deep it could be undone" if e.state == "beaten" else
+               "expired, though for a few more blocks a reorganisation could bring it back"
+               if e.state == "lapsed" else
+               f"drafted or signed here, and whoever has the draft may send it{until}"
+               if e.state == "drafted" else f"not mined yet{until}")
+            + ". Sending another could pay twice. Nothing new was sent. "
+            + ("" if self.suite == MULTI_SUITE else
+               "To pay more for one still waiting use 'bump'; ")
+            + "pass --again only if a second identical payment is really intended."
+            + (f" If you know that the first is long over, let this wallet see it: run "
+               f"'multisig-pending' with a node{OFFLINE_HINT}." if e.state == "drafted" else ""))
+
+    def _offer_waiting(self, record: Record, below: int = None) -> None:
+        """Give nodes every payment that may still be mined. If one is
+        turned down, stop: a later one could not be mined before it."""
+        free = self.count
+        for e in record.live():
+            if below is not None and e.tx.nonce >= below:
+                break
+            if not e.tx.sig:
+                continue                    # seen mined once, but only its draft is held here
+            if e.tx.kind == CLAIM and not record.out(e.tx.action):
+                raise Stop(f"STOPPED: the claim of escrow {e.tx.action[1].hex()} was signed as payment "
+                           f"number {e.tx.nonce}, but no node is known to have it: its secret is still "
+                           f"yours. Giving it out is for 'claim' to do, which first checks that there "
+                           f"is time. Run that claim again, or 'cancel {e.tx.nonce}'. Nothing was sent.")
+            outcome, reason = self.nodes.offer(e.tx)
+            label = f"payment number {e.tx.nonce} (id {e.tx.txid.hex()[:16]}...)"
+            if outcome == "held":
+                self.say(f"{label}, sent earlier, is still waiting to be mined")
+            elif outcome == "taken":
+                self.say(f"{label}, sent earlier, is not mined yet; the node did not have it "
+                         f"and has been given it")
+            elif outcome == "refused" and pool.GAP in reason and free is not None and e.tx.nonce > free:
+                raise Stop(f"STOPPED: number {free} stands empty: what had it is dead, or no node would "
+                           f"take it. {label} and any later one can only be mined once it is used. The "
+                           f"next payment sent takes it (one coin to yourself will do). Nothing was sent.")
+            else:
+                raise Stop(
+                    f"STOPPED: {label} was sent earlier, is not mined, and "
+                    + ("the node will not take it now: " + reason if outcome == "refused"
+                       else "no node gave a clear answer about it")
+                    + f". Nothing new was sent, because it would have to wait behind it. "
+                    + (f"It can be mined up to block {e.tx.expires} (the chain is at "
+                       f"{record.height}); after that this wallet moves on by itself. "
+                       if e.tx.expires else "")
+                    + "To settle it sooner: another node, or 'bump' to pay more, or 'cancel'.")
+            if free is not None:
+                free = max(free, e.tx.nonce + 1)
+
+    def waiting(self) -> tuple:
+        """(entries that may still be mined, client). What is finished is
+        forgotten only on a chain somebody vouches for."""
+        with self.record() as record:
+            client = self.view()
+            if client.vouched:
+                self._settle(record, client)
+                record.save()
+            return [e for e in record.entries if e.state != "settled"], client
+
+
+@dataclass
+class Sender(Account):
+    """A key, and everything needed to send from it."""
+    keyfile: str
+    passphrase: str
+    params: Params
+    nodes: Nodes
+    view: object                # () or (client,) or (client, deadline) -> LightClient, up to date
+    floor_rate: int
+    say: object = print
+
+    def __post_init__(self):
+        self.suite, self.pubkey = sig.public_key(self.keyfile, self.passphrase)
+        self.address = address(self.suite, self.pubkey)
+        # One key, one record, whatever name the file is reached by.
+        self.record_base = os.path.realpath(self.keyfile)
+        folder, name = os.path.split(os.path.abspath(self.keyfile))
+        beside = os.path.join(os.path.realpath(folder), name)
+        if beside != self.record_base and os.path.lexists(beside + ".sent"):
+            raise Stop(f"STOPPED: there is a record of payments beside the link {self.keyfile}, and the "
+                       f"record of this key belongs beside {self.record_base}. Nothing was sent. If "
+                       f"there is none there yet, move it there. If there is, what is in the other may "
+                       f"still be waiting: remove that one only once its last blocks have passed.")
+
+    def _sign(self, number: int, outputs: tuple, action: tuple, fee: int, expires: int) -> Tx:
+        if action[:1] == (LOCK,):
+            # No block can take a lock from its deadline on. Left to expire
+            # later than that, it would be waited behind for nothing.
+            expires = min(expires, action[5] - 1)
+        return sign_tx(Tx(self.params.chain_id, self.suite, self.pubkey, number, fee, outputs, b"",
+                          action, expires), self.keyfile, self.passphrase)
+
+    def size_of(self, outputs: tuple, action: tuple) -> int:
+        return tx_size(Tx(self.params.chain_id, self.suite, self.pubkey, 0, 0, outputs, b"", action),
+                       sig.SUITES[self.suite].sig_len)
+
+    def fee_for(self, outputs, action, given, allow_high) -> int:
+        return choose_fee(self.size_of(outputs, action), given, self.nodes.fee_rates(),
+                          self.floor_rate, allow_high, self.say)
+
+    def send(self, outputs=(), action=(), fee: int = None, allow_high_fee: bool = False,
+             expires_in: int = EXPIRES_IN, expires: int = None, again: bool = False,
+             income: int = 0, burn: int = 0, before_signing=None, regardless: bool = False):
+        """Sign and send. Returns (entry, blocks known at sending).
+
+        `before_signing(client, number waiting, rivals)` runs last, after
+        everything that can take time and before anything is signed. (Rivals:
+        see `_rivals`.) What it returns, if anything, is called once more
+        just before a claim's secret is first shown to a stranger.
+
+        `regardless`: go on where others follow later rules (the user says
+        that the secret is out already, by somebody else's claim).
+
+        A claim or refund that is already on its way is given out again and
+        returned, not made twice.
+        """
+        outputs, action = tuple(outputs), tuple(action)
+        settles = action[:1] in ((CLAIM,), (REFUND,))
+        with self.record() as record:
+            # The chain is read AFTER the lock is held: another run may have
+            # had payments mined while this one waited.
+            client = self._believed_view("sending", out=regardless or record.out(action))
+            balance, count = self._settle(record, client)
+            record.height = client.height
+            on_its_way = next((e for e in record.live() if settles and e.tx.action == action), None)
+            secret_out = record.out(action)
+            number = self._way_through(record, count, on_its_way) if secret_out \
+                else record.next_number(count)
+            if on_its_way is not None and number >= on_its_way.tx.nonce:
+                if not secret_out:
+                    self._offer_waiting(record, below=on_its_way.tx.nonce)
+                still = None
+                if not secret_out and before_signing is not None:
+                    before = sum(e.tx.nonce < on_its_way.tx.nonce for e in record.live())
+                    still = before_signing(client, before, self._rivals(record, on_its_way.tx.nonce, client))
+                self.say(f"already on its way as payment number {on_its_way.tx.nonce}; giving it to the "
+                         f"nodes again")
+                known = set(client.hashes)
+                self._offer_one(record, on_its_way, None, known, still)
+                return on_its_way, known
+            record.room(secret_out=secret_out)
+            if not secret_out:
+                self._offer_waiting(record, below=number)
+            if not again:
+                self._refuse_twin(record, outputs, action, number)
+            if not settles and any(
+                    e.tx.kind in (CLAIM, REFUND) and e.tx.nonce < number for e in record.live()):
+                record.save()
+                raise Stop("STOPPED: a claim or refund from this key is waiting to be mined, and "
+                           "nodes take nothing else behind one. Nothing new was sent. Try again "
+                           "after the next block or two.")
+            fee = self.fee_for(outputs, action, fee, allow_high_fee)
+            draft = Tx(self.params.chain_id, self.suite, self.pubkey, number, fee, outputs, b"", action)
+            waiting = [e for e in record.live() if e.tx.nonce < number]
+            need = coin_needed(draft, self.params) + burn
+            held = sum(coin_needed(e.tx, self.params) for e in waiting)
+            if need + held > balance + income:
+                record.save()
+                paid = coin_needed(draft, self.params) - fee
+                raise Stop(f"error: insufficient balance: this needs {need} ({paid} and a fee of {fee}"
+                           + (f", and {burn} for storage" if burn else "") + ")"
+                           + (f", and payments still waiting need {held}" if held else "")
+                           + f", but the account holds {balance}. Nothing was sent.")
+            if not settles:
+                self._refuse_lacking(record, client, outputs, action, waiting)
+            still = None
+            if before_signing is not None:
+                still = before_signing(client, len(waiting), self._rivals(record, number, client))
+            last = expires if expires is not None else client.height + expires_in
+            tx = self._sign(number, outputs, action, fee, last)
+            for e in record.entries:
+                if e.state in ("refused", "lapsed") and e.tx.nonce == number:
+                    self.say(f"note: an earlier payment with this number, "
+                             f"{'refused then' if e.state == 'refused' else 'now expired'}, was signed "
+                             f"and shown to a node (id {e.tx.txid.hex()[:16]}...). Only one of the "
+                             f"two can ever be mined.")
+            entry = Entry(tx, since=client.height)
+            known = set(client.hashes)
+            self._put_and_offer(record, entry, None, known, still)
+        return entry, known
+
+    def _refuse_lacking(self, record, client, outputs: tuple, action: tuple, waiting: list) -> None:
+        """Stop before anything is signed if the chain is known not to take
+        this: a payment that a node has seen and refused could still turn up,
+        and that is hard to explain to anybody. What cannot be looked up is
+        left for the node to say."""
+        if any(e.tx.kind in (ISSUE, CLAIM, REFUND) for e in waiting):
+            return                      # what those bring counts already, and is not looked up here
+        try:
+            why = self._lacks(client, outputs, action, waiting)
+        except (Stop, OSError):
+            return
+        if why:
+            record.save()
+            raise Stop(f"error: {why}. Nothing was sent.")
+
+    def _lacks(self, client, outputs: tuple, action: tuple, waiting: list) -> str:
+        def leaves(outputs, action):
+            """{what of: how much} that leaves the account, but for coin."""
+            kind = action[0] if action else None
+            if kind == TRANSFER:
+                return {("t", action[1]): sum(a for to, a in outputs if to != self.address)}
+            if kind == LOCK and action[1] != ZERO_HASH:
+                return {("t", action[1]): action[2]}
+            if kind == ORDER and not action[2]:
+                return {("t", action[1]): action[3]}
+            if kind == DEPOSIT:
+                return {("t", action[1]): action[3]}
+            return {("s", action[1]): action[2]} if kind == WITHDRAW else {}
+        for (sort, token), amount in leaves(outputs, action).items():
+            what = "of that token" if sort == "t" else "shares of that pool"
+            key = token_balance_key if sort == "t" else share_key
+            held = self.nodes.entry(client, key(token, self.address)) or 0
+            before = sum(leaves(e.tx.outputs, e.tx.action).get((sort, token), 0) for e in waiting)
+            if amount + before > held:
+                return (f"this needs {amount} {what}, and the account holds {held}"
+                        + (f", of which {before} are in payments still waiting to be mined" if before else ""))
+        least = self.params.min_new_account
+        paid = {}
+        for to, amount in outputs if not action else [(action[3], action[2])] if action[:2] == (LOCK, ZERO_HASH) else ():
+            paid[to] = paid.get(to, 0) + amount
+        coming = {to for e in waiting for to, _ in ([] if e.tx.action else e.tx.outputs)}     # opened by then
+        for to, amount in paid.items():
+            if amount < least and to != self.address and to not in coming and self.nodes.account(client, to) == (0, 0):
+                return (f"{show_address(to)} holds nothing yet, and the first payment to an address must be at least "
+                        f"{least} coin")
+        return None
+
+    def _way_through(self, record: Record, count: int, claim: Entry) -> int:
+        """The number for a claim whose secret is out: the first at which it
+        can be mined. That is its own if it has one and nothing before it is
+        in the way. But a payment before it may have died, and its number
+        stands empty; or no node will take one of those that wait. Stopping
+        there, as for any other payment, would let the deadline pass."""
+        waiting = {e.tx.nonce: e for e in reversed(record.live())}
+        said = {}
+        if claim is not None:
+            outcome, _ = self.nodes.offer(claim.tx)             # first: it is what matters
+            if (self.nodes.own_said or outcome) in ("held", "taken"):
+                return claim.tx.nonce       # whatever else, a node has it
+        for n, e in sorted(waiting.items()):
+            if e.tx.kind == CLAIM and not record.out(e.tx.action):
+                said[n] = ("unshown", "")
+            elif claim is None or n < claim.tx.nonce:
+                outcome, reason = self.nodes.offer(e.tx)        # the user's own node knows best
+                said[n] = (self.nodes.own_said or outcome, reason)
+        number = count
+        while number in waiting and waiting[number] is not claim:
+            e, (outcome, reason) = waiting[number], said[number]
+            if outcome == "unshown":
+                self.say(f"NOTE: the claim of escrow {e.tx.action[1].hex()} was signed but never shown. "
+                         f"This one takes its number. Run that claim again after it.")
+                break
+            if outcome == "refused" and e.tx.kind not in (CLAIM, REFUND):
+                self.say(f"NOTE: payment number {number} (id {e.tx.txid.hex()[:16]}..., "
+                         f"{describe(e.tx, self.address)}) is in the way of a claim whose secret is out, "
+                         f"and the node will not take it ({reason}). The claim takes its number. Look at "
+                         f"'pending' later, and send it again if it is still wanted.")
+                break
+            number += 1
+        return number
+
+    def claimed_at(self, action: tuple) -> tuple:
+        """(block in which our claim was mined or None, last block that
+        could take it)."""
+        with self.record() as record:
+            client = self.view()
+            last = max((e.tx.expires for e in record.entries if e.tx.action == action), default=0)
+            if not client.vouched:
+                return None, last
+            self._settle(record, client)
+            record.save()
+            return next((e.at[0] for e in record.entries
+                         if e.tx.action == action and e.state == "settled"), None), last
+
+    def may_have_shown(self, action: tuple) -> bool:
+        """Whether the user's own node was sent it, and gave no answer."""
+        with self.record() as record:
+            return record.known(tuple(action)) == MAYBE
+
+    def has_shown(self, action: tuple) -> bool:
+        """Whether this claim's secret has already left this machine."""
+        with self.record() as record:
+            return record.out(tuple(action))
+
+    @staticmethod
+    def _rivals(record: Record, number: int, client: LightClient) -> int:
+        """How many numbers from this one on are also those of payments that
+        were signed, shown and turned down. Whoever kept them can have one
+        mined, and what was sent with its number must be signed again: one
+        block lost for each."""
+        count = 0
+        while any(e.tx.nonce == number + count and e.tx.sig and e.state != "waiting"
+                  and not (e.tx.expires and e.tx.expires <= client.height) for e in record.entries):
+            count += 1
+        return count
+
+    def _put_and_offer(self, record: Record, entry: Entry, instead_of: Entry, known: set, still=None) -> None:
+        """Record first, then send. If the record cannot be written nothing
+        is sent; if no answer comes, the record still has it."""
+        record.put(entry)
+        try:
+            self._keep(record, entry)
+        except OSError as error:
+            raise Stop(f"error: cannot keep a record beside the key file ({error.strerror}). "
+                       f"Nothing was sent.") from None
+        self._offer_one(record, entry, instead_of, known, still)
+
+    def _keep(self, record: Record, entry: Entry) -> None:
+        """Save the record. If that fails, a claim whose secret is out is sent
+        all the same: it can be settled only once, and waiting loses it."""
+        try:
+            record.save()
+        except OSError as error:
+            if entry.tx.kind != CLAIM or not record.out(entry.tx.action):
+                raise
+            self.say(f"WARNING: the record of payments cannot be written ({error.strerror}). Going on, "
+                     f"because the secret is out.")
+
+    def _first_showing(self, record: Record, entry: Entry, new: bool, still) -> tuple:
+        """Offer a claim whose secret nobody has yet. Raises NotShown if
+        nobody has it afterwards either."""
+        nodes, action = self.nodes, entry.tx.action
+        before = record.known(action)
+        try:                                    # on record before it leaves: this may be killed at any moment
+            record.learn(action, MAYBE)
+            record.save()
+        except OSError as error:
+            record.learn(action, before)
+            raise Stop(f"error: cannot keep a record beside the key file ({error.strerror}). "
+                       f"The secret was not sent.") from None
+
+        def sending():
+            """Another node is there, and is about to be sent it. (Not on
+            record any sooner: killed while it was being called, the wallet
+            took a secret for out that nobody had seen.)"""
+            if record.out(action):
+                return
+            if still is not None:
+                still()                         # calling it may have taken a while too
+            record.learn(action, OUT)
+            try:
+                record.save()
+            except OSError as error:
+                record.learn(action, before)
+                raise Stop(f"error: cannot keep a record beside the key file ({error.strerror}). "
+                           f"No other node was shown the claim.") from None
+
+        def showing():
+            if nodes.exposed:                   # it is out by the user's own node: nothing to hold back for,
+                record.learn(action, OUT)       # but on record before the others are asked
+                with contextlib.suppress(OSError):
+                    record.save()
+                return
+            if nodes.own_said == "refused":     # whoever knows the chain best says it cannot be mined
+                raise NotShown("")
+            if still is not None:
+                still()                         # asking the user's own may have taken a while
+        try:
+            outcome = nodes.offer(entry.tx, showing=showing, sending=sending)
+        except NotShown:
+            outcome = None
+        finally:
+            # Also when interrupted, or out of time: what is on record is
+            # what is known, neither more nor less.
+            now = OUT if nodes.exposed else MAYBE if nodes.asked else before
+            record.learn(action, now)
+            if now != OUT and new and not nodes.asked or now is None and nodes.own_said == "refused":
+                record.entries.remove(entry)    # it never left this machine, or came to nothing
+            elif now != OUT and nodes.own_said == "refused":
+                entry.state = "refused"         # not held now; but it was sent before, and not answered
+            try:
+                record.save()
+            except OSError:
+                if now != OUT:
+                    raise
+        if now == OUT:
+            return outcome
+        raise NotShown("error: your own node " + (
+            f"refused the claim: {nodes.own_reason}" if nodes.own_said == "refused" else
+            "was sent the claim and has not answered, so it may have it" if nodes.asked else
+            "cannot be reached, or is too busy to look at the claim") + (
+            ". Nobody else has seen it." if nodes.asked else
+            ". It was sent that secret before and gave no answer, so it may have passed it on." if now == MAYBE else
+            ". Nobody has seen it, so the secret is still yours alone."))
+
+    def _offer_one(self, record: Record, entry: Entry, instead_of: Entry, known: set, still=None) -> None:
+        tx, new = entry.tx, not entry.offered
+        entry.offered = True
+        if tx.kind == CLAIM and not record.out(tx.action):
+            outcome, reason = self._first_showing(record, entry, new, still)
+        else:
+            outcome, reason = self.nodes.offer(tx)
+        if outcome == "away" and new and tx.kind != CLAIM:
+            record.entries.remove(entry)
+            if instead_of is not None:
+                instead_of.state = "waiting"
+            record.save()
+            raise Stop("error: no node could be reached. Nothing was sent.")
+        outcome = "unclear" if outcome == "away" else outcome
+        if tx.kind == CLAIM and self.nodes.own_said == "refused":
+            outcome = "refused"             # a stranger's yes does not make up for that
+        if tx.kind == CLAIM and outcome in ("refused", "unclear"):
+            # Its secret is out, whatever was answered. Nothing helps now but
+            # getting it mined, and nothing is lost by trying again.
+            if instead_of is not None and outcome == "refused":
+                entry.state, instead_of.state, entry = "replaced", "waiting", instead_of
+            self._keep(record, entry)
+            raise SecretOut(
+                f"THE SECRET IS OUT, and " + (f"the node refused the claim: {reason}" if reason else
+                                              "no node has said that it holds the claim")
+                + f". It must be mined by block {tx.expires}. If this command ends here, run the same "
+                  f"claim AGAIN AT ONCE, with another --node if you can. That is safe: an escrow can be "
+                  f"settled only once. ('bump' pays more for it.)", entry, known, outcome == "refused")
+        if outcome == "refused":
+            # It was signed and shown, so it is remembered; but it holds no
+            # number, and whatever it was to replace stands.
+            entry.state = "refused"
+            if instead_of is not None:
+                instead_of.state = "waiting"
+            record.save()
+            raise Stop(f"error: node refused: {reason}. "
+                       + ("The earlier version still stands." if instead_of else
+                          "It was shown to the node, so it could still turn up until "
+                          f"{'block ' + str(tx.expires) if tx.expires else 'its number is used'}; the "
+                          "next payment takes the same number, so only one of them can happen."))
+        if outcome == "unclear":
+            raise Stop(
+                f"UNCERTAIN: no clear answer came. This payment (number {tx.nonce}, id "
+                f"{tx.txid.hex()[:16]}..., {describe(tx, self.address)}) MAY have been sent. It is on record: it will be given "
+                f"to a node again at the next command that sends, and "
+                + (f"can only be mined up to block {tx.expires}." if tx.expires else "stays possible.")
+                + " Do NOT repeat it: that could pay twice.")
+        self.say(f"sent as payment number {tx.nonce} with fee {tx.fee}"
+                 + (f", to be mined by block {tx.expires}" if tx.expires else "")
+                 + f"; transaction id: {tx.txid.hex()}")
+        made = made_id(tx)
+        if instead_of is not None and made:
+            self.say(f"NOTE: its {made[0]} id has changed with it, to {made[1]}")
+        if reason:
+            self.say(f"note: one of the nodes refused it: {reason}")
+
+    # ---- changing one's mind ----------------------------------------------
+
+    def replace(self, number: int, cancel: bool = False, fee: int = None, allow_high_fee=False,
+                expires_in: int = EXPIRES_IN, look=None):
+        """Offer a new version of a waiting payment: the same with a higher
+        fee, or (cancel) one that pays nobody. It takes the same number, so
+        whatever happens, only one version can ever be mined.
+        `look(payment, client)` may raise to prevent it."""
+        with self.record() as record:
+            client = self._believed_view("replacing a payment", out=any(
+                e.tx.nonce == number and record.out(e.tx.action) for e in record.live()))
+            self._settle(record, client)
+            record.height = client.height
+            old = next((e for e in record.live() if e.tx.nonce == number), None)
+            if old is None:
+                record.save()
+                raise Stop(f"error: this wallet has no payment number {number} waiting to be mined")
+            if old.tx.kind == CLAIM and not record.out(old.tx.action) and not cancel:
+                record.save()
+                raise Stop("error: no node is known to have this claim: its secret is still yours. "
+                           "Run the claim again, with --fee, and it is checked that there is time.")
+            if old.tx.kind == CLAIM and record.out(old.tx.action) and cancel:
+                raise Stop("error: a claim has already shown its secret; cancelling it only helps "
+                           "the other side. Use 'bump'.")
+            if look:
+                look(old.tx, client)
+            outputs, action = (((self.address, 1),), ()) if cancel else (old.tx.outputs, old.tx.action)
+            size = self.size_of(outputs, action)
+            least = old.tx.fee + pool.raise_by(old.tx.fee, -(-size * self.floor_rate // 1000))
+            if fee is None:
+                fee = max(self.fee_for(outputs, action, None, True), least, old.tx.fee * 3 // 2)
+            elif fee < least:
+                raise Stop(f"error: to replace a payment with fee {old.tx.fee} the new fee must be "
+                           f"at least {least}")
+            else:
+                fee = self.fee_for(outputs, action, fee, allow_high_fee)
+            self._offer_waiting(record, below=number)
+            last = old.tx.expires if old.tx.kind == CLAIM else client.height + expires_in
+            entry = Entry(self._sign(number, outputs, action, fee, last), since=client.height,
+                          rivals=old.rivals + (old.tx.txid,))
+            known = set(client.hashes)
+            self._put_and_offer(record, entry, old, known)
+        return entry, known
+
+
+@dataclass
+class Shared(Account):
+    """An account that needs several signatures. Each owner's wallet keeps
+    its own record of what it drafted, signed or sent from it, by address,
+    because no single key file stands for it."""
+    policy: bytes
+    params: Params
+    nodes: Nodes = None
+    view: object = None
+    say: object = print
+    suite = MULTI_SUITE
+    whose = "this shared account"
+    keep = DRAFT_EXPIRES_IN     # as long as a draft may live: its owners hear of things late
+    another = "Did other owners send it?"
+
+    def __post_init__(self):
+        self.address = address(MULTI_SUITE, self.policy)
+        self.record_base = os.path.join(home(), "shared-" + self.address.hex())
+
+    def standing(self, tx: Tx) -> tuple:
+        """(what became of this payment as far as is known here, and what it
+        was drafted here to answer: see Entry.swap). If no node can be
+        reached, what is on record: that is just when it matters."""
+        with self.record() as record:
+            with contextlib.suppress(Stop, OSError):    # a co-owner may have sent it
+                client = self.view()
+                if client.vouched:
+                    self._settle(record, client)
+                    record.save()
+            entry = next((e for e in record.entries if e.tx.txid == tx.txid), None)
+            return (entry.state, entry.swap) if entry else (None, None)
+
+    def draft(self, build, again: bool = False, swap: dict = None):
+        """`build(client, balance, number)` makes the unsigned payment. It is
+        on record before anybody else can have it."""
+        with self.record() as record:
+            client = self._believed_view("numbering a payment")
+            balance, count = self._settle(record, client)
+            record.height = client.height
+            record.room(self.whose)
+            number = record.next_number(count)
+            held = sum(coin_needed(e.tx, self.params) for e in record.live())
+            tx = build(client, balance - held, number)
+            if not again:
+                self._refuse_twin(record, tx.outputs, tx.action, number)
+            if any(e.state == "drafted" and e.tx.nonce == number for e in record.entries):
+                self.say(f"note: another draft with number {number} is about. Only one of them can "
+                         f"ever be mined. To have both, send that one first and draft this after.")
+            self._remember(record, tx, "drafted", client.height).swap = swap if tx.kind == LOCK else None
+            record.save()
+        return tx
+
+    def about_to_sign(self, tx: Tx, again: bool = False, height: int = 0) -> None:
+        """Say what this owner should know before agreeing, and stop if the
+        same was agreed to before and may still happen."""
+        with self.record() as record:
+            self._may_sign(record, tx, again, height)
+            alike = sorted((e for e in record.entries if e.tx.txid != tx.txid and e.tx.nonce != tx.nonce
+                            and payees(tx) & payees(e.tx)),
+                           key=lambda e: (record.over(e) or e.state == "settled", -e.tx.nonce))
+            if len(alike) > 5:
+                self.say(f"NOTE: {len(alike)} earlier ones pay one of the same people or trade with the same pool. The 5 that matter most:")
+            for e in alike[:5]:
+                until = f", up to block {e.tx.expires}" if e.tx.expires else ""
+                self.say(f"NOTE: drafted, signed or sent here before, to one of the same people or the same pool: number "
+                         f"{e.tx.nonce}, {describe(e.tx, self.address)} "
+                         + ("(mined)" if e.state == "settled" else
+                            "(long over: mined, or it never will be)" if record.over(e) else
+                            f"(may still be mined{until})"))
+
+    def _may_sign(self, record: Record, tx: Tx, again: bool, height: int) -> None:
+        """Signing needs no node, so nothing is settled here. An earlier one
+        is over only by the last chain that was vouched for, or by a height
+        the user gives: never by what a draft says, which others write. And
+        one that was mined is not harmless because its time has passed."""
+        record.told = height
+        if not again:
+            self._refuse_twin(record, tx.outputs, tx.action, tx.nonce, twins=[
+                e for e in record.twins(tx.outputs, tx.action, tx.nonce, tx.txid)
+                if e.state in ("settled", "unclear") or not record.over(e)])
+        if not any(e.tx.txid == tx.txid for e in record.entries):
+            record.room(self.whose)
+
+    def signed(self, tx: Tx, again: bool = False, height: int = 0) -> None:
+        """On record before the signature leaves this machine. (Looked at
+        once more: another run may have signed while the user was reading.)"""
+        with self.record() as record:
+            self._may_sign(record, tx, again, height)
+            self._remember(record, tx, "drafted", -1)
+
+    def send(self, tx: Tx, again: bool = False):
+        """Offer a payment that has its signatures. Returns (entry, blocks
+        known at sending)."""
+        with self.record() as record:
+            client, since = self.view(), -1
+            if client.vouched:
+                _, count = self._settle(record, client)
+                if tx.nonce >= count:
+                    since = client.height       # not mined so far. Otherwise nobody here can tell
+                                                # when others sent it, so every block is searched
+            record.height = client.height
+            before = next((e for e in record.entries if e.tx.txid == tx.txid), None)
+            if before is not None and before.state in ("settled", "beaten"):
+                record.save()
+                raise Stop(f"NOT SENT: number {tx.nonce} was used in block {before.at[0]}, by "
+                           + ("this very payment: it is done." if before.state == "settled" else
+                              "another payment. Draft this one again if it is still wanted."))
+            if not again:
+                self._refuse_twin(record, tx.outputs, tx.action, tx.nonce, but=tx.txid)
+            self._offer_waiting(record, below=tx.nonce)
+            others = [e for e in record.live() if e.tx.nonce == tx.nonce and e.tx.txid != tx.txid]
+            entry = self._remember(record, tx, "waiting", since)
+            outcome, reason = self.nodes.offer(tx)
+            if outcome == "refused":
+                if before is None or before.state != "waiting":
+                    entry.state = "refused"
+                    for e in others:            # what it was to take the place of stands
+                        e.state = "waiting"
+                record.save()
+                raise Stop(f"error: node refused: {reason}. It has its signatures and was shown to a "
+                           f"node, so it could still turn up"
+                           + (f" until block {tx.expires}." if tx.expires else "."))
+            if outcome in ("unclear", "away"):
+                raise Stop("UNCERTAIN: no clear answer came. It MAY have been sent, and is on record. "
+                           "Sending the same draft again is safe: it can only be mined once. Do not "
+                           "draft it anew.")
+        return entry, set(client.hashes)
+
+    def _remember(self, record: Record, tx: Tx, state: str, since: int) -> Entry:
+        """One entry for each payment, however often it is signed or sent.
+        What was sent is not turned back into a mere draft."""
+        old = next((e for e in record.entries if e.tx.txid == tx.txid), None)
+        if old is not None and state == "drafted":
+            return old
+        if old is not None:
+            record.entries.remove(old)
+            since = old.since
+        entry = Entry(tx, state, since, swap=old.swap if old is not None else None)
+        if state == "waiting":
+            record.put(entry)
+        else:
+            record.entries.append(entry)
+        try:
+            record.save()
+        except OSError as error:
+            raise Stop(f"error: cannot keep a record of payments ({error.strerror}). Nothing was "
+                       f"written or sent.") from None
+        return entry
+
+
+def payees(tx: Tx) -> set:
+    """Who gets something by it, or may. (For a trade: the pool.)"""
+    return {to for to, _ in tx.outputs} | ({tx.action[3]} if tx.kind == LOCK else
+                                           {pool_key(tx.action[1])} if tx.kind in TRADES else set())
+
+
+def made_id(tx: Tx):
+    """("escrow" or "token", id) if the payment makes one."""
+    if tx.kind == LOCK:
+        return "escrow", H(b"escrow", tx.txid).hex()
+    if tx.kind == ISSUE:
+        return "token", H(b"token", tx.txid).hex()
+    return None
+
+
+def describe(tx: Tx, own: bytes = None) -> str:
+    """What a payment does, in words, with every id its owner may need."""
+    if tx.kind is None and tx.outputs == ((own, 1),):
+        return "a cancellation, which pays nobody"
+    made = made_id(tx)
+    if tx.kind == LOCK:
+        _, asset, amount, recipient, hashlock, deadline = tx.action
+        what = "coin" if asset == ZERO_HASH else f"of token {asset.hex()}"
+        return (f"lock of {amount} {what} for {show_address(recipient)} up to block {deadline}, hash "
+                f"{hashlock.hex()}, {made[0]} id {made[1]}")
+    if made:
+        return f"{tx.kind}, {made[0]} id {made[1]}"
+    if tx.kind in (CLAIM, REFUND):
+        return f"{tx.kind} of escrow {tx.action[1].hex()}"
+    if tx.kind == ORDER:
+        _, token, sells_coin, amount, least = tx.action
+        what = "coin", f"of token {token.hex()}"
+        return (f"order: {amount} {what[not sells_coin]} for at least {least} {what[sells_coin]}")
+    if tx.kind == DEPOSIT:
+        return (f"deposit of up to {tx.action[2]} coin and {tx.action[3]} of token {tx.action[1].hex()} in its pool, "
+                f"for at least {tx.action[4]} shares")
+    if tx.kind == WITHDRAW:
+        return (f"withdrawal of {tx.action[2]} shares from the pool of token {tx.action[1].hex()}, for at least "
+                f"{tx.action[3]} coin and {tx.action[4]} of the token")
+    unit = f"of token {tx.action[1].hex()}" if tx.kind else "coin"
+    return ", ".join(f"{amount} {unit} to {show_address(to)}" for to, amount in tx.outputs)
+
+
+def show_address(addr: bytes) -> str:
+    """An address as people handle it: with a check on the end."""
+    return (addr + H(b"addr-check", addr)[:4]).hex()
+
+
+# ---- waiting for a block ---------------------------------------------------------
+
+def await_mined(entry: Entry, known: set, params: Params, nodes: Nodes, view, wait: float,
+                need: int, say=print, offered: float = None) -> int:
+    """A node taking a payment is not a block taking it. Watch the chain
+    until this payment is `need` blocks deep, or is certainly dead, or time
+    runs out; say which. Returns the height it was mined at.
+
+    Every block that was not known at sending (`known`) is fetched and used
+    only if it matches a header already checked; then the payment is looked
+    for by its id. The walk goes back to where the chain joins what was
+    known, so a reorganisation hides nothing.
+    """
+    tx, deadline = entry.tx, time.time() + wait
+    client = None                   # looked for below, where a node that is away ends nothing
+    examined, offered = {}, time.time() if offered is None else offered
+
+    def left() -> float:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            raise TimeoutError("out of time")
+        return remaining
+
+    def look_in(header) -> tuple:
+        """(ids in the block, id of the payment in it with our number, how
+        it settled the escrow we claim: a claim, a refund, or None)."""
+        block_hash = header.hash
+        if block_hash not in examined:
+            block = nodes.block(params, header, min(left(), ROUND_SECONDS))
+            ours = [t.txid for t in block.txs if t.sender == tx.sender and t.nonce == tx.nonce]
+            settled = [t.kind for t in block.txs if tx.kind in (CLAIM, REFUND)
+                       and t.kind in (CLAIM, REFUND) and t.action[1] == tx.action[1]]
+            examined[block_hash] = ({t.txid for t in block.txs}, ours[0] if ours else None,
+                                    settled[0] if settled else None)
+        return examined[block_hash]
+
+    seen = None
+    while True:
+        try:
+            client = view(client, min(deadline, time.time() + ROUND_SECONDS))
+            need_vouched(client, "saying what became of a payment")
+            seen, complete, taken, by_other = None, False, None, False
+            for height in range(client.height, client.base - 1, -1):
+                if height == 0 or client.hash_at(height) in known:
+                    complete = True
+                    break
+                ids, took_number, settled = look_in(client.at(height))
+                rival = next((r for r in entry.rivals if r in ids), None)
+                if settled == tx.kind and settled:  # by whichever version, and whoever sent it: it pays
+                    seen, by_other = height, tx.txid not in ids and rival is None
+                    break
+                if settled:                     # the other way
+                    if client.height - height + 1 < need:
+                        complete = False        # it may yet be undone
+                        break
+                    raise Over(f"NOT CLAIMED IN TIME: the escrow was sent back to whoever made it, in "
+                               f"block {height}." if settled == REFUND else
+                               f"NOT SENT BACK: the escrow was claimed in time, in block {height}.")
+                fragile = (f"This version never can be, unless that block is undone; once it is "
+                           f"{DEAD_DEPTH} blocks deep it cannot. (The wallet waits for that before "
+                           f"it lets you send the same again.)")
+                if rival is not None:
+                    raise Stop(f"NOT MINED: an earlier version of this payment (id "
+                               f"{rival.hex()[:16]}...) was mined instead, in block {height}. {fragile}")
+                if tx.txid in ids:
+                    seen = height
+                    break
+                if took_number is not None:     # seen in the block itself, not inferred
+                    if tx.kind == CLAIM:        # the escrow may have been settled further down
+                        taken = taken or height
+                        continue
+                    raise NumberTaken(f"NOT MINED: block {height} holds another payment from this key "
+                                      f"with number {tx.nonce}. {fragile}")
+            if taken is not None and seen is None and complete:
+                raise NumberTaken(f"NOT MINED: block {taken} holds another payment from this key with "
+                                  f"number {tx.nonce}. The escrow is still there to be claimed under the "
+                                  f"next number.")
+            if seen is not None and client.height - seen + 1 >= need:
+                deep = client.height - seen + 1
+                say(f"{'claimed' if tx.kind == CLAIM else 'sent back'}: another {tx.kind} of this escrow was "
+                    f"mined in block {seen}, {deep} blocks deep. "
+                    f"Whoever sent it, it pays the same person" if by_other else
+                    f"mined: this payment is in block {seen}, {deep} blocks deep "
+                    f"(block and headers checked; a deeper block is harder to undo)")
+                return seen
+            if seen is None and complete:
+                # Every block since sending has been looked through, and our
+                # number is in none of them. The deep ones need no second
+                # look; and one of them must stay known, however long this
+                # lasts, or the walk has nowhere to stop.
+                if client.height - DEAD_DEPTH >= client.base:
+                    known.add(client.hash_at(client.height - DEAD_DEPTH))
+                    recent = {client.hash_at(h) for h in range(client.height - DEAD_DEPTH, client.height + 1)}
+                    for block_hash in [h for h in examined if h not in recent]:
+                        del examined[block_hash]
+                if tx.expires and client.height > tx.expires + DEAD_DEPTH:
+                    raise Over(f"NOT MINED, and it never will be: its last block was {tx.expires}. "
+                               f"Send it again if it is still wanted.")
+                late = tx.kind == CLAIM and client.height >= tx.expires     # no block can take it
+                if not late and time.time() - offered > min(OFFER_AGAIN, params.block_seconds):
+                    offered = time.time()
+                    nodes.rested()
+                    outcome, reason = nodes.offer(tx, min(left(), ROUND_SECONDS))
+                    if tx.kind == CLAIM and (nodes.own_said or outcome) == "refused":
+                        raise Refused(f"the node does not take the claim as it stands: {reason}.")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, Invalid):
+            pass                            # a node is away, busy, or sent junk: keep watching
+        except Stop as stop:
+            if not str(stop).startswith(("error:", "STOPPED:")):    # those: a node away or changing
+                raise
+        if time.time() >= deadline:
+            depth = f" It was seen {client.height - seen + 1} blocks deep; {need} were asked for." \
+                if seen is not None else ""
+            raise Stop(f"NOT MINED after {int(wait)} seconds.{depth} The payment may still be "
+                       f"mined" + (f", up to block {tx.expires}" if tx.expires else "")
+                       + ". It is on record. "
+                       + ("Do not send it again; check later, or use 'bump' to pay more for it."
+                          if tx.kind != CLAIM else
+                          "ITS SECRET IS OUT: run the same claim again now, and leave it running. That is "
+                          "safe: an escrow can be settled only once."))
+        time.sleep(min(2, max(0.2, params.block_seconds / 2), max(0.05, deadline - time.time())))
+
+
+def objection(out: bool, forced: bool, left: int, margin: int, height: int, deadline: int,
+              rivals: int = 0, waiting: int = 0):
+    """Why a claim must not be given out now, or None. The ONE place where
+    that is decided (tests/test_objection.py goes through every case).
+
+    `out`: its secret has got out already. `left`: blocks before the
+    deadline by the clock; `height`: of the chain as seen. `rivals`,
+    `waiting`: earlier payments that could be mined in its place, and that it
+    would have to wait behind."""
+    if height >= deadline:
+        return "over"               # no block could take it
+    if out:
+        return None                 # nothing is left to protect but the coin, and no guess ends that
+    if left < 1:
+        return "over"
+    if forced:
+        return None
+    if left < margin:
+        return "late"
+    if left < margin + rivals:
+        return "rivals"
+    return "waiting" if waiting else None
+
+
+def blocks_unseen(client: LightClient, own: list):
+    """How many blocks there are past `client`, as far as anybody shows: ones
+    that this machine's clock, or that of a node of the user's own, does not
+    allow yet. They count: the deadline is that much nearer. None if the
+    user's own nodes cannot say."""
+    top, told, quiet = client.height + client.unseen, not own, []
+    for url in own:
+        try:
+            said = http_json("GET", url + "/status", limit=5)[1]
+            height, unseen = said.get("height"), said.get("unseen")
+        except (OSError, ValueError, AttributeError):
+            continue
+        lonely = said.get("unheard")
+        if type(lonely) is int and lonely > 60 and abs(time.time() - _noted[1]) > 60:
+            _noted[1] = time.time()
+            print(f"NOTE: your own node has heard from no other for {lonely} seconds, so how far the chain has "
+                  f"got is a guess, by the clock")
+        if type(height) is type(unseen) is int:
+            told = True
+            if height + unseen > top:                       # (those that it lacks come after those it has)
+                top, client.counted_at = height + unseen, time.time()
+            silent = said.get("silent")
+            quiet.append(silent if type(silent) is int and 0 <= silent < MANY_SECONDS else 0)
+    if quiet:                       # cut off from the others, it knows only for how long
+        client.silent_since = time.time() - min(quiet)
+    return top - client.height if told or client.unseen else None
+
+
+NOT_KNOWN = ("your own node cannot say how far the chain has got: it does not answer, or has reached no other "
+             "node since it was started")
+def blocks_gone(client: LightClient, params: Params, unseen: int) -> int:
+    """The height that the chain has got to: as far as is shown or counted,
+    or as the time tells. (One or the other. Added up, a slow clock of the
+    node's alone was counted twice, and claims were refused with 20 blocks
+    to go.) A count grows with the time since it was made, whatever the
+    clock says: a node that answers slowly must not make it look smaller."""
+    now = time.time()
+    counted = max(getattr(client, "read_at", 0), getattr(client, "counted_at", 0)) or now
+    since = max(0, int(now - counted)) // params.block_seconds if unseen else 0
+    return max(client.height + unseen + since, likely_now(client, params))
+
+
+MANY_SECONDS = 10 ** 9
+CLOCK_WRONG = 20                # so many, and the count itself is not to be relied on. (It can be half of what
+                                # is there if mining has slowed; and nobody can make up so many without as
+                                # much work as the whole network does meanwhile)
+CLOCK_SLOW = 3                  # so many blocks that a clock does not allow yet are no accident
+SLOW_CLOCK = ("there are newer blocks that this machine's clock (or your node's) does not allow yet. They are "
+              "counted, but cannot be looked at. The clock is probably slow: set it right.")
+
+
+def why_unseen(client: LightClient) -> str:
+    """Why there are blocks that are counted and cannot be looked at."""
+    return OUTDATED.format(client.newer) + "." if client.newer else SLOW_CLOCK
+
+
+_noted = [0.0, 0.0, 0.0]        # when that was last said; that the own node has heard of no other; `newer`
+MANY_BLOCKS = 10 ** 12
+
+
+def note_newer(client: LightClient, say=print) -> None:
+    if abs(time.time() - _noted[2]) > 60:
+        _noted[2] = time.time()
+        say(f"WARNING: {OUTDATED.format(client.newer)}.")
+
+
+def note_clock(unseen: int, say=print) -> None:
+    """Say so if a clock seems slow; not at every look."""
+    if unseen >= CLOCK_SLOW and abs(time.time() - _noted[0]) > 60:
+        _noted[0] = time.time()
+        say(f"NOTE: {SLOW_CLOCK}")
+
+
+def see_through(attempt, watch, wait: float, say=print, shown=False, out=None) -> None:
+    """Claim, and go on until it is mined, too late, or `wait` has passed.
+    Once the secret has been shown no refusal, silence or lost race ends
+    this: whoever locked the coin gains by every block that goes by.
+
+    `attempt()` signs and sends, returning (entry, blocks known at sending),
+    and `watch(entry, known, seconds, offered)` is `await_mined`. `shown`:
+    an earlier run has let the secret out already. `out()`: whether it is out
+    by now; an attempt can end badly after somebody has taken the claim."""
+    end, told = time.time() + wait, None
+    until, gone = 0.0, None         # how long to try to show it at all; when the escrow went missing
+
+    def once(text: str) -> None:
+        nonlocal told
+        if text != told:
+            told = text
+            say(text)
+    def trying() -> bool:
+        return time.time() < (end if shown else until)
+    # A full disk, a program that will not start, a key that will not sign:
+    # none of them takes the secret back.
+    trouble = (Stop, OSError, sig.SignatureError, subprocess.SubprocessError, Invalid, ValueError)
+
+    def give_up(error):
+        if isinstance(error, Stop) or not shown:
+            raise error
+        raise Stop(f"error: {error}. THE SECRET IS OUT and the claim is not mined: run the same claim "
+                   f"again now. That is safe: an escrow can be settled only once.") from None
+    while True:
+        offered = None
+        try:
+            entry, known = attempt()
+        except Done as stop:
+            say(str(stop))
+            return
+        except SecretOut as stop:
+            once(str(stop))
+            entry, known, offered = stop.entry, stop.known, None if stop.refused else 0
+        except NotShown as stop:
+            until = min(end, stop.until)
+            if time.time() >= until:
+                raise
+            once(f"{stop} Trying again while there is time.")
+            time.sleep(2)
+            continue
+        except Gone as stop:
+            gone = stop.height if gone is None else gone
+            if not trying() or stop.height - gone >= DEAD_DEPTH:
+                raise
+            once(f"{stop} It may have been undone with its block, and come back: looking again.")
+            time.sleep(2)
+            continue
+        except Over:
+            raise
+        except Shallow as stop:
+            if time.time() >= end:
+                raise
+            once(str(stop))
+            time.sleep(2)
+            continue
+        except trouble as stop:
+            if not shown and out is not None:
+                with contextlib.suppress(*trouble):
+                    shown = out()
+            if not trying():
+                give_up(stop)
+            once(f"{stop}\nTrying again" + (", because the secret is out." if shown else "."))
+            time.sleep(2)
+            continue
+        shown, gone = True, None
+        try:
+            watch(entry, known, max(0, end - time.time()), offered)
+            return
+        except (NumberTaken, Refused) as stop:
+            once(f"{stop} Signing it again.")
+        except Over:
+            raise
+        except trouble as stop:
+            if time.time() >= end:
+                give_up(stop)
+            once(f"{stop}\nGoing on, because the secret is out.")
+            time.sleep(2)
+
+
+def claim_fee(amount: int, asset: bytes, usual: int, size: int, least: int) -> int:
+    """What a claim should pay. Once sent, its secret is public, and whoever
+    locked the coin gains by keeping the claim out until the deadline: they
+    need only outbid it for every place in every block. Miners compare fees
+    BY SIZE, and the places can be filled with the smallest payments there
+    are, so what the claim offers must grow with its size: 1/256 of the
+    amount for each smallest payment's worth of bytes. Filling a 64-payment
+    block then costs a quarter of what it would win, whatever the key type,
+    so four blocks cost it all.
+
+    `least` is by this wallet's own reckoning and `usual` goes by what nodes
+    say, already capped. Only `least` is multiplied, or their word would
+    count for more than the cap allows.
+
+    A token's worth in coin is not known here: see `starving_cost`."""
+    if asset != ZERO_HASH:
+        return max(usual, 25 * least)
+    return max(usual, 4 * least, -(-amount * max(size, SMALLEST_PAYMENT) // (256 * SMALLEST_PAYMENT)))
+
+
+def starving_cost(fee: int, size: int, blocks: int, params: Params) -> int:
+    """What it costs to keep a claim paying `fee` out of `blocks` blocks."""
+    return fee * SMALLEST_PAYMENT * params.max_txs * blocks // size
+
+
+def refund_or_claim_income(found: tuple, payer: bytes, kind: str) -> int:
+    """Coin an escrow pays to the one who settles it, which covers their fee."""
+    asset, amount, locker, recipient, _, _ = found
+    payee = recipient if kind == CLAIM else locker
+    return amount if asset == ZERO_HASH and payee == payer else 0

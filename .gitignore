@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Wallets, keys and chain data: never upload these
+*.pem
+*.pem.*
+*.sealkey
+*.dat
+*.dat.*
+data*/
+
+# leanVM's source (https://github.com/leanEthereum/leanVM), kept locally for reference
+vendor/leanVM/
+
+# Local settings
+.claude/
+.DS_Store

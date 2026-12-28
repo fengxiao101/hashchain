@@ -1,0 +1,7 @@
+# Only for the experimental aggregation network (--aggregate). The default
+# network needs nothing beyond Python and OpenSSL.
+#
+# This is leanVM's official prebuilt package for Apple-silicon Macs, pinned
+# to the exact file that was tested here on 2026-12-26. Install with:
+#   python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-experimental.txt
+py-lean-pq==0.26.0 --hash=sha256:6a0ab2402c93359225f91df86fa987eb6ac602bb2c93d4412a0290e0f9a25933
