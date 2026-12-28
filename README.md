@@ -2,14 +2,85 @@
 
 **A small, working blockchain with quantum-resistant signatures.**
 
-Most blockchains sign payments with elliptic curves, which a large quantum
-computer could break. hashchain uses signatures built from SHA-256 instead, the
-same hash function that Bitcoin uses for mining. No known quantum attack breaks
-them.
+Most blockchains sign payments with elliptic curves, which a large enough quantum
+computer could break. hashchain signs them with **SLH-DSA**, a NIST standard built
+only from hash functions, and is designed around the much larger signatures that
+come with it.
 
 > [!WARNING]
 > This is for learning and testing. It has had no outside security audit.
 > Do not put anything of value on it.
+
+![Terminal demo: Alice pays Bob 1,234 coins and the payment arrives](docs/images/demo.svg)
+
+*Output from a real run, shortened and tidied for reading.*
+
+**Highlights**
+
+- **A new node joins 70 times faster:** 4 hours instead of 12 days for a year of
+  empty blocks.
+- **A fair on-chain exchange:** all trades of a token in a block get the same
+  price, so miners gain nothing by reordering them.
+- **Tested by attack:** more than 350 weaknesses found and fixed, each with a test
+  that carries out the attack.
+
+[The hard parts](#the-hard-parts) explains how these work.
+
+## Why change the signatures?
+
+In a blockchain, a signature is the only thing protecting your coins. Anyone who
+can forge yours can spend your money, and no bank can reverse it.
+
+**Quantum computers threaten this.** Elliptic curve signatures are safe because
+nobody can work out a private key from its public key. A quantum computer running
+Shor's algorithm could. No machine today is large enough, but the estimates are
+falling: in 2026, researchers estimated that [fewer than 500,000 physical
+qubits](https://arxiv.org/abs/2603.28846) could do it in minutes.
+
+**Blockchains are especially exposed**, for two reasons:
+
+- **Public keys stay public forever.** More than 34% of all bitcoin [had a visible
+  public key](https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki) by
+  March 2026.
+- **Switching is slow.** A bank can update its own systems. On a blockchain, the
+  network has to agree on new rules, and then every owner has to move their coins.
+
+Standards bodies are already moving. NIST plans to [deprecate elliptic curve
+signatures after 2030 and disallow them after
+2035](https://csrc.nist.gov/pubs/ir/8547/final). hashchain explores what a
+blockchain looks like if it starts with quantum-resistant signatures.
+
+## Why hash-based signatures?
+
+There are several kinds of quantum-resistant signature. These were the main
+options:
+
+| Option | Signature size | Why it was or was not chosen |
+| --- | --- | --- |
+| Lattices (ML-DSA) | 2,420 bytes | Smaller, and NIST's main choice, but relies on a newer math problem. |
+| Isogenies | Very small | A leading isogeny scheme, SIKE, was [broken in 2022](https://eprint.iacr.org/2022/975) in about ten minutes on one processor core. |
+| Older hash-based (XMSS) | About 2,500 bytes | The wallet must never use the same one-time key twice. Restoring an old backup could break that rule. |
+| **Hash-based (SLH-DSA)** | **7,856 bytes** | **Chosen.** Relies only on hash functions, and the wallet has nothing to keep track of. |
+
+The deciding reason was having **fewer things that can break**. A proof-of-work
+blockchain already depends on its hash function. With SLH-DSA, the signatures
+depend on that same function, SHA-256, so there is no second math problem to trust.
+NIST standardized SLH-DSA for a similar reason: as a [backup in case ML-DSA proves
+vulnerable](https://www.nist.gov/news-events/news/2024/08/nist-releases-first-3-finalized-post-quantum-encryption-standards).
+
+**The exact method** is SLH-DSA-SHA2-128s, defined in
+[FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) and previously known as
+SPHINCS+. `SHA2` means it uses SHA-256, `128` is the security level, and `s` is the
+version with smaller signatures.
+
+**How it works:** one key is really a huge tree of small keys that are each safe to
+use only once or a few times. The 32-byte public key contains the hash at the top
+of the tree. A signature reveals a few secret values and the path from them to the
+top, so anyone can redo the hashes and check that they match. That path is why
+signatures are large.
+
+OpenSSL does all the signing and checking, so this project contains no homemade
+cryptography. Addresses, blocks, mining and balance proofs also use SHA-256.
 
 ## What it can do
 
@@ -22,39 +93,48 @@ them.
 | **Shared accounts** | Require, say, 2 of 3 people to approve a payment. |
 | **Balance proofs** | Check a balance against the block headers, instead of trusting the number a node gives you. |
 
-## How it works
+## How a block is built
 
 ```mermaid
 flowchart LR
-    A["1. Wallet<br/>signs a payment"] --> B["2. Node<br/>checks it and<br/>passes it on"]
-    B --> C["3. Miner<br/>adds it to a block"]
-    C --> D["4. Every node<br/>checks the block"]
-    D --> E["5. Wallet<br/>sees it in a block"]
+    P["Previous block"] --> H["Block header<br/>+ proof of work"]
+    H --> T["Transactions"]
+    H --> S["Signatures"]
+    H --> B["All balances<br/>(kept by each node)"]
 ```
 
-A new block arrives about every 10 seconds.
+The header holds a separate hash for each of the three parts on the right:
 
-## What it is built from
+- **Signatures** are separate from transactions, so a node can delete old ones and
+  the chain still checks out.
+- **Balances** have their own hash, so a wallet can check a balance using only
+  block headers and a short proof.
 
-| Part | Choice |
-| --- | --- |
-| Signatures | SLH-DSA-SHA2-128s, a NIST standard (FIPS 205), created and checked by OpenSSL |
-| Everything else in the chain | SHA-256: addresses, blocks, mining, balance proofs |
-| Code | Python, with no packages to install |
-
-**The trade-off is size.** Each signature is 7,856 bytes, about 120 times larger
-than Bitcoin's. To keep blocks small, a block holds at most 64
-transactions. [The hard parts](#the-hard-parts) explains how the rest of the
-design copes with this.
+A new block arrives about every 10 seconds and holds at most 64 transactions.
 
 ## Try it
 
 You need **Python 3.10+** and **OpenSSL 3.5+**. It has been tested on macOS;
-Windows is not supported. Run every command from the project folder. If you get
-an error about OpenSSL, set `HASHCHAIN_OPENSSL` to the full path of the `openssl`
-program you want to use.
+Windows is not supported. On a Mac with [Homebrew](https://brew.sh):
 
-**1. Make two wallets.** Each command asks for a new password and prints an
+```bash
+brew install python openssl@3
+```
+
+Download the project and open its folder. There are no Python packages to install.
+
+```bash
+git clone https://github.com/fengxiao101/hashchain.git
+```
+
+```bash
+cd hashchain
+```
+
+If you get an error about OpenSSL, set `HASHCHAIN_OPENSSL` to the full path of the
+`openssl` program you want to use.
+
+**1. Make two wallets.** Each command asks for a new passphrase and prints an
 address.
 
 ```bash
@@ -72,9 +152,10 @@ python3 -m hashchain wallet-new bob.pem
 python3 -m hashchain node --data data1 --mine ALICE_ADDRESS
 ```
 
-**3. Pay Bob** from a second terminal, once a few blocks have been mined. Use his
-address in place of `BOB_ADDRESS`. `--trust-node` tells the wallet that this node
-is yours, and `--wait 60` waits up to 60 seconds for the payment to be mined.
+**3. Pay Bob** from a second terminal in the same folder, once a few blocks have
+been mined. Use his address in place of `BOB_ADDRESS`. `--trust-node` tells the
+wallet that this node is yours, and `--wait 60` waits up to 60 seconds for the
+payment to be mined.
 
 ```bash
 python3 -m hashchain send alice.pem BOB_ADDRESS 1234 --trust-node http://127.0.0.1:8001 --wait 60
@@ -88,31 +169,6 @@ python3 -m hashchain history BOB_ADDRESS
 
 The [full guide](docs/guide.md) covers running several nodes, tokens, trading,
 swaps, shared accounts and offline keys.
-
-## How it is tested
-
-- **853 automated tests.** Many act as an attacker or cause a failure: forged
-  signatures, double spends, lying nodes, crashes and damaged files.
-- **NIST's official test cases** for checking this kind of signature all pass.
-- **Every known weakness is listed** in the [gaps log](docs/gaps.md), whether it
-  has been fixed or not.
-
-Run the tests yourself (about 20 minutes):
-
-```bash
-python3 -m unittest discover -s tests -t .
-```
-
-## Main limits
-
-- **A small network is easy to attack.** Whoever has most of the mining power can
-  undo recent payments, and on a small network that takes little computing power.
-- **Nothing is private.** Every balance and payment is public.
-- **It can need a lot of disk.** If every block were full, a node would store
-  about 3 TB a year. It can delete old signatures to cut that to about 63 GB, but
-  some nodes must keep them so that new nodes can check the whole chain.
-- **The data format may change.** A newer version may not be able to load your
-  existing chain.
 
 ## The hard parts
 
@@ -150,7 +206,7 @@ names the least it will accept, so you never get a worse price than you agreed t
 Someone can still trade against you across two different blocks, but that cannot
 cost you more than the limit you set.
 
-### 3. Swapping between two networks without trust
+### 3. Swapping between two networks without trusting the other person
 
 Alice has coins on network A, Bob has coins on network B, and neither wants to pay
 first. One secret unlocks both payments:
@@ -174,7 +230,7 @@ it can lose both sides. It has to get this right even when a node lies, a clock 
 wrong, blocks are slow or the program crashes halfway. One function makes that
 decision, and it is tested against 3,648 combinations of conditions.
 
-### 4. A wallet that cannot be fooled by a fake chain
+### 4. A wallet that does not trust a chain just because it is valid
 
 A wallet that reads only block headers normally trusts the chain with the most
 work. On a small network that is not safe: at the default difficulty, one laptop
@@ -195,20 +251,41 @@ Merkle tree, so it recalculates only the parts that changed.
 
 *Time to update 200 balances, measured on an Apple M1.*
 
-### 6. Finding the bugs that normal tests miss
+## How it is tested
 
-- **Attack, fix, repeat.** The code went through more than 20 rounds of review
-  from an attacker's point of view. These reviews were done by AI agents, not by
+- **853 automated tests.** Many act as an attacker or cause a failure: forged
+  signatures, double spends, lying nodes, crashes and damaged files. NIST's
+  official test cases for checking this kind of signature also pass.
+- **More than 20 rounds of attack reviews.** These were done by AI agents, not by
   human security experts. A weakness counts as fixed only when a test carries out
-  the attack and the attack fails. More than 350 have been fixed so far.
+  the attack and the attack fails.
 - **Random worlds.** Thousands of simulated networks combine lying nodes, wrong
   clocks, crashes and lost messages, then check that nothing was paid twice.
 - **Simulations changed the rules.** One showed that a miner with 1% of the power
   could cut the block rate to less than half by putting false times on blocks. The
   limit on future block times is now 2 minutes instead of 2 hours.
-- **Running it for real still mattered.** After 14 reviews and 10,000 random
-  worlds, the first swap between live nodes failed. Two miners that started
-  together had each stayed on their own chain.
+- **Real nodes still found more.** After 14 reviews and 10,000 random worlds, the
+  first swap between live nodes failed. Two miners that started together had each
+  stayed on their own chain.
+
+Run the tests yourself (about 20 minutes):
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+## Main limits
+
+- **A small network is easy to attack.** Whoever has most of the mining power can
+  undo recent payments, and on a small network that takes little computing power.
+- **Nothing is private.** Every balance and payment is public.
+- **It can need a lot of disk.** If every block were full, a node would store
+  about 3 TB a year. It can delete old signatures to cut that to about 63 GB, but
+  some nodes must keep them so that new nodes can check the whole chain.
+- **The data format may change.** A newer version may not be able to load your
+  existing chain.
+
+Every known weakness, fixed or not, is listed in the [gaps log](docs/gaps.md).
 
 ## Find your way around
 
@@ -226,7 +303,8 @@ Copyright © 2026 Grace Lee. Licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE.md).
 
 - **Noncommercial use is free.** You may run, study, change and share it.
-- **Commercial use needs permission** from Grace Lee.
+- **Commercial use needs permission** from Grace Lee. To ask, open an
+  [issue](https://github.com/fengxiao101/hashchain/issues).
 
 This is not an open source license, because it limits commercial use. The test
 data in [`vendor/`](vendor) was made by NIST and keeps its own terms.
