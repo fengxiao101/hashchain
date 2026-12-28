@@ -46,14 +46,9 @@ from its public key. That is now under pressure from two sides:
 Quantum computers have to be built, so there is some warning. A better attack found
 by AI could arrive with none.
 
-**Blockchains are especially exposed**, for two reasons:
-
-- **Public keys stay public forever.** More than 34% of all bitcoin [had a visible
-  public key](https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki) by
-  March 2026.
-- **Switching is slow.** A bank can update its own systems. On a blockchain, the
-  network has to agree on new rules, and then every owner has to move their coins.
-
+Blockchains are especially exposed. Public keys stay visible forever ([more than 34%
+of all bitcoin](https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki) had
+one showing by March 2026), and switching means every owner has to move their coins.
 That makes it risky to wait for a real break. NIST planned to [phase out elliptic
 curve signatures between 2030 and 2035](https://csrc.nist.gov/pubs/ir/8547/final),
 and after the recent AI results it said it would [move faster than
@@ -82,7 +77,7 @@ The deciding reason was to **give attackers as little as possible to work with**
   hash function. With SLH-DSA, the signatures depend on that same function, SHA-256,
   so there is no second math problem to trust.
 
-NIST standardized SLH-DSA for a similar reason: as a [backup in case ML-DSA proves
+NIST standardized SLH-DSA for a similar reason, as a [backup in case ML-DSA proves
 vulnerable](https://www.nist.gov/news-events/news/2024/08/nist-releases-first-3-finalized-post-quantum-encryption-standards).
 
 This does not make hashchain AI-proof. Someone could still find a flaw in SHA-256 one
@@ -94,14 +89,8 @@ retire a broken kind of key, without starting a new chain.
 SPHINCS+. `SHA2` means it uses SHA-256, `128` is the security level, and `s` is the
 version with smaller signatures.
 
-**How it works:** one key is really a huge tree of small keys that are each safe to
-use only once or a few times. The 32-byte public key contains the hash at the top
-of the tree. A signature reveals a few secret values and the path from them to the
-top, so anyone can redo the hashes and check that they match. That path is why
-signatures are large.
-
 OpenSSL does all the signing and checking, so this project contains no homemade
-cryptography. Addresses, blocks, mining and balance proofs also use SHA-256.
+cryptography.
 
 ## What it can do
 
@@ -110,11 +99,63 @@ cryptography. Addresses, blocks, mining and balance proofs also use SHA-256.
 | **Payments** | Send coins to up to 32 people with one signature. |
 | **Tokens** | Create your own token with a fixed supply. |
 | **Exchange** | Trade coins for tokens, and back. All trades of a token in the same block get the same price. |
-| **Escrow and swaps** | Lock funds for someone. They claim them with a secret, or you get them back after a deadline. Two people can use this to swap coins between two networks. |
+| **Escrow and swaps** | Lock funds that the other person claims with a secret, or that return to you after a deadline. This also allows swaps between two networks. |
 | **Shared accounts** | Require, say, 2 of 3 people to approve a payment. |
 | **Balance proofs** | Check a balance against the block headers, instead of trusting the number a node gives you. |
 
-## How a block is built
+## How it works
+
+### The signature
+
+An SLH-DSA key is not one key but 2^63 small ones, all generated from a single
+secret and tied together by trees of hashes. The public key is only 32 bytes and
+contains the hash at the very top.
+
+```mermaid
+flowchart LR
+    P["Hash of<br/>the payment"] --> K["Picks 1 of 2^63<br/>small keys"]
+    K --> R["Reveals 14 of its<br/>57,344 secrets"]
+    R --> L["Hashes up through<br/>7 layers of trees"]
+    L --> T["Top hash must match<br/>the public key"]
+```
+
+1. **Pick.** The wallet hashes the payment. The result decides which small key is
+   used, and which 14 of its secrets.
+2. **Reveal.** The signature contains those 14 secrets, plus the hashes needed to get
+   from them to the top.
+3. **Check.** Anyone can redo the hashing. If it ends at the hash in the public key,
+   the signature is valid.
+
+**Why it is hard to forge:** a different payment picks different secrets, and an
+attacker can only know their hashes. Finding the secrets would mean running SHA-256 backwards.
+
+**Why the wallet keeps no records:** each small key is safe to use a few times. With
+2^63 to pick from, using one too often is extremely unlikely.
+
+**Why it is large:** the 14 secrets and their paths take 2,912 bytes, the 7 layers of
+trees take 4,928, and a random value takes 16. That makes 7,856.
+
+### A payment, step by step
+
+A payment contains the network's ID, the sender's public key, a counter, the fee, the
+last block it may be mined in, and the recipients. The signature covers all of it.
+
+1. **The wallet** gets the sender's balance and counter, sets the last block (120
+   blocks ahead by default), and signs.
+2. **A node** does the cheap checks first: the right network, not expired, the right
+   counter, enough coins. It checks the signature last, so junk payments cost it
+   little. Then it passes the payment on.
+3. **A miner** chooses payments by fee, applies them, puts the hash of the new
+   balances in the block header, and starts mining.
+4. **Every other node** applies the same payments itself. It rejects the block unless
+   it gets exactly the same balances.
+5. **The wallet** finds the payment in a block. If the last block passes without it,
+   the payment can never be mined, so it is safe to pay again.
+
+The counter stops a payment from being used twice, and the network ID stops it from
+being copied to another network.
+
+### What a block commits to
 
 ```mermaid
 flowchart LR
@@ -124,14 +165,33 @@ flowchart LR
     H --> B["All balances<br/>(kept by each node)"]
 ```
 
-The header holds a separate hash for each of the three parts on the right:
+The header holds a separate hash for each of the three parts on the right.
+**Signatures** are separate so that a node can delete old ones and the chain still
+checks out. **Balances** are in a sparse Merkle tree, so a wallet can check one with
+only the block headers and a short proof.
 
-- **Signatures** are separate from transactions, so a node can delete old ones and
-  the chain still checks out.
-- **Balances** have their own hash, so a wallet can check a balance using only
-  block headers and a short proof.
+### How nodes agree
 
-A new block arrives about every 10 seconds and holds at most 64 transactions.
+- **Which chain wins:** the one with the most total mining work. Payments from blocks
+  that lose go back to waiting.
+- **Difficulty** is adjusted at every block, based on how long the last 17 took. Each
+  change is limited, so luck or false times cannot move it far.
+- **Block times** may be at most 2 minutes ahead of a node's clock.
+- **Rewards** start at 50,000,000 units per block and halve every four years.
+
+### How the program fits together
+
+```mermaid
+flowchart LR
+    W["Wallet"] <--> N["Node"]
+    O["Other nodes"] <--> N
+    N --> C["Chain rules<br/>and balances"]
+    N --> Q["Waiting payments"]
+    N --> D["Blocks on disk"]
+```
+
+The chain rules never touch the network or the disk, which makes them easier to test.
+Everything that arrives from outside is treated as hostile and checked in full.
 
 ## Try it
 
@@ -193,9 +253,6 @@ swaps, shared accounts and offline keys.
 
 ## The hard parts
 
-These were the most difficult problems in building hashchain, and how each one
-was solved.
-
 ### 1. Living with very large signatures
 
 Signatures make up about 98% of a full block. That affects the disk, the network
@@ -207,10 +264,9 @@ and how long a new node takes to join.
 | **Network:** nodes sent every block in full to every neighbor. Five nodes used 799 MB to share 9.4 MB of blocks. | A node sends the header and a list of transactions. The receiver asks only for the ones it does not have. | Full blocks now get through on slow, unreliable connections |
 | **Joining:** a new node fetched and checked one block at a time. | Blocks are fetched in batches, and each signature check takes 0.25 ms instead of 12 ms. | A year of empty blocks takes 4 hours instead of 12 days |
 
-An experimental mode, off by default, goes further: it replaces up to 512
-signatures in a block with one proof. That cuts a payment from about 6,900 bytes
-to about 600, but relies on newer, less tested cryptography. See
-[the guide](docs/guide.md#experimental-one-proof-per-block).
+An [experimental mode](docs/guide.md#experimental-one-proof-per-block), off by default,
+replaces up to 512 signatures with one proof. That cuts a payment to about 600 bytes,
+but relies on newer, less tested cryptography.
 
 ### 2. An exchange where trade order does not matter
 
@@ -261,31 +317,22 @@ agree on it.
 
 ### 5. Keeping blocks fast as accounts grow
 
-Every block header includes a hash of all balances. Recalculating that from
-scratch gets slower with every new account. hashchain keeps balances in a sparse
-Merkle tree, so it recalculates only the parts that changed.
-
-| Accounts | Recalculating everything | With the tree |
-| --- | --- | --- |
-| 10,000 | 46 ms | 2.8 ms |
-| 200,000 | 584 ms | 3.7 ms |
-
-*Time to update 200 balances, measured on an Apple M1.*
+Every block needs a new hash of all balances. Recalculating it from scratch took 584 ms
+with 200,000 accounts. The tree recalculates only the parts that changed, which takes
+3.7 ms, and barely slows down as accounts are added. (Measured on an Apple M1, changing
+200 balances.)
 
 ## How it is tested
 
-- **853 automated tests.** Many act as an attacker or cause a failure: forged
-  signatures, double spends, lying nodes, crashes and damaged files. NIST's
-  official test cases for checking this kind of signature also pass.
-- **More than 20 rounds of attack reviews.** These were done by AI agents, not by
-  human security experts. A weakness counts as fixed only when a test carries out
-  the attack and the attack fails.
-- **Random worlds.** Thousands of simulated networks combine lying nodes, wrong
-  clocks, crashes and lost messages, then check that nothing was paid twice.
-- **Simulations changed the rules.** One showed that a miner with 1% of the power
-  could cut the block rate to less than half by putting false times on blocks. The
-  limit on future block times is now 2 minutes instead of 2 hours.
-- **Real nodes still found more.** After 14 reviews and 10,000 random worlds, the
+- **853 automated tests** cover forged signatures, double spends, lying nodes, crashes
+  and damaged files. NIST's official test cases for checking signatures also pass.
+- **More than 20 rounds of attack reviews** were done by AI agents, not by human
+  security experts. A weakness counts as fixed only when a test carries out the attack
+  and the attack fails.
+- **Thousands of simulated networks** combine lying nodes, wrong clocks and lost
+  messages. One simulation showed that a miner with 1% of the power could cut the
+  block rate to less than half with false block times, so the rule was changed.
+- **Real nodes still found more.** After 14 reviews and 10,000 random simulations, the
   first swap between live nodes failed. Two miners that started together had each
   stayed on their own chain.
 
@@ -310,13 +357,10 @@ Every known weakness, fixed or not, is listed in the [gaps log](docs/gaps.md).
 
 ## Find your way around
 
-| Folder | What is in it |
-| --- | --- |
-| [`hashchain/`](hashchain) | The blockchain: rules, node, wallet and command line |
-| [`tests/`](tests) | The tests |
-| [`bench/`](bench) | Speed, size and reliability measurements |
-| [`docs/`](docs) | The [full guide](docs/guide.md), [gaps log](docs/gaps.md) and design notes |
-| [`vendor/`](vendor) | NIST's test cases |
+- [`hashchain/`](hashchain): the program
+- [`tests/`](tests) and [`bench/`](bench): tests and measurements
+- [`docs/`](docs): the [full guide](docs/guide.md), [gaps log](docs/gaps.md) and design notes
+- [`vendor/`](vendor): NIST's test cases
 
 ## License
 
