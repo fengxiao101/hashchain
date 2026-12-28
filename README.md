@@ -190,7 +190,8 @@ flowchart LR
     N --> D["Blocks on disk"]
 ```
 
-The chain rules never touch the network or the disk, which makes them easier to test.
+The chain rules are separate from the networking code, so they can be tested without
+running a node.
 Everything that arrives from outside is treated as hostile and checked in full.
 
 ## Try it
