@@ -101,6 +101,7 @@ cryptography.
 | **Exchange** | Trade coins for tokens, and back. All trades of a token in the same block get the same price. |
 | **Escrow and swaps** | Lock funds that the other person claims with a secret, or that return to you after a deadline. This also allows swaps between two networks. |
 | **Shared accounts** | Require, say, 2 of 3 people to approve a payment. |
+| **Vaults** | A stolen key can only ask for the coins and must wait. A second key, kept offline, takes them all back at once. |
 | **Balance proofs** | Check a balance against the block headers, instead of trusting the number a node gives you. |
 
 ## How it works
@@ -327,7 +328,7 @@ with 200,000 accounts. The tree recalculates only the parts that changed, which 
 
 ## How it is tested
 
-- **1,065 automated tests** cover forged signatures, double spends, lying nodes, crashes
+- **1,173 automated tests** cover forged signatures, double spends, lying nodes, crashes
   and damaged files. NIST's official test cases for checking signatures also pass.
 - **More than 20 rounds of attack reviews** were done by AI agents, not by human
   security experts. A weakness counts as fixed only when a test carries out the attack

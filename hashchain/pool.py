@@ -24,7 +24,8 @@ tests/test_always.py. The rules came out of five rounds of attacks:
   mined, so payments that die together when one of them is mined hold their
   places for nothing. That is how a swap claim was once pushed out for
   under 1% of what it was worth. So: one settlement per escrow, and the
-  payee's own is never displaced by a stranger's; behind a settlement only
+  payee's own is never displaced by a stranger's; behind a settlement, or
+  anything done with a vault (which its rescuer can make impossible), only
   settlements may wait (each cost its owner an escrow); a queue must be
   affordable at its DEAREST, whatever others do meanwhile (see `Walk`),
   when it comes in and again after every block; and what can die of old
@@ -34,9 +35,9 @@ tests/test_always.py. The rules came out of five rounds of attacks:
 import time
 from collections import OrderedDict
 
-from .chain import CLAIM, DEPOSIT, LOCK, REFUND, TRANSFER, ZERO_HASH, Invalid, Tx, apply_tx
+from .chain import CLAIM, DEPOSIT, LOCK, ON_VAULTS, PAY, REFUND, RESCUE, TRANSFER, ZERO_HASH, Invalid, Tx, apply_tx
 from .encoding import H
-from .state import escrow_key, pool_key, share_key, token_balance_key
+from .state import escrow_key, pool_key, share_key, token_balance_key, vault_key
 
 WALKS_KEPT = 128            # places in queues whose balances are remembered (about 50 kB each)
 
@@ -46,13 +47,15 @@ WINDOW = 16                 # payments one sender may have waiting
 MIN_LIFE = 10               # blocks a payment must still have to live (claims have deadlines, and may)
 DRAIN = 16                  # blocks a full pool may take to empty
 SETTLES = (CLAIM, REFUND)
+HINDERS = SETTLES + ON_VAULTS   # others can make these impossible,
+AFTER = SETTLES + (RESCUE,)     # so only these may stand behind them. (One rescue a block saved 9 vaults of 16 from a thief)
 
 SAME = "already have this payment"
 TAKEN = "another payment with this number is already waiting"
 USED = "nonce outside the accepted window"
 GAP = "an earlier payment from this sender is missing"
 FULL = "pending pool is full"
-BEHIND = "a claim or refund from this sender must be mined first"
+BEHIND = "a claim or refund from this sender, or what it does with a vault, must be mined first"
 SETTLING = "this escrow is already being claimed or refunded by a waiting payment"
 
 
@@ -117,6 +120,10 @@ class Walk:
             payee = found and found[3 if tx.kind == CLAIM else 2]
             if found and found[0] != ZERO_HASH and payee != tx.sender:
                 return {token_balance_key(found[0], payee)}
+        if tx.kind == PAY:
+            vault = self.state.get(vault_key(tx.action[1]))
+            if vault and vault[0] != ZERO_HASH and vault[6] != tx.sender:
+                return {token_balance_key(vault[0], vault[6])}
         return set()
 
     def step(self, tx: Tx) -> None:
@@ -231,8 +238,8 @@ class Pool:
         settles = tx.kind in SETTLES
         if last_block(tx) < height + MIN_LIFE - 1 and not settles and not known:
             raise Invalid(f"payment expires too soon: it needs at least {MIN_LIFE} blocks")
-        if not settles and not known and any(
-                e.kind in SETTLES for e in self.queue(tx.sender, count)[:tx.nonce - count]):
+        if tx.kind not in AFTER and not known and any(
+                e.kind in HINDERS for e in self.queue(tx.sender, count)[:tx.nonce - count]):
             raise Invalid(BEHIND)
         rival = self._rival(tx, state, count, least) if settles else []
         if not tx.sig:
@@ -246,7 +253,7 @@ class Pool:
         out = []
         for later in followers:
             try:
-                if not out and not (settles and later.kind not in SETTLES):
+                if not out and not (tx.kind in HINDERS and later.kind not in AFTER):
                     walk.step(later)
                     continue
             except Invalid:

@@ -117,7 +117,7 @@ def grow(headers, count, step=10, params=PARAMS, target=None, now=None, state_ro
         parent = headers[-1]
         header = Header(params.chain_id, parent.height + 1, parent.hash, tx_root(()), wit_root(()),
                         state_root or parent.state_root, parent.timestamp + step,
-                        compute_next_target(params, parent, by_hash.get), MINER, 0)
+                        compute_next_target(params, parent, by_hash.get), MINER, 0, params.edition_at(parent.height + 1))
         header = mine(Block(header), 0, 10**8).header
         headers.append(header)
         by_hash[header.hash] = header

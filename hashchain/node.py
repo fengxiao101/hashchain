@@ -172,9 +172,11 @@ class Node:
             self._store = DiskBlocks(
                 os.path.join(datadir, "blocks.dat"),
                 lambda raw: Block.decode(raw, params.max_txs, params.aggregation),
-                network_id=params.chain_id, older_ids=params.older_ids(), decode_slim=lambda raw: Block.read_slim(raw, params.max_txs),
+                network_id=params.chain_id, older_ids=params.older_ids(), by_rules=params.ids_by_rules(),
+                decode_slim=lambda raw: Block.read_slim(raw, params.max_txs),
                 piece_bytes=PIECE_BYTES if keep_signatures else None)
         self.chain = Chain(params, clock, blocks=self._store)
+        self._began = {}             # neighbour -> edition of the rules its network began with, if that is all that differs
         self.peers = list(peers)     # the operator's own peers: always used, never dropped
         # Finding more peers (off unless asked for). Addresses learned from
         # others are hostile input; peers.py holds the rules for them.
@@ -1051,6 +1053,9 @@ class Node:
         tally = {"headers": 0, "blocks": 0, "strange": False} if tally is None else tally
         _, status = http_json("GET", peer + "/status", most=SMALL)
         if status["chain_id"] != self.params.chain_id.hex():
+            began = self.params.ids_by_rules().get(bytes.fromhex(str(status["chain_id"])[:64]))
+            if began is not None and peer in self.peers:
+                self._began[peer] = began       # (a name of ours, so there are few)
             return False                # not our network: not a peer of ours at all
         if int(status["work"]) <= self.chain.total_work:
             return
@@ -1342,8 +1347,12 @@ class Node:
         if others:
             said.append(f"{', '.join(others[:3])}{' and others' if others[3:] else ''}, named with --peer, "
                         f"{'is' if len(others) == 1 else 'are'} of another network: started with another --network, --bits, "
-                        f"--spacing, --memory or --aggregate, or by a version of this program with other rules. No block and "
+                        f"--spacing, --memory, --rules or --aggregate, or by a version of this program with other rules. No block and "
                         f"no payment goes between you")
+            began = {self._began[url] for url in others if url in self._began}
+            if len(began) == 1:
+                said.append(f"It is this network but for one thing: it began with edition {min(began)} of the rules. To join it, start "
+                            f"with --rules {min(began)}, and say that with every command")
         if self.alone():
             said.append("No neighbour of this network has answered " + ("for some minutes" if self._heard else "since the start")
                         + ". Until one does, this node is alone. What it mines, and payments that it shows as mined, are "

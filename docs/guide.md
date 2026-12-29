@@ -248,6 +248,74 @@ A shared account does the same with `multisig-trade`, `multisig-pool-deposit`
 and `multisig-pool-withdraw`: each writes a draft, which its owners sign and
 send like any other. Signing takes time, so a draft allows 2% by default.
 
+### Vaults: coin that a stolen key cannot take
+
+Whoever gets your key can send all you have, at once. A vault gives you time. It has two
+keys: your everyday key can only **ask** for coin and must then wait, and a **rescue key**
+can take everything back at any moment.
+
+Make the rescue key first. Put it on paper with `backup`, and keep it away from this
+computer, best on one that is never online:
+
+```bash
+python3 -m hashchain wallet-new rescue.pem
+```
+
+Then fill the vault. `--delay` is in blocks. This example waits half a minute so that you can
+try it; leave it out and it is a day:
+
+```bash
+python3 -m hashchain vault-new alice.pem 5000000 --rescue RESCUE_ADDRESS --delay 3 --wait 60
+```
+
+It prints the vault's id. Write it down with the rescue key. Now let somebody stand guard:
+
+```bash
+python3 -m hashchain vault-watch VAULT_ID --time 20
+```
+
+Without `--time` it goes on for ever. It says ALARM and ends as soon as somebody asks (exit
+code 3), and also when it cannot see the chain any more (exit code 4), so that a script can
+wake you either way. **A vault that nobody watches only makes a thief wait.**
+
+To take something out yourself, ask, wait, and have it paid:
+
+```bash
+python3 -m hashchain vault-ask alice.pem VAULT_ID 1000000 BOB_ADDRESS --wait 60
+```
+
+```bash
+python3 -m hashchain vault VAULT_ID
+```
+
+```bash
+python3 -m hashchain vault-pay alice.pem VAULT_ID --wait 60
+```
+
+And if it was not you who asked:
+
+```bash
+python3 -m hashchain vault-rescue rescue.pem VAULT_ID
+```
+
+It stays until the rescue is in a block. If it says that nothing is rescued yet, run it again:
+that never does harm, and it offers miners more as the thief's time comes near. In the last
+three blocks it is an auction between you and the thief, and it offers an eighth of the vault,
+then a quarter, then half. **So be early.**
+
+- The rescue key needs no coin of its own: the fee comes out of what it rescues. For a vault
+  of tokens it does need some, and `vault-new` says how much.
+- Whoever has the rescue key has everything in the vault. Guard it better than the other. It
+  can be a shared account (`multisig-vault-rescue`), so that no one person can use it.
+- For a rescue key that never goes online, make a shared account that needs one signature of one
+  key (`multisig-new 1 PUBKEY`) and give its address to `--rescue`. `multisig-vault-rescue` then
+  writes a draft on any computer, and the key signs it on its own.
+- `--expect ADDRESS` keeps the guard quiet about requests of yours. Use an address with another key
+  than the one that asks: whoever stole that one can have the coin sent to it too.
+- A vault keeps one request. A new one takes its place, and the wait begins again.
+- After a theft, what the everyday key's own address holds is not protected. Only what is in
+  the vault is.
+
 ### Shared accounts
 
 An account that needs, say, two of three people to agree. Each owner prints
@@ -489,6 +557,11 @@ proofs are as before, and nothing about the rules changes. What to know:
 
 ### If you ran an earlier version
 
+**From stage 27** (published December 28, 2026): everything goes on as it was if you say `--rules 3`,
+before the name of the command, on every node and wallet. New networks have vaults, and are others.
+
+**From before stage 21:**
+
 The rules for blocks changed with stages 21 to 25 (December 28, 2026): mining needs
 memory, and one payment can open at most four accounts. Software with other rules
 makes another network, so:
@@ -525,8 +598,10 @@ network keeps its id, and everybody keeps their coins.
 - A node that was updated too late leaves out the blocks that broke the new
   rules and fetches the right ones.
 
-No change is scheduled now. The mechanism is tested with an edition made up
-for the purpose (`tests/test_editions.py`).
+The rules with vaults are edition 4, and networks begin with it since stage 28. One that began
+before goes on with edition 3 if you say `--rules 3` with every command, before its name. It then has no
+vaults. No change on the way is scheduled for any network. That mechanism is tested with an
+edition made up for the purpose (`tests/test_editions.py`).
 
 ## Experimental: one proof per block
 
@@ -793,6 +868,11 @@ The full list, with what has been fixed and how each fix is tested, is in
 - **Payments in a block that loses a fork go back to the pending pool** of
   nodes that saw the fork. A node that never held the losing block gets them
   when those nodes next offer their pools again.
+- **A flood of connections is not stopped here.** Up to some 3,000 new ones a second a node on
+  this laptop still answers everybody. From about 4,500 on it does not. If strangers can reach
+  yours, let the firewall in front of it limit new connections for each address.
+- **A vault helps only whoever looks.** If nobody notices the request within the waiting time, the
+  thief is paid.
 - **Links between nodes are plain HTTP**, bound to this machine by
   default, with no encryption. Peer discovery is optional and off: it
   failed four reviews before passing one.
@@ -840,6 +920,7 @@ hashchain/library.py    OpenSSL called as a library, to check signatures faster
 hashchain/exchange.py   what a block of trades with one pool comes to: the arithmetic alone
 hashchain/paper.py      a key as lines to write down, and back
 hashchain/history.py    who paid an address, out of checked blocks
+hashchain/vaults.py     vaults as their owner deals with them, and the guard
 hashchain/explore.py    pages about the chain, for a browser on this machine
 hashchain/index.py      what is kept in memory for every block, in little room
 hashchain/state.py      the state tree: entries, root, proofs of presence and absence

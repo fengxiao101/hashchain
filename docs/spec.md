@@ -39,6 +39,10 @@ dated too far ahead).
 | `max_new` | 0 to 32 | 4 |
 | `genesis_time` | 0 to 2^40 | 1,798,243,200 |
 | `memory_mb` | 0, 1, 2, 4, 8, 16, 32, 64 | `--memory`; 2 |
+| `rules` | 3 or 4 | `--rules`; 4 |
+
+`rules` is the edition of the rules that the network goes by. Edition 4 has vaults
+(section 8). Otherwise the two differ in the network's id and the first byte of a header only.
 
 `2 * reward * halving_interval` must be below 2^64.
 
@@ -49,7 +53,8 @@ dated too far ahead).
                  || 0x03 "entry-cost" u64(entry_cost)               if not 0
                  || 0x04 "genesis-time" u64(genesis_time)           if not 0
                  || 0x05 "memory-mb" u64(memory_mb)                 if not 0
-                 || 0x06 "max-new" u64(max_new)                     if not 0)
+                 || 0x06 "max-new" u64(max_new)                     if not 0
+                 || 0x07 "rules" u64(rules)                         if not 3)
 
     initial_target = 2^(256 - difficulty_bits) - 1
     easiest_target = min(2^252 - 1, 2^(264 - difficulty_bits) - 1)
@@ -93,8 +98,12 @@ rising, each signature as long as that member's suite says.
 | order | `0x06 token u8(side: 0 or 1) u64(amount) u64(least)` |
 | deposit | `0x07 token u64(coin) u64(tokens) u64(least)` |
 | withdraw | `0x08 token u64(shares) u64(least coin) u64(least tokens)` |
+| vault | `0x09 asset u64(amount) rescuer u64(delay)` |
+| ask | `0x0A vault u64(amount) to` |
+| pay | `0x0B vault` |
+| rescue | `0x0C vault` |
 
-Tokens, escrows, assets, recipients and hashlocks are 32 bytes; an asset of 32
+Tokens, escrows, vaults, assets, recipients, rescuers, `to` and hashlocks are 32 bytes; an asset of 32
 zero bytes is coin. Side 1 sells coin, side 0 sells the token.
 
     txid    = H("tx", body)
@@ -105,7 +114,7 @@ It is authorised if every signature in it is good for `signed` under its key.
 
 ## 5. A block
 
-    header = u8(3) || chain_id || u64(height) || previous block's hash
+    header = u8(rules) || chain_id || u64(height) || previous block's hash
              || tx_root || wit_root || state_root || u64(timestamp)
              || target (32 bytes, big-endian) || miner's address || u64(nonce)
     block  = header || u32(number of transactions) || the transactions
@@ -121,8 +130,8 @@ target `initial_target`, nonce 0.
 Every other block is valid if its parent is, and:
 
 1. It is at most 1,000,000 bytes long and has at most `max_txs` transactions.
-2. Its first byte is 3 and its chain id is the network's. (No network has later
-   rules yet. When one does, they begin at a height, and the byte is higher.)
+2. Its first byte is the network's `rules` and its chain id is the network's. (No network
+   changes its rules on the way yet. When one does, the new ones begin at a height.)
 3. `height` is the parent's plus one, `timestamp` is greater than the parent's.
 4. `target` is the one that section 6 gives, and the work is done.
 5. Both roots are those of its transactions.
@@ -175,6 +184,7 @@ A set of entries. Each has a key, whose first byte says what it is, and a value.
 | escrow | `0x03 escrow` | `asset u64(amount) locker recipient hashlock u64(deadline)` |
 | pool | `0x04 token` | `u64(coin) u64(tokens) u64(shares)` |
 | pool shares | `0x05 token holder` | `u64(shares)` |
+| vault | `0x06 vault` | `asset u64(amount) owner rescuer u64(delay) u64(asked) to u64(ready)` |
 
 Token balances and pool shares of zero are not in the state: an entry that comes
 to zero is removed. An account, once there, stays, also with nothing in it.
@@ -204,10 +214,10 @@ Sums on the way there may be of any size.
 - Every output's amount is at least 1.
 - `expires` is 0 or at least `height`.
 - `nonce` equals the sender's account's (0 if there is no account there).
-- `income`: for a claim or refund that pays coin to the sender, that amount; else 0.
+- `income`: for a claim, refund, pay or rescue that pays coin to the sender, that amount; else 0.
 - The sender has an account there, or `income` is above 0.
-- `spent` = fee + (with no action: the sum of the outputs) + (locking coin: the
-  amount). `spent <= balance + income`.
+- `spent` = fee + (with no action: the sum of the outputs) + (locking coin, or
+  putting it in a vault: the amount). `spent <= balance + income`.
 - If the sender has no account there, `income - spent >= min_new_account + entry_cost`.
 - The sender's account becomes `(balance + income - spent, nonce + 1)`.
 
@@ -236,6 +246,29 @@ the claim. **Refund.** The escrow is there, `height > deadline`. The amount goes
 to the locker. In both the escrow is removed; coin that goes to the sender is
 the `income` above and not added again; `min_new_account` is not asked of an
 account that this opens for somebody other than the sender.
+
+**Vault, ask, pay, rescue.** Only if `rules` is 4; with 3 a transaction with one of these is not
+valid.
+
+- *Vault.* Amount at least 1, `1 <= delay <= 2^32`, and the rescuer is not the sender. If the asset
+  is a token, it is there, and the amount leaves the sender's balance of it. If it is coin, the
+  amount is at least `min_new_account + entry_cost`, whether or not the rescuer has an account. If
+  it is a token, the rescuer has an account there. New entry: vault `H("vault", txid)` with
+  `(asset, amount, owner = sender, rescuer, delay, asked = 0, to = zeros, ready = 0)`.
+- *Ask.* The vault is there and the sender is its owner. The amount is at most what the vault
+  holds. It is 0 if and only if `to` is 32 zero bytes. (An ask of 0 is valid also when nothing was
+  asked.) If the asset is coin and the amount is not 0: when `to` has no account there, the amount is
+  at least `min_new_account`; and what the vault holds less the amount is 0 or at least
+  `min_new_account + entry_cost`. A token may be asked for in any amount. The vault's `asked` and `to` become these,
+  whatever they were, and its `ready` becomes `height + delay`, or 0 if the amount is 0.
+- *Pay.* The vault is there, the sender is its owner, `asked` is not 0, `height >= ready`. That
+  amount goes to `to`, and leaves the vault.
+- *Rescue.* The vault is there and the sender is its rescuer. All it holds goes to the sender.
+
+For pay and rescue: coin that goes to the sender is the `income` above and not added again; coin
+for somebody else is added to their account, and `min_new_account` is not asked of one that this
+opens; a token is added to the receiver's balance. A vault that then holds nothing is removed. Of
+one that holds some still, `asked`, `to` and `ready` become zeros.
 
 **Order, deposit, withdraw.** The token is there. An order: amount and least at
 least 1. A deposit: coin and tokens at least 1. A withdrawal: shares at least 1.

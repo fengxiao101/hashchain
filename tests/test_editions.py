@@ -26,8 +26,9 @@ NEW = None                      # made in setUpModule: it needs the edition
 
 
 def setUpModule():
-    global NEW
-    patch = mock.patch.dict(chain_module.EDITIONS, {4: Edition(retired=frozenset({1}))})
+    global NEW, REAL
+    REAL = chain_module.EDITIONS[4]
+    patch = mock.patch.dict(chain_module.EDITIONS, {e: Edition(retired=frozenset({1})) for e in (4, 5)})
     patch.start()
     unittest.addModuleCleanup(patch.stop)
     NEW = replace(OLD, changes=((AT, 4),))
@@ -45,7 +46,7 @@ class Rules(unittest.TestCase):
     def test_the_network_stays_the_same(self):
         self.assertEqual(OLD.chain_id, NEW.chain_id)
         self.assertEqual([NEW.edition_at(h) for h in (0, AT - 1, AT, 10**9)], [3, 3, 4, 4])
-        for bad in (((5, 5),), ((0, 4),), ((5, 3),), ((5, 4), (5, 4)), ((9, 4), (5, 4))):
+        for bad in (((5, 6),), ((0, 4),), ((5, 3),), ((5, 4), (5, 4)), ((9, 4), (5, 4))):
             with self.assertRaises(ValueError, msg=bad):
                 replace(OLD, changes=bad)
         with mock.patch.dict(chain_module.CHANGES, {"editions": ((AT, 4),)}):
@@ -367,9 +368,12 @@ class Commands(Lab):
     """What people see and what they are kept from."""
 
     def setUp(self):
+        patch = mock.patch.dict(chain_module.EDITIONS, {4: REAL})       # commands begin with it
+        patch.start()
+        self.addCleanup(patch.stop)
         super().setUp()
         self.block([], self.addr("me"), 3)
-        self.later = replace(self.P, changes=((self.chain.height + 1, 4),))
+        self.later = replace(self.P, changes=((self.chain.height + 1, 5),))
         self.ahead = Node(self.later, clock=self.clock)
         for h in self.chain.main[1:]:
             self.ahead.submit_block(self.chain.blocks[h], relay=False)
@@ -435,7 +439,7 @@ class Commands(Lab):
                     os.unlink(self.key("me") + ".sent")
 
     def test_keys_that_will_not_count(self):
-        changed = replace(self.P, changes=((self.chain.height + 8641, 4),))
+        changed = replace(self.P, changes=((self.chain.height + 8641, 5),))
         with mock.patch.object(cli, "_params", lambda args: changed):
             out, stop = self.pay()
         self.assertIsNone(stop, out)

@@ -17,14 +17,15 @@ import time
 from math import isqrt
 from urllib.parse import urlsplit
 
-from . import effort, exchange, files, history, paper, sig, wallet
-from .chain import (CLAIM, DEPOSIT, ISSUE, LOCK, MULTI_SUITE, ORDER, REFUND, TRADES, TRANSFER, WITHDRAW, ZERO_HASH, Block, Invalid,
-                    Params, Tx, address, encode_multi_sig, encode_policy, escrow_key, parse_policy,
+from . import effort, exchange, files, history, paper, sig, vaults, wallet
+from .chain import (ASK, CLAIM, DEPOSIT, EDITIONS, FIRST_EDITION, ISSUE, LATEST_EDITION, LOCK, MAX_DELAY, MULTI_SUITE,
+                    ON_VAULTS, ORDER, PAY, REFUND, RESCUE, TRADES, TRANSFER, VAULT, WITHDRAW, ZERO_HASH, Block, Invalid, Params, Tx, address, encode_multi_sig, encode_policy, escrow_key, parse_policy,
                     pool_key, share_key, token_balance_key, trade_outcome, tx_root, verify_tx)
 from .encoding import H, HASH_LEN, DecodeError, Reader
 from .light import OUTDATED
 from .net import http_json
 from .node import KEEP_LEAST, Node
+from .pool import raise_by
 from .wallet import Entry, Nodes, Sender, Shared, Stop, need_vouched, open_view
 from .wallet import safe as _safe
 
@@ -114,7 +115,8 @@ def _fee(text: str) -> int:
 MEMORY = 2                  # MB for each try at a block, unless the network says otherwise
 
 
-def cli_params(network: str, bits: int, spacing: int, aggregate: bool = False, memory: int = 0) -> Params:
+def cli_params(network: str, bits: int, spacing: int, aggregate: bool = False, memory: int = 0,
+               rules: int = LATEST_EDITION) -> Params:
     extra = {"aggregation": True, "max_txs": 512} if aggregate else {}
     # The reward halves every four years, whatever the spacing. (The plain
     # default, a number of blocks taken from a chain with ten-minute blocks,
@@ -124,16 +126,17 @@ def cli_params(network: str, bits: int, spacing: int, aggregate: bool = False, m
     return Params(name=network, difficulty_bits=bits, block_seconds=spacing, memory_mb=memory,
                   halving_interval=max(1, 4 * 31_557_600 // spacing),
                   min_new_account=MIN_NEW_ACCOUNT, entry_cost=ENTRY_COST, max_new=MAX_NEW,
-                  genesis_time=GENESIS_TIME, **extra)
+                  genesis_time=GENESIS_TIME, rules=rules, **extra)
 
 
 def _their_params(args) -> Params:
     """The other network of a swap."""
-    return cli_params(args.their_network, args.their_bits, args.their_spacing, memory=args.their_memory)
+    return cli_params(args.their_network, args.their_bits, args.their_spacing, memory=args.their_memory,
+                      rules=args.their_rules)
 
 
 def _params(args) -> Params:
-    return cli_params(args.network, args.bits, args.spacing, args.aggregate, args.memory)
+    return cli_params(args.network, args.bits, args.spacing, args.aggregate, args.memory, args.rules)
 
 
 def _ask(prompt: str) -> str:
@@ -408,11 +411,11 @@ def cmd_history(args):
     print(f"blocks {low} to {top}, by {_how_sure(client)}")
     unsure = 0
     for e in events:
-        if e.what == "claim?" and e.other != args.address:
+        if e.what in ("claim?", "vault?") and e.other != args.address:
             unsure += 1
             continue
         deep = client.height - e.height + 1
-        unit = "" if e.asset is None else "coin" if e.asset == wallet.ZERO_HASH else f"of token {e.asset.hex()}"
+        unit = "(coin or a token: these blocks do not say)" if e.asset is None else "coin" if e.asset == wallet.ZERO_HASH else f"of token {e.asset.hex()}"
         other = e.other and wallet.show_address(e.other)
         text = {"mined": f"MINED     {e.amount} coin",
                 "in": f"RECEIVED  {e.amount} {unit} from {other}",
@@ -422,15 +425,22 @@ def cmd_history(args):
                 "given": f"paid      {e.amount} {unit} to {other}, who claimed what was locked for them",
                 "refunded": f"CAME BACK {e.amount} {unit} that was locked for {other}",
                 "lost": f"went back {e.amount} {unit} to {other}, who had locked it for this address",
+                "vaulted": f"vault     {e.amount} {unit} put under two keys, the other is {other}",
+                "asked": f"asked     {e.amount or 0} {unit} of a vault for {other}" if e.amount else "asked     nothing of a vault any more",
+                "vault-in": f"RECEIVED  {e.amount} {unit} from a vault of {other}",
+                "vault-out": f"paid      {e.amount} {unit} from its vault to {other}",
+                "rescued": f"RESCUED   {e.amount} {unit} from the vault of {other}",
+                "unpaid": f"rescued   {e.amount} {unit} from its vault, by {other}",
+                "vault?": f"{e.tx.kind} a vault that was made before these blocks, or in one that is missing" if e.tx else "",
                 "claim?": "claim or refund of what was locked before these blocks, or in one that is missing"}.get(
                     e.what) or f"sent      {wallet.describe(e.tx, args.address)}"
         print(f"block {e.height}: {text}" + (f"; id {e.tx.txid.hex()}" if e.tx else "")
-              + (f"; escrow {e.escrow.hex()}" if e.escrow else "")
+              + (f"; {'vault' if e.tx.kind in (VAULT, *ON_VAULTS) else 'escrow'} {e.escrow.hex()}" if e.escrow else "")
               + (f"   <- only {deep} deep, may still be undone" if deep < SHALLOW else ""))
     if not events:
         print("nothing")
     if unsure:
-        print(f"NOTE: {unsure} claims or refunds here are of what was locked before block {low}. If any of it was for "
+        print(f"NOTE: {unsure} claims, refunds, or things done with vaults, here are of what was put away before block {low}. If any of it was for "
               f"this address, it is not shown; ask from further back with --since")
     if any(e.what == "trade" for e in events):
         print("NOTE: a block does not say what a trade brought; 'verify-balance' shows what there is now")
@@ -1297,6 +1307,229 @@ def cmd_escrow(args):
     _not_outdated(client, args)
 
 
+# ---- coin under two keys and a waiting time ------------------------------
+
+def _act(args, action: tuple, **more):
+    """Send it with a key; or, for a shared account, write the draft."""
+    if hasattr(args, "policy"):
+        return _draft(args, (), lambda height: action, **more), None
+    return _submit(args, action=action, **more)
+
+
+def _vault(args) -> tuple:
+    """(chain, nodes, the vault), or Stop."""
+    client, nodes = _view(args)(), _nodes(args)
+    found = vaults.look(nodes, client, args.vault)
+    if found is None:
+        raise Stop("error: no such vault at the chain tip (never made, not mined yet, or emptied: 'history' with the "
+                   "address of its owner or rescuer shows which)")
+    return client, nodes, found
+
+
+def _done(args, entry, known) -> None:
+    if known is not None:
+        _await(args, entry, known)
+
+
+def cmd_vault_new(args):
+    blocks = args.delay or max(1, vaults.DAY // args.spacing)
+    me = address(MULTI_SUITE, _policy(args.policy)) if hasattr(args, "policy") else _sender(args).address
+    if args.rescue == me:
+        raise Stop("error: the rescue key must be another one than the key that asks, or a thief has both. Make one with "
+                   "'wallet-new', put it on paper with 'backup', and keep it away from this machine. Nothing was sent.")
+    least = MIN_NEW_ACCOUNT + ENTRY_COST + wallet.CLAIM_ROOM
+    if not args.token and args.amount < least:
+        raise Stop(f"error: a vault should hold at least {least} coin: a new rescue key pays its fee, and for its account, out "
+                   f"of what it rescues. Nothing was sent.")
+    client = _view(args)()
+    need_vouched(client, "filling a vault")
+    if args.token:
+        holds = _nodes(args).account(client, args.rescue)[0]
+        if holds < ENTRY_COST + wallet.CLAIM_ROOM:
+            raise Stop(f"error: a rescue of tokens is paid for in coin, and the rescue key's address holds {holds}. Send it "
+                       f"{ENTRY_COST + wallet.CLAIM_ROOM - holds} first, and leave that there. More is better: a thief can keep a "
+                       f"rescue out by paying miners more than it can. Nothing was sent.")
+        print(f"NOTE: a rescue of tokens is paid for in coin that the rescue key's address holds: {ENTRY_COST + wallet.CLAIM_ROOM} for "
+              f"EACH vault of tokens it is to rescue. It holds {holds}")
+    has = _nodes(args).account(client, me)[0] - (0 if args.token else args.amount) - ENTRY_COST
+    if 0 <= has < wallet.CLAIM_ROOM:
+        print(f"NOTE: this leaves some {has} coin outside. To ask for anything, and to have it paid, costs an ordinary fee each time, "
+              f"and that is paid from outside the vault")
+    print(f"filling it costs {ENTRY_COST} coin besides the fee, once")
+    if blocks < 60:
+        print(f"NOTE: {blocks} blocks are few: whoever has much of the mining power can ask and be paid in blocks they show only "
+              f"afterwards, before anybody sees it. A day is the usual waiting time")
+    if blocks * args.spacing < 6 * 3600:
+        print(f"NOTE: {vaults.about(blocks, args.spacing)} is all the time you will have to see that somebody else asks, and to "
+              f"fetch the rescue key")
+    print(f"{format_address(args.rescue)} will be able to take ALL of it at any moment. That must be a key of YOURS")
+    entry, known = _act(args, (VAULT, args.token or ZERO_HASH, args.amount, args.rescue, blocks))
+    tx = getattr(entry, "tx", entry)
+    print("vault id:", H(b"vault", tx.txid).hex())
+    print("write that id down beside the rescue key: 'vault-rescue' needs both (should it be lost: 'history' with either address and "
+          f"--since {max(1, client.height)} finds it)")
+    print("now have it watched: 'vault-watch' with that id. A vault that nobody watches only makes a thief wait")
+    _done(args, entry, known)
+
+
+def cmd_vault(args):
+    """Read a vault by proof."""
+    client, _, v = _vault(args)
+    print(f"by proof; this rests on {_how_sure(client)}")
+    print(f"holds {vaults.amount(v.amount, v.asset)}")
+    print(f"asks:    {format_address(v.owner)}\nrescues: {format_address(v.rescuer)}")
+    print(f"waiting time: {v.delay} blocks, {vaults.about(v.delay, args.spacing)}")
+    print(vaults.request(v, client.height, args.spacing))
+    if v.asked:
+        print(f"if that is not your doing: vault-rescue RESCUE_KEYFILE {args.vault.hex()}")
+    _not_outdated(client, args)
+
+
+def cmd_vault_ask(args):
+    client, _, v = _vault(args)
+    if args.amount > v.amount:
+        raise Stop(f"error: that vault holds {vaults.amount(v.amount, v.asset)}. Nothing was sent.")
+    if v.asked and not args.replace:
+        raise Stop(f"STOPPED: {vaults.request(v, client.height, args.spacing)}. A vault keeps one request, so this would take its "
+                   f"place, and the waiting time would begin again. Say --replace if you mean that. IF THE FIRST IS NOT YOURS, "
+                   f"somebody has your key: vault-rescue RESCUE_KEYFILE {args.vault.hex()}. Nothing was sent.")
+    rest = v.amount - args.amount
+    if v.asset == ZERO_HASH and 0 < rest < MIN_NEW_ACCOUNT + ENTRY_COST + wallet.CLAIM_ROOM:
+        raise Stop(f"error: that would leave {rest} coin in the vault, too little to be rescued. Ask for all {v.amount}, or leave "
+                   f"at least {MIN_NEW_ACCOUNT + ENTRY_COST + wallet.CLAIM_ROOM}. Nothing was sent.")
+    print(f"it can be paid about {v.delay} blocks after this is mined ({vaults.about(v.delay, args.spacing)}): run 'vault-pay' then")
+    _done(args, *_act(args, (ASK, args.vault, args.amount, args.to)))
+
+
+def cmd_vault_unask(args):
+    _, _, v = _vault(args)
+    if not v.asked:
+        raise Stop("nothing is asked of that vault. Nothing was sent.")
+    print("NOTE: if you did not ask, somebody has your key and can ask again: then only 'vault-rescue' helps")
+    _done(args, *_act(args, (ASK, args.vault, 0, ZERO_HASH)))
+
+
+def cmd_vault_pay(args):
+    client, nodes, v = _vault(args)
+    if not v.asked:
+        raise Stop("error: nothing is asked of that vault: 'vault-ask' comes first. Nothing was sent.")
+    if client.height + 1 < v.ready:
+        raise Stop(f"error: too early: {vaults.request(v, client.height, args.spacing)}. Nothing was sent.")
+    print(f"has it pay {vaults.amount(v.asked, v.asset)} to {format_address(v.to)}")
+    _done(args, *_act(args, (PAY, args.vault), burn=_claim_burn(nodes, client, _params(args), v.asset, v.to),
+                      income=v.asked if v.asset == ZERO_HASH and v.to == v.owner else 0))
+
+
+def cmd_vault_rescue(args):
+    """Everything to the rescue key's own address, now."""
+    client, nodes, v = _vault(args)
+    if not client.vouched and not args.force:
+        raise Stop("STOPPED: nobody this wallet has reason to believe shows this chain, so the vault may not be what it seems. Name "
+                   "a node of yours with --trust-node, or two nodes run by different people, each with --node. IF THERE IS NO TIME "
+                   "for that, say --force: a rescue shows no secret and can pay nobody but the rescue key. It then offers an "
+                   "ordinary fee, unless you give one with --fee and --allow-high-fee. Nothing was sent.")
+    coin, action, params = v.asset == ZERO_HASH, (RESCUE, args.vault), _params(args)
+    account, burn = nodes.account(client, v.rescuer), _claim_burn(nodes, client, params, v.asset, v.rescuer)
+    most = account[0] + (v.amount if coin else 0) - burn - (MIN_NEW_ACCOUNT if account == (0, 0) else 0)
+    left = v.ready - client.height - 1 if v.asked else wallet.NEAR + 1      # blocks before the one that can pay the other
+    shared = hasattr(args, "policy")
+    sender = None if shared else _sender(args)
+    if (address(MULTI_SUITE, _policy(args.policy)) if shared else sender.address) != v.rescuer:
+        raise Stop(f"error: this is not that vault's rescue key. It is the key of {format_address(v.rescuer)}. "
+                   f"Nothing was sent.")
+    print(f"takes {vaults.amount(v.amount, v.asset)} to {format_address(v.rescuer)}")
+    if burn:
+        print(f"besides the fee it costs {burn} coin, once: to open an entry for the rescue key")
+    if v.asked and left <= wallet.NEAR:
+        print("HURRY: what is asked of it can be paid " + ("NOW" if left <= 0 else f"in {left} block{'s' * (left > 1)}")
+              + ". Whichever pays miners more is taken first")
+
+    def fee_at(size, usual, least, before=0):
+        if not client.vouched:              # (the amount may be made up, and a share of it would be all there is)
+            return max(least, min(usual, most))
+        fee = wallet.rescue_fee(v.amount, v.asset, usual, size, least, left, before, most)
+        if fee > usual:
+            print(f"offers a fee of {fee} (an ordinary payment would pay {usual}; --fee sets another): whoever wants it kept out has "
+                  f"to outbid it")
+        elif fee < usual:
+            print(f"offers a fee of {fee}, half of what is in it, though it may take {usual} to be mined soon. To offer more: --fee")
+        return fee
+    if shared:
+        tx, _ = _act(args, action, income=v.amount if coin else 0, burn=burn, fee_at=fee_at)
+        if tx.fee > wallet.HIGH_FEE_FACTOR * max(1, _multi_fee_floor(tx, parse_policy(tx.pubkey))):
+            print("that fee is meant: whoever signs has to say --allow-high-fee")
+        return
+    size, least = sender.size_of((), action), 0
+    least = -(-size * Node.MIN_FEE_RATE // 1000)
+    waiting = sender.on_its_way(action, account[1])
+    before = waiting.tx.fee if waiting else 0
+    fee = args.fee if args.fee is not None else fee_at(size, sender.fee_for((), action, None, True), least, before)
+    entry = known = None
+    if waiting and (args.fee is not None and fee != before or fee >= before + raise_by(before, least)) and client.vouched:
+        try:
+            entry, known = sender.replace(waiting.tx.nonce, fee=fee, allow_high_fee=args.allow_high_fee or args.fee is None,
+                                          expires_in=args.expires_in)
+            print(f"it was on its way with a fee of {before}, and now offers {fee}")
+        except Stop as stop:
+            if args.fee is not None:
+                raise
+            print(stop)
+    elif waiting:
+        print(f"it is on its way already, with a fee of {before}. To offer more: --fee")
+    if entry is None:
+        entry, known = _submit(args, action=action, income=v.amount if coin else 0, burn=burn, fee=fee,
+                               allow_high_fee=args.allow_high_fee or args.fee is None, anybody=args.force)
+    if args.wait != 0 and client.vouched:
+        # "Sent" is not "rescued", and there may be no second evening to find that out.
+        if args.wait is None:
+            args.wait = 20 * args.spacing
+            print(f"watching until it is mined, {args.wait} seconds at the most (--wait 0 to leave at once)")
+        try:
+            _await(args, entry, known)
+        except Stop as stop:
+            if vaults.look(nodes, _view(args)(), args.vault) is None:
+                raise Stop(f"{stop} The vault is empty now, so it was rescued or paid: 'history {format_address(v.rescuer)}' shows "
+                           f"which") from None
+            raise Stop(f"{stop} THE VAULT IS NOT RESCUED YET. Run the same command again: it goes on, and offers more when time is "
+                       f"short") from None
+    else:
+        print("accepted by the node, NOT yet mined, so NOT rescued yet. Run the same command again until it says that the vault is "
+              "not there")
+    print("whoever has the other key can still take what its own address holds. Move that as well, and use that key no more")
+
+
+def cmd_vault_watch(args):
+    """Stand guard. The exit code tells a script what happened."""
+    view, nodes, own = _view(args), _nodes(args), _own(args)
+    guard = vaults.Guard(args.vaults, args.expect or (), args.spacing)
+
+    def alone():
+        said = []
+        wallet._told.discard(wallet.ALONE)
+        wallet.note_if_alone(own, said.append)
+        return said[0] if said else None
+    try:
+        client = view()
+        need_vouched(client, "standing guard", "It would show you whatever a stranger's node makes up")
+    except Stop as stop:
+        print(f"\aALARM: this guard CANNOT SEE anything, so nobody stands guard: {stop}", flush=True)
+        sys.exit(4)
+    for name in args.vaults:
+        v = vaults.look(nodes, client, name)
+        if v and v.owner in guard.expected:
+            raise Stop("error: --expect with the address of the key that asks would hide a thief who has that key. Have it "
+                       "paid to an address with another key, or leave --expect out")
+        print(f"vault {name.hex()}: " + (f"holds {vaults.amount(v.amount, v.asset)}; "
+                                         f"{vaults.request(v, client.height, args.spacing)}" if v else
+                                         "not there. If it was made just now, it will be in a block or two"), flush=True)
+    print("watching. It ends with 3 when somebody asks or something leaves, and with 4 when it cannot see", flush=True)
+    code = vaults.watch(guard, lambda c: view(c, time.time() + wallet.ROUND_SECONDS), nodes, alone,
+                        time.time() + args.time if args.time else float("inf"), lambda text: print(text, flush=True))
+    if code == 3 and guard.last_seen:
+        print("if that is not your doing, somebody has your key: run vault-rescue with the rescue key's file and that id NOW")
+    sys.exit(code)
+
+
 # ---- accounts that need several signatures ------------------------------
 
 def cmd_pubkey(args):
@@ -1347,7 +1580,7 @@ def _read_draft(path: str):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, DecodeError):
         sys.exit("error: that file is not a transaction draft")
     policy = parse_policy(tx.pubkey) if tx.suite == MULTI_SUITE else None
-    if policy is None or tx.kind not in (None, TRANSFER, LOCK, *TRADES) or (
+    if policy is None or tx.kind not in (None, TRANSFER, LOCK, VAULT, *ON_VAULTS, *TRADES) or (
             tx.kind not in (None, TRANSFER) and tx.outputs):
         sys.exit("error: that file is not a shared-account payment")
     if tx.kind in TRADES and not all(tx.action[2:3] if tx.kind == WITHDRAW else
@@ -1391,6 +1624,13 @@ def _describe(args, tx: Tx, policy, signatures: dict) -> None:
     print(f"from shared account {format_address(tx.sender)}  (payment number {tx.nonce})")
     if tx.kind in TRADES:
         _describe_trade(tx)
+    if tx.kind == VAULT or tx.kind in ON_VAULTS:
+        print(f"  {wallet.describe(tx)}")
+        if tx.kind in ON_VAULTS:
+            print(f"  A draft cannot prove what that vault holds, nor what is asked of it now. See for yourself before you sign: vault "
+                  f"{tx.action[1].hex()}")
+        if tx.kind == VAULT:
+            print("  Whoever has the key of that address can take all of it. Make sure, on a screen you trust, that it is yours")
     for to, amount in tx.outputs:
         print(f"  pays {amount} {unit} to {format_address(to)}")
     print(f"  fee {tx.fee} coin; " + (f"can be mined up to block {tx.expires}" if tx.expires
@@ -1476,7 +1716,7 @@ def cmd_multisig_swap(args):
         shared: "the shared account", address(*claimer): "the claim key"}, "No draft was written.")
     blocks, to = _swap_blocks(args, usable), args.recipient or found[2]
     note = {"network": args.their_network, "bits": _their_params(args).difficulty_bits,
-            "spacing": args.their_spacing, "memory": args.their_memory,
+            "spacing": args.their_spacing, "memory": args.their_memory, "rules": args.their_rules,
             "escrow": args.their_escrow.hex(), "confirmations": args.confirmations,
             "claimer": [claimer[0], claimer[1].hex()]}
     tx = _draft(args, (), lambda height: (LOCK, args.token or ZERO_HASH, args.amount, to, found[4],
@@ -1532,6 +1772,7 @@ def _check_swap(args, tx: Tx, note: dict, ours: bool) -> None:
         args.their_network, args.their_bits, args.their_spacing = str(note["network"]), *(
             _count(1, 10**6)(str(note[name])) for name in ("bits", "spacing"))
         args.their_memory = int(str(note.get("memory", 0)))         # (drafts from before had none)
+        args.their_rules = int(str(note.get("rules", FIRST_EDITION)))
         args.their_escrow = _id(str(note["escrow"]))
         confirmations = _count(1, 10**6)(str(note["confirmations"]))
         claimer = int(note["claimer"][0]), bytes.fromhex(note["claimer"][1])
@@ -1572,7 +1813,8 @@ def _check_swap(args, tx: Tx, note: dict, ours: bool) -> None:
                    f"Draft it again.")
 
 
-def _draft(args, outputs: tuple, action_at, swap: dict = None) -> Tx:
+def _draft(args, outputs: tuple, action_at, swap: dict = None, income: int = 0, burn: int = 0, fee_at=None) -> Tx:
+    """`fee_at(size, usual, least)`: what to pay, unless the user said."""
     policy = _policy(args.policy)
     m, members = parse_policy(policy)
     params, nodes = _params(args), _nodes(args)
@@ -1583,6 +1825,8 @@ def _draft(args, outputs: tuple, action_at, swap: dict = None) -> Tx:
                 + sum(sorted(1 + sig.SUITES[suite].sig_len for suite, _ in members)[-m:]))
         fee = wallet.choose_fee(size, args.fee, nodes.fee_rates(), Node.MIN_FEE_RATE,
                                 args.allow_high_fee, print)
+        if fee_at and args.fee is None:
+            fee = fee_at(size, fee, -(-size * Node.MIN_FEE_RATE // 1000))
         last = client.height + args.expires_in
         if action[:1] == (LOCK,):
             last = min(last, action[5] - 1)     # no block can take it from its deadline on
@@ -1590,7 +1834,7 @@ def _draft(args, outputs: tuple, action_at, swap: dict = None) -> Tx:
             last = min(last, client.height + TRADE_DAYS * 86_400 // params.block_seconds)      # or nobody signs it
         tx = Tx(params.chain_id, MULTI_SUITE, policy, number, fee, outputs, b"", action, last)
         if wallet.coin_needed(tx, params) + wallet.opening_cost(nodes, client, params, address(MULTI_SUITE, policy),
-                                                                outputs, action, print, waiting) > free:
+                                                                outputs, action, print, waiting) + burn > free + income:
             raise Stop(f"error: insufficient balance: the account has {free} to spare. No draft was "
                        f"written.")
         return tx
@@ -1606,7 +1850,7 @@ def cmd_multisig_sign(args):
     The draft may have been written by someone else: read it before agreeing."""
     tx, policy, signatures = _read_draft(args.file)
     if tx.chain_id != _params(args).chain_id:
-        sys.exit("error: this draft is for a different network (check --network, --bits, --spacing, --memory)")
+        sys.exit("error: this draft is for a different network (check --network, --bits, --spacing, --memory, --rules)")
     suite_id, pubkey = sig.public_key(args.keyfile, _passphrase(args))
     if (suite_id, pubkey) not in policy[1]:
         sys.exit("error: this key is not one of the shared account's owners")
@@ -1786,6 +2030,9 @@ def main():
                              f"out-mine everybody; 0 is plain SHA-256, for tests on one machine. All nodes must agree")
     parser.add_argument("--spacing", type=_count(2, 86_400), default=10,
                         help="seconds between blocks that difficulty aims for; all nodes must agree")
+    parser.add_argument("--rules", type=int, default=LATEST_EDITION, choices=sorted(EDITIONS), metavar="N",
+                        help=f"edition of the rules that the network began with ({LATEST_EDITION}; 3 for one made before there were "
+                             f"vaults); all nodes must agree")
     parser.add_argument("--aggregate", action="store_true",
                         help="EXPERIMENTAL network: allows leanSPHINCS keys (wallet-new --suite "
                              "lean) and one proof per block in place of their signatures; "
@@ -1878,6 +2125,7 @@ def main():
         p.add_argument("--their-network", required=True)
         p.add_argument("--their-bits", type=int, help="its --bits (12, or 20 with memory 0)")
         p.add_argument("--their-memory", type=int, default=MEMORY, choices=effort.SIZES, metavar="MB", help="its --memory")
+        p.add_argument("--their-rules", type=int, default=LATEST_EDITION, choices=sorted(EDITIONS), metavar="N", help="its --rules")
         p.add_argument("--their-spacing", type=_count(2, 86_400), default=10)
         p.add_argument("--confirmations", type=_count(1, 10**6), default=6,
                        help="how deep their escrow must be before you lock")
@@ -2038,6 +2286,41 @@ def main():
     p = signer(client("refund", cmd_refund, "return an expired escrow to its sender"))
     p.add_argument("escrow", type=_id)
     common(p, signing=True)
+    for shared, who, before, does in ((False, signer, "", ""), (True, drafter, "multisig-", "write a draft to ")):
+        def one(name, run, text):
+            p = who(client(before + name, run, does + text))
+            if name != "vault-new":
+                p.add_argument("vault", type=_id)
+            return p
+        p = one("vault-new", cmd_vault_new, "put coin or a token in a vault: one key asks and must wait, another can take it all back")
+        p.add_argument("amount", type=_amount)
+        p.add_argument("--rescue", type=_addr, required=True, metavar="ADDRESS",
+                       help="address of the rescue key, which can take all of it at any moment. Yours, and kept offline")
+        p.add_argument("--delay", type=_count(1, MAX_DELAY), metavar="BLOCKS",
+                       help="how long whoever asks must wait (default: a day)")
+        p.add_argument("--token", type=_id, help="keep this token instead of coin")
+        ways = [p]
+        p = one("vault-ask", cmd_vault_ask, "ask for some of what is in a vault")
+        p.add_argument("amount", type=_amount)
+        p.add_argument("to", type=_addr)
+        p.add_argument("--replace", action="store_true", help="take the place of what is asked already, and wait anew")
+        ways += [p, one("vault-unask", cmd_vault_unask, "take back what was asked of a vault"),
+                 one("vault-pay", cmd_vault_pay, "have what was asked paid, once the waiting time is over"),
+                 one("vault-rescue", cmd_vault_rescue, "take ALL that is in a vault, at once, with its rescue key")]
+        ways[-1].add_argument("--force", action="store_true", help="also on a chain that nobody you know vouches for")
+        for p in ways:
+            common(p, signing=True)
+            if shared:
+                p.set_defaults(expires_in=DRAFT_EXPIRES_IN)
+        ways[-1].set_defaults(wait=None)
+    p = client("vault", cmd_vault, "show a vault, by proof")
+    p.add_argument("vault", type=_id)
+    common(p)
+    p = client("vault-watch", cmd_vault_watch, "stand guard over vaults: say so when somebody asks, or when it cannot see")
+    p.add_argument("vaults", type=_id, nargs="+", metavar="VAULT")
+    p.add_argument("--expect", type=_addr, action="append", metavar="ADDRESS", help="say nothing of requests for this address: yours, with ANOTHER key than the one that asks")
+    p.add_argument("--time", type=_seconds, default=0, metavar="SECONDS", help="how long (default: for ever)")
+    common(p)
     p = signer(client("pubkey", cmd_pubkey, "print a key's public half, for a shared account"))
     p = client("multisig-new", cmd_multisig_new,
                "make a shared account that needs several of its owners' signatures")

@@ -41,9 +41,9 @@ class CannotCheck(Invalid):
 
 # Each key starts with a tag so that kinds cannot be confused. Callers may
 # name an account by its bare 32-byte address; the other kinds carry their tag.
-TAG_ACCOUNT, TAG_TOKEN, TAG_TOKEN_BALANCE, TAG_ESCROW, TAG_POOL, TAG_SHARE = 0, 1, 2, 3, 4, 5
+TAG_ACCOUNT, TAG_TOKEN, TAG_TOKEN_BALANCE, TAG_ESCROW, TAG_POOL, TAG_SHARE, TAG_VAULT = 0, 1, 2, 3, 4, 5, 6
 _KEY_LEN = {TAG_ACCOUNT: 33, TAG_TOKEN: 33, TAG_TOKEN_BALANCE: 65, TAG_ESCROW: 33,
-            TAG_POOL: 33, TAG_SHARE: 65}
+            TAG_POOL: 33, TAG_SHARE: 65, TAG_VAULT: 33}
 MAX_NAME = 16                   # longest token name
 EMPTY = bytes(HASH_LEN)         # the hash of a part of the tree with nothing in it
 DEPTH = 256
@@ -73,6 +73,10 @@ def share_key(token: bytes, holder: bytes) -> bytes:
     return bytes([TAG_SHARE]) + token + holder
 
 
+def vault_key(vault: bytes) -> bytes:
+    return bytes([TAG_VAULT]) + vault
+
+
 def _full(key: bytes) -> bytes:
     return account_key(key) if len(key) == HASH_LEN else key
 
@@ -96,6 +100,9 @@ def encode_value(key: bytes, value) -> bytes:
         return u64(value)
     if tag == TAG_POOL:
         return u64(value[0]) + u64(value[1]) + u64(value[2])
+    if tag == TAG_VAULT:
+        asset, amount, owner, rescuer, delay, asked, to, ready = value
+        return asset + u64(amount) + owner + rescuer + u64(delay) + u64(asked) + to + u64(ready)
     asset, amount, sender, recipient, hashlock, deadline = value
     return asset + u64(amount) + sender + recipient + hashlock + u64(deadline)
 
@@ -117,6 +124,9 @@ def decode_value(key: bytes, raw: bytes):
         value = (r.u64(), r.u64(), r.u64())
     elif tag == TAG_ESCROW:
         value = (r.take(HASH_LEN), r.u64(), r.take(HASH_LEN), r.take(HASH_LEN),
+                 r.take(HASH_LEN), r.u64())
+    elif tag == TAG_VAULT:
+        value = (r.take(HASH_LEN), r.u64(), r.take(HASH_LEN), r.take(HASH_LEN), r.u64(), r.u64(),
                  r.take(HASH_LEN), r.u64())
     else:
         raise DecodeError("unknown entry kind")

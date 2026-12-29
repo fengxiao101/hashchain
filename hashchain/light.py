@@ -470,8 +470,11 @@ class LightClient:
                     raise Disagreement(f"the node's chain ends before block {start}, and this "
                                        f"wallet knows one up to {self.height}")
                 if self.base == 0:
-                    raise Invalid("the node's headers do not start from this network's first block: it was started "
-                                  "with another --network, --bits, --spacing or --memory, or is of a version with other rules")
+                    began = self.params.ids_by_rules().get(batch[0].chain_id)
+                    raise Invalid("the node's headers do not start from this network's first block: " + (
+                        f"its network began with edition {began} of the rules. Say --rules {began}, before the name of the command"
+                        if began else "it was started with another --network, --bits, --spacing or --memory, or is of a version "
+                                      "with other rules"))
                 raise Disagreement(f"the node's chain splits from the one this wallet knows more "
                                    f"than {self.height - floor} blocks back")
             start, step = max(floor, start - step), step * 2

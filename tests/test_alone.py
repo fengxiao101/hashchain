@@ -114,7 +114,7 @@ class Alone(unittest.TestCase):
         # What the version of December 27, 2026 called this network and wrote into its folders, with nothing asked for:
         was = bytes.fromhex("5992938d6eab64a6f503a91af569f398735eed0b28ae07883c3943a852cd2e9c")
         # (and with --bits 12)
-        for old in (was, replace(new, memory_mb=0, max_new=0)._id(4)):
+        for old in (was, replace(new, memory_mb=0, max_new=0, rules=3)._id(4)):
             with tempfile.TemporaryDirectory() as folder:
                 with mock.patch.object(Params, "chain_id", old):
                     Node(new, folder).stop()

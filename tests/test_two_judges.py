@@ -25,7 +25,7 @@ class TwoJudges(unittest.TestCase):
             two_judges.judge(seed, seen)
         self.assertGreater(seen["blocks valid"], 1500)
         self.assertGreater(seen["blocks refused"], 500)
-        for kind in ("payment", "issue", "transfer", "lock", "claim", "refund", "order", "deposit", "withdraw"):
+        for kind in ("payment", "issue", "transfer", "lock", "claim", "refund", "order", "deposit", "withdraw", "vault", "ask", "pay", "rescue"):
             self.assertGreater(seen[kind + " taken"], 30, kind)
 
     def test_they_settle_trades_alike(self):
@@ -43,12 +43,17 @@ class TwoJudges(unittest.TestCase):
             "work": lambda: unittest.mock.patch.object(two_judges.c, "work_of", lambda target: 1),
             "outputs": lambda: unittest.mock.patch.object(two_judges.c, "MAX_OUTPUTS", 31),
             "locked": lambda: unittest.mock.patch.object(two_judges.c.exchange, "LOCKED", 999),
+            "ready": lambda: unittest.mock.patch.object(two_judges.c, "_vault_release", ready),
             "part": lambda: unittest.mock.patch.object(two_judges.c.exchange, "_part", lambda order, room: None),
         }
         real = two_judges.c._escrow_release
 
         def late(state, tx, height):
             return real(state, tx, height + 1)      # one block out
+        released = two_judges.c._vault_release
+
+        def ready(state, tx, height):
+            return released(state, tx, height + 1)
         for name, slip in slips.items():
             with slip(), self.assertRaises(two_judges.Disagree, msg=name):
                 for seed in range(100):

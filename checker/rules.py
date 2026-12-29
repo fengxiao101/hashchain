@@ -109,11 +109,12 @@ class Network:
         "genesis_time": (0, 2 ** 40),
         "memory_mb": (0, 64),
         "max_new": (0, 32),
+        "rules": (3, 4),
     }
 
     def __init__(self, name, difficulty_bits, block_seconds, retarget_window, reward,
                  halving_interval, max_txs, min_new_account, entry_cost, genesis_time,
-                 memory_mb, max_new=0):
+                 memory_mb, max_new=0, rules=3):
         given = dict(locals())
         if type(name) is not str:
             raise ValueError("name must be text")
@@ -144,6 +145,8 @@ class Network:
             data += b"\x05" + b"memory-mb" + u64(memory_mb)
         if max_new != 0:
             data += b"\x06" + b"max-new" + u64(max_new)
+        if rules != 3:
+            data += b"\x07" + b"rules" + u64(rules)
         self.chain_id = H("chain", data)
 
         self.initial_target = 2 ** (256 - difficulty_bits) - 1
@@ -184,7 +187,8 @@ def read_policy(r):
 
 # ----------------------------------------------------------- 4. A transaction
 
-NONE, ISSUE, TRANSFER, LOCK, CLAIM, REFUND, ORDER, DEPOSIT, WITHDRAW = range(9)
+(NONE, ISSUE, TRANSFER, LOCK, CLAIM, REFUND, ORDER, DEPOSIT, WITHDRAW,
+ VAULT, ASK, PAY, RESCUE) = range(13)
 MAX_OUTPUTS = 32
 MAX_NAME = 16
 COIN = ZERO32
@@ -263,6 +267,14 @@ def read_action(r):
     if kind == WITHDRAW:
         return kind, {"token": r.take(32), "shares": r.u64(), "least_coin": r.u64(),
                       "least_tokens": r.u64()}
+    # These four are read in a network with rules 3 as well, and refused by section 8.
+    if kind == VAULT:
+        return kind, {"asset": r.take(32), "amount": r.u64(), "rescuer": r.take(32),
+                      "delay": r.u64()}
+    if kind == ASK:
+        return kind, {"vault": r.take(32), "amount": r.u64(), "to": r.take(32)}
+    if kind in (PAY, RESCUE):
+        return kind, {"vault": r.take(32)}
     raise Bad("transaction: unknown action")
 
 
@@ -280,10 +292,10 @@ Block = namedtuple("Block", "header chain_id height previous tx_root wit_root st
                             "timestamp target miner nonce txs")
 
 
-def read_block(raw, max_txs):
+def read_block(raw, max_txs, rules=3):
     r = Reader(raw)
-    if r.u8() != 3:
-        raise Bad("block: first byte is not 3")
+    if r.u8() != rules:
+        raise Bad("block: first byte is not %d" % rules)
     chain_id = r.take(32)
     height = r.u64()
     previous, tx_root, wit_root, state_root = r.take(32), r.take(32), r.take(32), r.take(32)
@@ -314,8 +326,8 @@ def wit_root(txs):
 
 
 def make_header(chain_id, height, previous, txs_root, witness_root, the_state_root, timestamp,
-                target, miner, nonce):
-    return (u8(3) + chain_id + u64(height) + previous + txs_root + witness_root + the_state_root
+                target, miner, nonce, rules=3):
+    return (u8(rules) + chain_id + u64(height) + previous + txs_root + witness_root + the_state_root
             + u64(timestamp) + target.to_bytes(32, "big") + miner + u64(nonce))
 
 
@@ -484,6 +496,27 @@ def get_escrow(state, escrow):
     return Escrow(r.take(32), r.u64(), r.take(32), r.take(32), r.take(32), r.u64())
 
 
+def vault_key(vault):
+    return b"\x06" + vault
+
+
+Vault = namedtuple("Vault", "asset amount owner rescuer delay asked to ready")
+
+
+def get_vault(state, vault):
+    value = state.get(vault_key(vault))
+    if value is None:
+        return None
+    r = Reader(value)
+    return Vault(r.take(32), r.u64(), r.take(32), r.take(32), r.u64(), r.u64(), r.take(32),
+                 r.u64())
+
+
+def put_vault(state, vault, v):
+    state[vault_key(vault)] = (v.asset + u64(v.amount) + v.owner + v.rescuer + u64(v.delay)
+                               + u64(v.asked) + v.to + u64(v.ready))
+
+
 def get_pool(state, token):
     """-> (coin, tokens, shares), or None."""
     value = state.get(pool_key(token))
@@ -532,6 +565,8 @@ def apply_transaction(net, verify, state, tx, height, trades):
     """Changes `state` and `trades` (to be thrown away if this raises)."""
     there = dict(state)                       # as the transactions before have left it
     kind, action = tx.kind, tx.action
+    if kind in (VAULT, ASK, PAY, RESCUE) and net.rules != 4:
+        raise Bad("transaction: no vaults with these rules")
     sender = address(tx.suite, tx.key)
 
     # All of them.
@@ -559,13 +594,25 @@ def apply_transaction(net, verify, state, tx, height, trades):
         goes_to = escrow.recipient if kind == CLAIM else escrow.locker
         if escrow.asset == COIN and goes_to == sender:
             income = escrow.amount
+    elif kind in (ASK, PAY, RESCUE):
+        vault = get_vault(there, action["vault"])
+        if vault is None:
+            raise Bad("vault is not there")
+        if sender != (vault.rescuer if kind == RESCUE else vault.owner):
+            raise Bad("vault: not for this sender")
+        if kind == PAY:
+            goes_to, leaves = vault.to, vault.asked
+        elif kind == RESCUE:
+            goes_to, leaves = sender, vault.amount
+        if kind != ASK and vault.asset == COIN and goes_to == sender:
+            income = leaves
     if account is None and income == 0:
         raise Bad("transaction: sender has no account")
 
     spent = tx.fee
     if kind == NONE:
         spent += sum(amount for _, amount in tx.outputs)
-    if kind == LOCK and action["asset"] == COIN:
+    if kind in (LOCK, VAULT) and action["asset"] == COIN:
         spent += action["amount"]
     if spent > balance + income:
         raise Bad("transaction: not enough coin")
@@ -625,10 +672,57 @@ def apply_transaction(net, verify, state, tx, height, trades):
         elif not height > escrow.deadline:
             raise Bad("refund: too early")
         del state[escrow_key(action["escrow"])]
-        if escrow.asset != COIN:
-            add_amount(state, balance_key(escrow.asset, goes_to), escrow.amount)
-        elif goes_to != sender:
-            add_coin(state, goes_to, escrow.amount)
+        hand_over(state, escrow.asset, sender, goes_to, escrow.amount)
+
+    elif kind == VAULT:
+        if action["amount"] < 1:
+            raise Bad("vault: of nothing")
+        if not 1 <= action["delay"] <= 2 ** 32:
+            raise Bad("vault: delay is not from 1 to 2^32")
+        if action["rescuer"] == sender:
+            raise Bad("vault: the rescuer is the sender")
+        if action["asset"] == COIN:
+            # Also if the rescuer has an account.
+            if action["amount"] < net.min_new_account + net.entry_cost:
+                raise Bad("vault: too little coin")
+        else:
+            need_token(there, action["asset"])
+            if get_account(there, action["rescuer"]) is None:
+                raise Bad("vault: the rescuer of a token has no account")
+            take_amount(state, balance_key(action["asset"], sender), action["amount"],
+                        "vault: not enough tokens")
+        put_vault(state, H("vault", txid(tx)), Vault(
+            action["asset"], action["amount"], sender, action["rescuer"], action["delay"],
+            0, ZERO32, 0))
+
+    elif kind == ASK:
+        amount, to = action["amount"], action["to"]
+        if amount > vault.amount:
+            raise Bad("ask: more than the vault holds")
+        if (amount == 0) != (to == ZERO32):
+            raise Bad("ask: an amount for nobody, or nothing for somebody")
+        if vault.asset == COIN and amount != 0:
+            if get_account(there, to) is None and amount < net.min_new_account:
+                raise Bad("ask: too little for a new account")
+            # So that a rescuer without an account can always open one with what is left.
+            if 0 < vault.amount - amount < net.min_new_account + net.entry_cost:
+                raise Bad("ask: leaves too little coin")
+        # TEXT: a `ready` over 2^64 - 1 cannot be written, so it is Bad, though not an "amount".
+        put_vault(state, action["vault"], vault._replace(
+            asked=amount, to=to, ready=height + vault.delay if amount != 0 else 0))
+
+    elif kind in (PAY, RESCUE):
+        if kind == PAY:
+            if vault.asked == 0:
+                raise Bad("pay: nothing is asked")
+            if height < vault.ready:
+                raise Bad("pay: too early")
+        hand_over(state, vault.asset, sender, goes_to, leaves)
+        if vault.amount == leaves:
+            del state[vault_key(action["vault"])]
+        else:
+            put_vault(state, action["vault"], vault._replace(
+                amount=vault.amount - leaves, asked=0, to=ZERO32, ready=0))
 
     else:
         apply_trade(net, there, state, sender, kind, action, trades)
@@ -650,6 +744,14 @@ def apply_transaction(net, verify, state, tx, height, trades):
     for suite, key, signature in tx.signatures:
         if not verify(suite, key, message, signature):
             raise Bad("transaction: bad signature")
+
+
+def hand_over(state, asset, sender, to, amount):
+    """What leaves an escrow or a vault. Coin for the sender was its income already."""
+    if asset != COIN:
+        add_amount(state, balance_key(asset, to), amount)
+    elif to != sender:
+        add_coin(state, to, amount)
 
 
 def need_token(there, token):
@@ -900,7 +1002,8 @@ class Checker:
         self.network = net = network
         self.verify = verify
         header = make_header(net.chain_id, 0, ZERO32, merkle_root([]), merkle_root([]),
-                             state_root({}), net.genesis_time, net.initial_target, ZERO32, 0)
+                             state_root({}), net.genesis_time, net.initial_target, ZERO32, 0,
+                             net.rules)
         self.genesis = header + u32(0)
         self.genesis_hash = block_hash(header)
         self.blocks = {self.genesis_hash: Known(self.genesis_hash, None, 0, net.genesis_time,
@@ -921,7 +1024,7 @@ class Checker:
         # 1. and 2.
         if len(raw) > MAX_BLOCK_BYTES:
             raise Bad("block: too long")
-        block = read_block(raw, net.max_txs)
+        block = read_block(raw, net.max_txs, net.rules)
         if block.chain_id != net.chain_id:
             raise Bad("block: other chain")
         # 3.

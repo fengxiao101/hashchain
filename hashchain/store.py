@@ -117,15 +117,15 @@ class DiskBlocks:
     """
 
     def __init__(self, path: str, decode, cache_size: int = 128, network_id: bytes = bytes(32),
-                 decode_slim=None, piece_bytes: int = None, older_ids=()):
+                 decode_slim=None, piece_bytes: int = None, older_ids=(), by_rules=None):
         """`network_id` (32 bytes) names the network the file belongs to. It
         is written at the start of a new file and checked on every later
         start, so a node started with the wrong settings stops with a clear
         message instead of finding every stored block unreadable.
-        `older_ids`: what earlier versions called it. `decode_slim` reads a block without signatures. With `piece_bytes` a
+        `older_ids`: what earlier versions called it; `by_rules`: its ids had it begun with other rules. `decode_slim` reads a block without signatures. With `piece_bytes` a
         new file is started after about so many bytes."""
         self._path, self._decode, self._cache_size = path, decode, cache_size
-        self._network_id, self._older_ids = bytes(network_id), older_ids
+        self._network_id, self._older_ids, self._by_rules = bytes(network_id), older_ids, by_rules or {}
         self.hashes = Hashes()
         # block hash -> file, offset of the block bytes in it, and size, in one number (24, 48 and 24 bits)
         self._index = Column(self.hashes, 12)
@@ -312,9 +312,14 @@ class DiskBlocks:
                                    "were others. This version cannot go on with it, and has left it as it was. For the "
                                    "network with the new rules give --data another folder. Coins of the old one are there "
                                    "only, for the version that made them")
+            began = self._by_rules.get(head[len(tag) + MARKER_LEN:])
+            if began is not None:
+                raise RuntimeError(f"this data folder is of a network that began with edition {began} of the rules. It is all "
+                                   f"right, and nothing in it was changed: say --rules {began}, here and with every other "
+                                   f"command for that network")
             if head[len(tag) + MARKER_LEN:] != self._network_id:
                 raise RuntimeError("this data folder belongs to a different network; check "
-                                   "--network, --bits, --spacing, --memory and --aggregate")
+                                   "--network, --bits, --spacing, --memory, --rules and --aggregate")
         good_end = start
         MAGIC = piece.marker
         if size_on_disk > start:

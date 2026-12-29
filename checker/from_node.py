@@ -2,7 +2,7 @@
 
     python3 -m checker.from_node http://127.0.0.1:8001 --network NAME
 
-(and --bits, --spacing or --memory, if the network was started with them).
+(and --bits, --spacing, --memory or --rules, if the network was started with them).
 Nothing of the program is used: the blocks are fetched, every signature is
 checked by OpenSSL, and every rule by `rules.py`. A node that has let old
 signatures go cannot be judged like this.
@@ -34,12 +34,14 @@ def main() -> int:
     parser.add_argument("--bits", type=int)
     parser.add_argument("--spacing", type=int, default=10)
     parser.add_argument("--memory", type=int, default=2)
+    parser.add_argument("--rules", type=int, choices=(3, 4), default=4)
     args = parser.parse_args()
     bits = args.bits if args.bits is not None else 12 if args.memory else 20
     checker = Checker(Network(
         name=args.network, difficulty_bits=bits, block_seconds=args.spacing, retarget_window=17, reward=50_000_000,
         halving_interval=max(1, 126_230_400 // args.spacing), max_txs=64, min_new_account=1000, entry_cost=10_000,
-        genesis_time=1_798_243_200, memory_mb=args.memory, max_new=4), OpenSSL())
+        genesis_time=1_798_243_200, memory_mb=args.memory, max_new=4,
+        rules=args.rules), OpenSSL())
     url, height, payments, back, changes = args.url.rstrip("/"), 1, {}, 1, 0
     try:
         # Until the block that it calls its newest is one that was judged. What it shows must get longer each time,
@@ -67,7 +69,7 @@ def main() -> int:
                     break
                 if added.height != height:
                     raise ValueError(f"it shows block {added.height} in that place")
-                payments[added.hash] = len(read_block(raw, 64).txs)
+                payments[added.hash] = len(read_block(raw, 64, args.rules).txs)
                 height, back = height + 1, 1
             if changes > MOST_CHANGES:
                 raise ValueError("its last blocks keep changing, and the newest it names was never shown")

@@ -16,8 +16,8 @@ from .encoding import H, HASH_LEN, PREFIX, U64_MAX, DecodeError, Reader, merkle_
 from .index import Column, Hashes, Path
 from .state import (CannotCheck, TAG_ACCOUNT, TAG_ESCROW, TAG_TOKEN, TAG_TOKEN_BALANCE,  # noqa: F401 (re-exported)
                     Invalid, Newer, State, TooEarly, account_key, account_proof, decode_value, entry_proof,
-                    escrow_key, pool_key, share_key, state_root, token_balance_key, token_key, verify_account_proof,
-                    verify_entry_proof)
+                    escrow_key, pool_key, share_key, state_root, token_balance_key, token_key, vault_key,
+                    verify_account_proof, verify_entry_proof)
 
 TX_VERSION = 2                    # 2: a payment names the last block it may be mined in
 RULES_VERSION = 5                 # the rules a network began with; part of its id, so never changed for one
@@ -27,6 +27,7 @@ RULES_VERSION = 5                 # the rules a network began with; part of its 
 class Edition:
     """What one edition of the rules has of its own."""
     retired: frozenset = frozenset()        # signature suites that no longer authorise anything
+    vaults: bool = False                    # coin kept under two keys and a waiting time (docs/stage28-plan.md)
 
 
 # Rules change at a height that every release names long before. The first
@@ -34,7 +35,9 @@ class Edition:
 # shape in all of them, so that software too old for a block can still see
 # that it is there and what work is in it.
 FIRST_EDITION = 3
-EDITIONS = {FIRST_EDITION: Edition()}       # all that this release knows
+LATEST_EDITION = 4
+EDITIONS = {FIRST_EDITION: Edition(),       # all that this release knows
+            LATEST_EDITION: Edition(vaults=True)}
 CHANGES = {}                                # network name -> ((height, edition), ...): from that block on, those rules
 
 
@@ -186,12 +189,13 @@ class Params:
     genesis_time: int = 0              # timestamp of the first block; later ones must exceed it
     memory_mb: int = 0                 # memory that each try at a block needs; 0: plain SHA-256 (see effort.py)
     max_new: int = 0                   # accounts one payment may open, and others one gift of a token may go to; 0: any
+    rules: int = FIRST_EDITION         # the edition that the network began with
     changes: tuple = None              # as in CHANGES. Not in the id: the network stays the same one
 
     def __post_init__(self):
         if self.changes is None:
             object.__setattr__(self, "changes", CHANGES.get(self.name, ()))
-        heights, editions = [0, *(h for h, _ in self.changes)], [FIRST_EDITION, *(e for _, e in self.changes)]
+        heights, editions = [0, *(h for h, _ in self.changes)], [self.rules, *(e for _, e in self.changes)]
         if (any(a >= b for row in (heights, editions) for a, b in zip(row, row[1:]))
                 or not all(e in EDITIONS and e < 256 for e in editions)):
             raise ValueError("changes of the rules must rise, to editions that are known here")
@@ -212,7 +216,7 @@ class Params:
 
     def edition_at(self, height: int) -> int:
         """Which edition of the rules the block at `height` must follow."""
-        return next((e for h, e in reversed(self.changes) if height >= h), FIRST_EDITION)
+        return next((e for h, e in reversed(self.changes) if height >= h), self.rules)
 
     def retiring(self, suites) -> int:
         """The height from which one of these signature suites no longer
@@ -235,13 +239,19 @@ class Params:
                  + (b"\x03entry-cost" + u64(self.entry_cost) if self.entry_cost else b"")
                  + (b"\x04genesis-time" + u64(self.genesis_time) if self.genesis_time else b"")
                  + (b"\x05memory-mb" + u64(self.memory_mb) if self.memory_mb else b"")
-                 + (b"\x06max-new" + u64(self.max_new) if self.max_new else b""))
+                 + (b"\x06max-new" + u64(self.max_new) if self.max_new else b"")
+                 + (b"\x07rules" + u64(self.rules) if self.rules != FIRST_EDITION else b""))
+
+    def ids_by_rules(self) -> dict:
+        """What this network would be called had it begun with another edition
+        of the rules: id -> that edition. To say what is wrong with a setting."""
+        return {replace(self, rules=e, changes=()).chain_id: e for e in EDITIONS if e != self.rules}
 
     def older_ids(self) -> set:
         """What earlier versions of this program called the network of this
         name: 20 bits and no memory if nothing was asked for, and no limit on
         new entries. Only to tell their folders from those of others."""
-        return {replace(self, memory_mb=0, max_new=0, difficulty_bits=bits)._id(rules)
+        return {replace(self, memory_mb=0, max_new=0, difficulty_bits=bits, rules=FIRST_EDITION, changes=())._id(rules)
                 for bits in (self.difficulty_bits, 20) for rules in range(1, RULES_VERSION)}
 
     @property
@@ -295,9 +305,13 @@ def work_of(target: int) -> int:
 
 ISSUE, TRANSFER, LOCK, CLAIM, REFUND = "issue", "transfer", "lock", "claim", "refund"
 ORDER, DEPOSIT, WITHDRAW = "order", "deposit", "withdraw"
-_ACTION_CODES = {ISSUE: 1, TRANSFER: 2, LOCK: 3, CLAIM: 4, REFUND: 5, ORDER: 6, DEPOSIT: 7, WITHDRAW: 8}
+VAULT, ASK, PAY, RESCUE = "vault", "ask", "pay", "rescue"
+_ACTION_CODES = {ISSUE: 1, TRANSFER: 2, LOCK: 3, CLAIM: 4, REFUND: 5, ORDER: 6, DEPOSIT: 7, WITHDRAW: 8,
+                 VAULT: 9, ASK: 10, PAY: 11, RESCUE: 12}
 TRADES = (ORDER, DEPOSIT, WITHDRAW)     # settled together, after the last payment of the block
+ON_VAULTS = (ASK, PAY, RESCUE)          # what is done with a vault that is there
 MAX_TOKEN_NAME = 16
+MAX_DELAY = 2**32                 # blocks a vault may make its owner wait
 SECRET_LEN = 32                   # exactly: a longer secret on another chain could not be used here
 
 
@@ -319,6 +333,12 @@ def _encode_action(action: tuple) -> bytes:
     if kind == ORDER:
         _, token, sells_coin, amount, least = action
         return u8(code) + token + u8(1 if sells_coin else 0) + u64(amount) + u64(least)
+    if kind == VAULT:
+        _, asset, amount, rescuer, delay = action
+        return u8(code) + asset + u64(amount) + rescuer + u64(delay)
+    if kind == ASK:
+        _, vault, amount, to = action
+        return u8(code) + vault + u64(amount) + to
     if kind in TRADES:
         return u8(code) + action[1] + b"".join(u64(n) for n in action[2:])
     return u8(code) + action[1]
@@ -351,6 +371,12 @@ def _read_action(r: Reader) -> tuple:
         return (ORDER, token, side == 1, r.u64(), r.u64())
     if code in (7, 8):
         return (DEPOSIT if code == 7 else WITHDRAW, r.take(HASH_LEN), r.u64(), r.u64(), r.u64())
+    if code == 9:
+        return (VAULT, r.take(HASH_LEN), r.u64(), r.take(HASH_LEN), r.u64())
+    if code == 10:
+        return (ASK, r.take(HASH_LEN), r.u64(), r.take(HASH_LEN))
+    if code in (11, 12):
+        return (PAY if code == 11 else RESCUE, r.take(HASH_LEN))
     raise DecodeError("unknown action")
 
 
@@ -369,6 +395,11 @@ class Tx:
       (ORDER, token, sells_coin, amount, least)    trade, for at least `least`
       (DEPOSIT, token, coin, tokens, least)        for at least `least` shares; opens the pool
       (WITHDRAW, token, shares, least_coin, least_tokens)
+    With vaults (see docs/stage28-plan.md), from edition 4 on:
+      (VAULT, asset, amount, rescuer, delay)       put coin or a token under two keys
+      (ASK, vault, amount, to)     its owner asks for some of it; 0: for nothing any more
+      (PAY, vault)                 its owner has that paid, `delay` blocks later
+      (RESCUE, vault)              its rescuer takes all of it, at any moment
     """
     chain_id: bytes
     suite: int
@@ -631,6 +662,29 @@ def _escrow_release(state: dict, tx: Tx, height: int) -> tuple:
     return asset, amount, recipient         # whoever submits the claim, the recipient is paid
 
 
+def _vault_release(state: dict, tx: Tx, height: int) -> tuple:
+    """(what the vault holds, what a PAY or RESCUE takes from it, who gets
+    that), or Invalid. For an ASK nothing is taken yet."""
+    vault = tx.action[1]
+    held = state.get(vault_key(vault)) if len(vault) == HASH_LEN else None
+    if held is None:
+        raise Invalid("unknown vault")
+    if height is None:
+        raise Invalid("vaults need a block height")
+    _, amount, owner, rescuer, _, asked, to, ready = held
+    if tx.sender != (rescuer if tx.kind == RESCUE else owner):
+        raise Invalid("this vault is not for this key to open")
+    if tx.kind == RESCUE:
+        return held, amount, rescuer
+    if tx.kind == PAY:
+        if not asked:
+            raise Invalid("nothing was asked of this vault")
+        if height < ready:
+            raise Invalid("the vault's waiting time is not over")
+        return held, asked, to
+    return held, 0, None
+
+
 def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
              stripped_ok: bool = False, height: int = None, later: list = None):
     """Check `tx` against `state` and apply it. Raises Invalid, leaving state untouched.
@@ -669,6 +723,8 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
     retired = EDITIONS[params.edition_at(height or 0)].retired
     if retired and retired & suites_used(tx):
         raise Invalid("this kind of key no longer counts")
+    if (kind == VAULT or kind in ON_VAULTS) and not EDITIONS[params.edition_at(height or 0)].vaults:
+        raise Invalid("the rules of this network know no vaults")
     if tx.suite == sig.LEAN_SUITE:
         if not params.aggregation:
             raise Invalid("signature suite not allowed on this network")
@@ -688,6 +744,9 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
     # taken. So a person with no coin on this network can still claim what
     # was locked for them, and one who locked everything can take it back.
     release = _escrow_release(state, tx, height) if kind in (CLAIM, REFUND) else None
+    if kind in ON_VAULTS:
+        vault, taken, payee = _vault_release(state, tx, height)
+        release = vault[0], taken, payee
     income = release[1] if release and release[0] == ZERO_HASH and release[2] == sender else 0
     if sender not in state and not income:      # nor may a zero-fee action open an account for free
         raise Invalid("insufficient balance")
@@ -722,7 +781,7 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
         changed[key] = held or None
 
     coin_out = tx.fee + (sum(amount for _, amount in tx.outputs) if kind is None else 0)
-    if kind == LOCK and tx.action[1] == ZERO_HASH:
+    if kind in (LOCK, VAULT) and tx.action[1] == ZERO_HASH:
         coin_out += tx.action[2]
     if coin_out > balance + income:
         raise Invalid("insufficient balance")
@@ -778,6 +837,42 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
             raise Invalid("payment too small to open a new account")
         changed[escrow_key(H(b"escrow", tx.txid))] = (asset, amount, sender, recipient,
                                                       hashlock, deadline)
+    elif kind == VAULT:
+        _, asset, amount, rescuer, delay = tx.action
+        if not (len(asset) == len(rescuer) == HASH_LEN and 0 < amount <= U64_MAX and 0 < delay <= MAX_DELAY):
+            raise Invalid("malformed transaction")
+        if rescuer == sender:
+            raise Invalid("a vault needs two different keys")
+        if height is None:
+            raise Invalid("vaults need a block height")
+        # A rescue must be possible on the day it is needed. Coin pays for the
+        # rescuer's account, should there be none. Tokens pay for nothing.
+        if asset != ZERO_HASH:
+            if rescuer not in state:
+                raise Invalid("whoever is to rescue tokens needs an account")
+            move_token(asset, sender, -amount)
+        elif amount < params.min_new_account + params.entry_cost:
+            raise Invalid("too little for a vault")
+        changed[vault_key(H(b"vault", tx.txid))] = (asset, amount, sender, rescuer, delay, 0, ZERO_HASH, 0)
+    elif kind == ASK:
+        _, _, amount, to = tx.action
+        asset, holds, owner, rescuer, delay, *_ = vault
+        if len(to) != HASH_LEN or not 0 <= amount <= holds or (amount == 0) != (to == ZERO_HASH):
+            raise Invalid("not what this vault can pay")
+        if amount and asset == ZERO_HASH and amount < params.min_new_account and to not in state:
+            raise Invalid("payment too small to open a new account")    # said now, not when it is to be paid
+        if amount and asset == ZERO_HASH and 0 < holds - amount < params.min_new_account + params.entry_cost:
+            raise Invalid("this would leave too little in the vault to be rescued")
+        changed[vault_key(tx.action[1])] = (asset, holds, owner, rescuer, delay, amount, to,
+                                            height + delay if amount else 0)
+    elif kind in (PAY, RESCUE):
+        asset, holds, owner, rescuer, delay, *_ = vault
+        if asset != ZERO_HASH:
+            move_token(asset, payee, taken)
+        elif not income:                    # else already counted above
+            credit_coin(payee, taken)
+        changed[vault_key(tx.action[1])] = (asset, holds - taken, owner, rescuer, delay, 0, ZERO_HASH,
+                                            0) if holds > taken else None
     elif kind in TRADES:
         token = tx.action[1]
         if later is None:
@@ -1098,7 +1193,7 @@ class Chain:
         empty = Block(None, (), b"", params.aggregation)
         genesis = replace(empty, header=Header(
             params.chain_id, 0, ZERO_HASH, tx_root(()), witness_commitment(empty),
-            State().root(), params.genesis_time, params.initial_target, ZERO_HASH, 0))
+            State().root(), params.genesis_time, params.initial_target, ZERO_HASH, 0, params.rules))
         self.genesis = genesis
         self.blocks = {} if blocks is None else blocks
         self.blocks[genesis.hash] = genesis

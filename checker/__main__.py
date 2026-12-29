@@ -26,6 +26,7 @@ def arguments(argv):
     p.add_argument("--genesis-time", type=int, default=1_798_243_200)
     p.add_argument("--memory-mb", "--memory", type=int, default=2)
     p.add_argument("--max-new", type=int, default=4)
+    p.add_argument("--rules", type=int, default=4, help="3 or 4")
     a = p.parse_args(argv)
     if a.difficulty_bits is None:
         a.difficulty_bits = 12 if a.memory_mb else 20

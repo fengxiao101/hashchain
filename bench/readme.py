@@ -42,13 +42,14 @@ def main() -> int:
     def learn(argv, out):
         """What a person would copy from the screen."""
         for name, pattern in (("TOKEN_ID", r"token id: (\w{64})"), ("ESCROW_ID", r"escrow id: (\w{64})"),
+                              ("VAULT_ID", r"vault id: (\w{64})"),
                               ("SECRET", r"^secret.*: (\w{64})"), ("HASH", r"^hash.*: (\w{64})"),
                               ("POLICY", r"policy[^:]*: *(\w{65,})"), ("SHARED_ADDRESS", r"^address: *(\w{72})")):
             found = re.search(pattern, out, re.M)
             if found and (name != "SHARED_ADDRESS" or argv[0] == "multisig-new"):
                 names[name] = found[1]
 
-    for who in ("alice", "bob", "carol"):
+    for who in ("alice", "bob", "carol", "rescue"):
         code, out = run(["wallet-new", "--no-passphrase", who + ".pem"])
         assert code == 0, out
         names[who.upper() + "_ADDRESS"] = re.search(r"address: *(\w{72})", out)[1]
@@ -70,6 +71,8 @@ def main() -> int:
                     return 1
                 print("ok", line)
                 continue
+            if argv[0] == "vault-pay":
+                time.sleep(60)                                  # the waiting time
             code, out = run(argv)
             learn(argv, out)
             print("ok" if code == 0 else "FAILED", line, flush=True)

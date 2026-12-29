@@ -311,7 +311,7 @@ class Pages(test_explore.ExploreTests):
         mine_on(self.node, MINER, [self.alice.act((CLAIM, H(b"escrow", lock.txid), secret), 5, 30_000, PARAMS)])
         mine_on(self.node, MINER)
         self.open()
-        self.assertIn("1 claims or refunds in these blocks are of what was locked before",
+        self.assertIn("1 claims, refunds, or things done with vaults, in these blocks are of what was put away before them",
                       self.text("/address/" + wallet.show_address(carol.addr))[1])
 
     def test_no_address_makes_an_error_page(self):

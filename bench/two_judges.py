@@ -83,11 +83,13 @@ class World:
                    max_txs=rng.choice((3, 12, 64)), min_new_account=rng.choice((0, 0, 1000)),
                    entry_cost=rng.choice((0, 0, 7, 10_000)), genesis_time=rng.choice((0, 1_000_000)),
                    max_new=rng.choice((0, 1, 2, 4, 5, 9, 31, 32)),
+                   rules=rng.choice((3, 4, 4, 4)),
                    memory_mb=rng.choice((1, 2, 4)) if rng.random() < 0.03 else 0)         # (dear: a scrypt for every try)
         if own["memory_mb"]:
             own["difficulty_bits"] = 4
         self.slow = rng.random() < 0.3      # hardly anybody mines: down to the easiest there is
         self.crowd = rng.random() < 0.4     # many who have nothing yet
+        self.vaulted = own["rules"] > 3 and random.Random(seed + 0.5).random() < 0.25      # hardly anything but vaults
         self.params = c.Params(**own)
         self.chain = c.Chain(self.params, clock=lambda: NOW)
         self.other = Checker(Network(**own), verify)
@@ -129,9 +131,16 @@ class World:
         spare = max(0, balance - fee)
         tokens = [key[1:] for key in state.keys() if len(key) == 33 and key[0] == 1]
         escrows = any(len(key) == 33 and key[0] == 3 for key in state.keys())
+        vaults = [(key[1:], entry) for key, entry in state.items() if len(key) == 33 and key[0] == 6]
         kind = rng.choice((None, None, c.LOCK, c.CLAIM, c.REFUND) + (escrows and (c.CLAIM, c.CLAIM, c.REFUND) or ())
+                          + ((c.VAULT,) if rng.random() < 0.5 else ()) + (vaults and 2 * c.ON_VAULTS + 3 * (c.ASK,) or ())
                           + (tokens and (c.TRANSFER, c.LOCK) + 4 * c.TRADES + 2 * (c.ORDER,) or ())
                           + (c.ISSUE,) * (6 if not tokens else len(tokens) < 3))
+        due = [v for v in vaults if v[1][5] and height >= v[1][7]]
+        if due and rng.random() < 0.6:
+            kind = c.PAY
+        elif self.vaulted and rng.random() < 0.7:
+            kind = rng.choice((c.VAULT, c.ASK, c.ASK, c.PAY, c.RESCUE) if len(vaults) > 2 else (c.VAULT,))
         # Mostly of a token that the sender has, and few tokens, so that several trade with one pool.
         has = [t for t in tokens if c.token_balance_key(t, who.addr) in state]
         token = rng.choice(has) if has and rng.random() < 0.7 else self.thing(state, 1)
@@ -166,6 +175,31 @@ class World:
             action = (kind, escrow, rng.choice(fits if fits and rng.random() < 0.9 else self.secrets))
         elif kind == c.REFUND:
             action = (kind, self.thing(state, 3))
+        elif kind == c.VAULT:
+            coin = rng.random() < 0.6
+            if len(self.people) < 40 and rng.random() < 0.3:
+                self.people.append(Person(rng))
+            action = (kind, bytes(32) if coin else token,
+                      self.near(new + cost, new + cost + 100, spare - cost, spare // 3) if coin else self.near(held, held // 2, 1),
+                      self.people[-1].addr if rng.random() < 0.3 else self.address(),
+                      rng.choice((0, 1, 1, 1, 2, 3, 9, c.MAX_DELAY, c.MAX_DELAY + 1)))
+        elif kind in c.ON_VAULTS:
+            action = (kind, self.thing(state, 6))
+            if vaults and rng.random() < 0.9:       # by the one who may, and mostly what could go well
+                name, v = rng.choice(due if due and kind == c.PAY and rng.random() < 0.9 else
+                                     kind == c.ASK and [v for v in vaults if not v[1][5]] or vaults)
+                action, whose = (kind, name), [q for q in self.people if q.addr == v[3 if kind == c.RESCUE else 2]]
+                if whose:
+                    who = whose[0]
+                    balance, nonce = state.get(who.addr, (0, 0))
+                    income = v[1] if kind == c.RESCUE and v[0] == bytes(32) else 0
+                    fee = min(U64_MAX, rng.choice((0, 0, 1, self.near(balance, max(0, balance + income - new - cost), balance + income))))
+                if kind == c.ASK:
+                    action += (self.near(v[1], max(0, v[1] - new - cost), v[1] // 2, new), self.address())
+                    if rng.random() < 0.1:
+                        action = (kind, name, 0, bytes(32))
+            elif kind == c.ASK:
+                action += (self.near(new), self.address())
         else:
             pool = state.get(c.pool_key(token))
             shares = state.get(c.share_key(token, who.addr), 0)
@@ -217,8 +251,8 @@ class World:
         tx = who.sign(c.Tx(chain_id, who.suite, who.pub, nonce, fee, outputs, b"", action, max(0, expires)), rng)
         if tx.sig and rng.random() < 0.003:
             tx = replace(tx, sig=bytes([tx.sig[0] ^ 1]) + tx.sig[1:])
-        if action and action[0] in (c.ISSUE, c.LOCK) and len(self.made) < 30:
-            self.made.append(H(b"token" if action[0] == c.ISSUE else b"escrow", tx.txid))
+        if action and action[0] in (c.ISSUE, c.LOCK, c.VAULT) and len(self.made) < 30:
+            self.made.append(H({c.ISSUE: b"token", c.LOCK: b"escrow", c.VAULT: b"vault"}[action[0]], tx.txid))
         return tx
 
     # ---- one block, for both ------------------------------------------------
@@ -262,7 +296,7 @@ class World:
         header = c.Header(p.chain_id, height, parent, c.tx_root(txs), c.wit_root(txs), bytes(32),
                           head.timestamp + rng.choice((1, 1, p.block_seconds, 10 * p.block_seconds, 100)
                                                       if not self.slow or rng.random() < 0.1 else (12 * p.block_seconds,)),
-                          chain.next_target(parent), miner, 0)
+                          chain.next_target(parent), miner, 0, p.rules)
         # The root that each of them says comes of these transactions.
         block = c.Block(header, tuple(txs))
         try:
@@ -282,7 +316,7 @@ class World:
                 dict(height=height + rng.choice((-1, 1))), dict(prev=rng.randbytes(32)), dict(tx_root=rng.randbytes(32)),
                 dict(wit_root=rng.randbytes(32)), dict(state_root=rng.randbytes(32)), dict(timestamp=head.timestamp),
                 dict(target=max(1, header.target - 1)), dict(target=min(c.MAX_TARGET, header.target + 1)),
-                dict(chain_id=rng.randbytes(32)), dict(edition=4), dict(miner=rng.randbytes(32)))))
+                dict(chain_id=rng.randbytes(32)), dict(edition=7 - p.rules), dict(miner=rng.randbytes(32)))))
         solved = c.mine(replace(block, header=header), 0, 10**6, p.memory_mb)
         raw = solved.encode()
         self.both(raw, seen)
@@ -294,7 +328,7 @@ class World:
         the header names. (Else a block that only the checker takes would be
         refused by it too, for the root that the program put in.)"""
         net = self.other.network
-        block = rules.read_block(raw, 10_000)
+        block = rules.read_block(raw, 10_000, net.rules)
         return rules.state_root(rules.execute(net, verify, self.other.blocks[parent].state, block.txs, block.height,
                                               block.miner))
 

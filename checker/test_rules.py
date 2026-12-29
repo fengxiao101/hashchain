@@ -108,6 +108,22 @@ def withdraw(token, shares, least_coin=0, least_tokens=0):
     return b"\x08" + token + b8(shares) + b8(least_coin) + b8(least_tokens)
 
 
+def vault(asset, amount, rescuer, delay):
+    return b"\x09" + asset + b8(amount) + rescuer + b8(delay)
+
+
+def ask(key, amount, to):
+    return b"\x0a" + key + b8(amount) + to
+
+
+def pay(key):
+    return b"\x0b" + key
+
+
+def rescue(key):
+    return b"\x0c" + key
+
+
 SMALL = dict(name="test", difficulty_bits=4, block_seconds=10, retarget_window=5,
              reward=50_000_000, halving_interval=100, max_txs=64, min_new_account=1000,
              entry_cost=10_000, genesis_time=1000, memory_mb=0)
@@ -132,7 +148,7 @@ def make_block(checker, txs=(), miner=Z, parent=None, **changes):
     but is found before that is looked at."""
     net = checker.network
     parent = checker.blocks[parent or checker.tip]
-    f = dict(version=3, chain_id=net.chain_id, height=parent.height + 1, previous=parent.hash,
+    f = dict(version=net.rules, chain_id=net.chain_id, height=parent.height + 1, previous=parent.hash,
              timestamp=parent.timestamp + 10, target=checker.target_after(parent.hash),
              miner=miner, count=len(txs), after=b"", mined=True)
     f.update((k, v) for k, v in changes.items() if k in f)
@@ -210,6 +226,22 @@ class Networks(unittest.TestCase):
             b"chain", plain + b"\2min-new-account" + b8(1000) + b"\4genesis-time" + b8(1000)
             + b"\6max-new" + b8(4)))
 
+    def test_rules(self):
+        """Rules 3 leave no trace in the chain id: these two were made by the checker as it was
+        before there was such a setting."""
+        for net in (network(max_new=4), network(max_new=4, rules=3)):
+            self.assertEqual(net.chain_id.hex(), "5ce1efee62fa1ca93028f9e7a3977b9d"
+                                                 "b3424f04a707fa4c63ec95ec2319ab73")
+            self.assertEqual(Checker(net, None).genesis_hash.hex(),
+                             "c84e9efb0c23fa6995ae4ff8d6690c1e7bee5ec0c51c36ab70c5a6d49fae26df")
+        plain = (b4(5) + b"test\0" + b4(4) + b4(10) + b4(5) + b8(50_000_000) + b8(100) + b4(64))
+        self.assertEqual(network(min_new_account=0, entry_cost=0, genesis_time=0, rules=4).chain_id,
+                         h(b"chain", plain + b"\7rules" + b8(4)))
+        self.assertEqual(network(memory_mb=2, max_new=4, rules=4).chain_id, h(
+            b"chain", plain + b"\2min-new-account" + b8(1000) + b"\3entry-cost" + b8(10_000)
+            + b"\4genesis-time" + b8(1000) + b"\5memory-mb" + b8(2) + b"\6max-new" + b8(4)
+            + b"\7rules" + b8(4)))
+
     def test_targets(self):
         self.assertEqual(network().initial_target, 2 ** 252 - 1)
         self.assertEqual(network().easiest_target, 2 ** 252 - 1)
@@ -221,7 +253,7 @@ class Networks(unittest.TestCase):
                 difficulty_bits=(4, 240), block_seconds=(2, 86400), retarget_window=(2, 1000),
                 reward=(0, 2 ** 53), halving_interval=(1, 2 ** 32), max_txs=(0, 10_000),
                 min_new_account=(0, 2 ** 53), entry_cost=(0, 2 ** 53),
-                genesis_time=(0, 2 ** 40), memory_mb=(0, 64), max_new=(0, 32)).items():
+                genesis_time=(0, 2 ** 40), memory_mb=(0, 64), max_new=(0, 32), rules=(3, 4)).items():
             for value in (low, high):
                 network(**{"reward": 1, "halving_interval": 1, field: value})
             for value in (low - 1, high + 1, 5.0, None, True):
@@ -337,6 +369,23 @@ class Blocks(unittest.TestCase):
         self.assertEqual((self.checker.height, self.checker.work(self.checker.tip)), (0, 0))
         self.bad(header + b4(0) + b"x", "left over")
 
+    def test_first_byte(self):
+        """It is the network's rules, the first block's too."""
+        empty = h(b"merkle-empty", b"")
+        for number, other in ((3, 4), (4, 3)):
+            net = network(rules=number)
+            c = Checker(net, fake_verify)
+            self.assertEqual(c.genesis, bytes([number]) + net.chain_id + b8(0) + Z + empty + empty
+                             + h(b"state", b8(0) + Z) + b8(1000)
+                             + (2 ** 252 - 1).to_bytes(32, "big") + Z + b8(0) + b4(0))
+            self.assertEqual(c.genesis_hash, h(b"block", c.genesis[:-4]))
+            for wrong in (other, 0, 5):
+                with self.assertRaisesRegex(Bad, "first byte"):
+                    c.add(make_block(c, version=wrong))
+            raw = make_block(c)
+            self.assertEqual(raw[0], number)
+            c.add(raw)
+
     def test_miner_only(self):
         miner = Who("m")
         raw = make_block(self.checker, miner=miner.address)
@@ -413,10 +462,11 @@ class WithCoin(unittest.TestCase):
     has issued 1,000,000 GOLD (nonce 1 comes next; it cost 20,000)."""
 
     MAX_NEW = 0
+    RULES = 3
 
     @classmethod
     def setUpClass(cls):
-        cls.net = network(retarget_window=50, max_new=cls.MAX_NEW)
+        cls.net = network(retarget_window=50, max_new=cls.MAX_NEW, rules=cls.RULES)
         cls.c = c = Checker(cls.net, fake_verify)
         cls.A, cls.B, cls.X = Who("a"), Who("b", 2), Who("x", 3)
         cls.P = Policy(2, [Who("p"), Who("q", 2), Who("r", 3)], [0, 2])
@@ -657,6 +707,337 @@ class Escrows(WithCoin):
         self.bad("not enough coin", t(b, 0, claim(key, Z), fee=100_005_001), parent=at)
 
 
+class Vaults(WithCoin):
+    """A is the owner; B, with an account, or X, with none, the rescuer. The vault is made in
+    block 7."""
+
+    RULES = 4
+
+    def made(self, asset, amount, rescuer, delay=3, fee=0):
+        raw = body(self.net, self.A, 1, vault(asset, amount, rescuer.address, delay), fee=fee)
+        state = self.good(signed(self.A, raw))
+        return h(b"vault", h(b"tx", raw)), self.last, state
+
+    def asked(self, asset, amount, rescuer, part, to, delay=1):
+        """The same, and block 8 with A's `ask`: with a delay of 1 it is ready in block 9."""
+        key, at, _ = self.made(asset, amount, rescuer, delay)
+        self.good(self.tx(self.A, 2, ask(key, part, to)), parent=at)
+        return key, self.last
+
+    def value(self, asset, amount, rescuer, delay, asked=0, to=Z, ready=0):
+        return (asset + b8(amount) + self.A.address + rescuer.address + b8(delay) + b8(asked)
+                + to + b8(ready))
+
+    def test_vault_coin(self):
+        a, b, x, t = self.A, self.B, self.X, self.tx
+        key, _, state = self.made(Z, 15_000, x, 3, fee=7)
+        self.assertEqual(state[b"\6" + key], self.value(Z, 15_000, x, 3))
+        self.assertEqual(state[b"\0" + a.address], b8(self.a0 - 15_000 - 10_000 - 7) + b8(2))
+        self.assertIsNone(coin_of(state, x))                     # the rescuer gets no account
+        self.assertEqual(len(state), 7)
+        # At least 11,000, also when the rescuer has an account.
+        for rescuer in (b, x):
+            self.good(t(a, 1, vault(Z, 11_000, rescuer.address, 1)))
+            self.bad("too little", t(a, 1, vault(Z, 10_999, rescuer.address, 1)))
+        self.bad("of nothing", t(a, 1, vault(Z, 0, b.address, 1)))
+        self.good(t(a, 1, vault(Z, self.a0 - 10_000, b.address, 1)))
+        self.bad("new entries", t(a, 1, vault(Z, self.a0 - 9_999, b.address, 1)))
+        self.good(t(a, 1, vault(Z, self.a0 - 10_005, b.address, 1), fee=5))
+        self.bad("not enough coin", t(a, 1, vault(Z, self.a0 + 1, b.address, 1)))
+        self.bad("not enough coin", t(a, 1, vault(Z, self.a0, b.address, 1), fee=1))
+        self.bad("no account", t(x, 0, vault(Z, 11_000, b.address, 1)))
+        self.bad("outputs with", t(a, 1, vault(Z, 11_000, b.address, 1), [(b.address, 1)]))
+
+    def test_vault_of_little(self):
+        """Without a least amount for new accounts and without cost, 1 is enough and 0 is not."""
+        c = Checker(network(min_new_account=0, entry_cost=0, rules=4), fake_verify)
+        at = c.add(make_block(c, miner=self.A.address))
+        for amount in (0, 1):
+            raw = make_block(c, [signed(self.A, body(
+                c.network, self.A, 0, vault(Z, amount, self.B.address, 1)))], parent=at)
+            if amount:
+                c.add(raw)
+            else:
+                with self.assertRaisesRegex(Bad, "of nothing"):
+                    c.add(raw)
+
+    def test_vault_delay_and_rescuer(self):
+        a, b, t = self.A, self.B, self.tx
+        for delay in (1, 2 ** 32):
+            self.good(t(a, 1, vault(Z, 11_000, b.address, delay)))
+        for delay in (0, 2 ** 32 + 1, 2 ** 64 - 1):
+            self.bad("delay", t(a, 1, vault(Z, 11_000, b.address, delay)))
+        self.bad("rescuer is the sender", t(a, 1, vault(Z, 11_000, a.address, 1)))
+        self.good(t(a, 1, vault(Z, 11_000, Z, 1)))               # nobody at all may be named
+        key, at, _ = self.made(Z, 11_000, b, 2 ** 32)
+        state = self.good(t(a, 2, ask(key, 11_000, b.address)), parent=at)
+        self.assertEqual(state[b"\6" + key],
+                         self.value(Z, 11_000, b, 2 ** 32, 11_000, b.address, 8 + 2 ** 32))
+
+    def test_vault_token(self):
+        a, b, x, g, t = self.A, self.B, self.X, self.gold, self.tx
+        key, _, state = self.made(g, 1, b)                       # no least amount for a token
+        self.assertEqual(state[b"\6" + key], self.value(g, 1, b, 3))
+        self.assertEqual((coin_of(state, a), tokens_of(state, g, a)), (self.a0 - 10_000, 999_999))
+        key, _, state = self.made(g, 1_000_000, b)               # all of it
+        self.assertNotIn(b"\2" + g + a.address, state)
+        self.assertEqual(coin_of(state, a), self.a0 - 10_000)
+        self.bad("not enough tokens", t(a, 1, vault(g, 1_000_001, b.address, 1)))
+        self.bad("not enough tokens", t(b, 0, vault(g, 1, a.address, 1)))
+        self.bad("of nothing", t(a, 1, vault(g, 0, b.address, 1)))
+        self.bad("not there", t(a, 1, vault(b"n" * 32, 1, b.address, 1)))
+        # The rescuer of a token must have an account, though it be opened just before.
+        take, opens = t(a, 1, vault(g, 5, x.address, 1)), t(b, 0, outputs=[(x.address, 1000)])
+        self.bad("rescuer of a token", take)
+        self.bad("rescuer of a token", take, opens)
+        self.good(opens, take)
+
+    def test_ask(self):
+        a, b, x, t = self.A, self.B, self.X, self.tx
+        key, at, before = self.made(Z, 15_000, b, 3)
+        v = lambda *rest: self.value(Z, 15_000, b, 3, *rest)
+        # Made in block 8, ready in 11. Nothing moves, and nothing but the fee is paid.
+        state = self.good(t(a, 2, ask(key, 15_000, x.address), fee=5), parent=at, miner=b.address)
+        self.assertEqual(state[b"\6" + key], v(15_000, x.address, 11))
+        self.assertEqual(coin_of(state, a), coin_of(before, a) - 5)
+        self.assertEqual(len(state), len(before))
+        at8 = self.last
+        self.bad("more than", t(a, 2, ask(key, 15_001, x.address)), parent=at)
+        self.bad("more than", t(a, 2, ask(key, 2 ** 64 - 1, Z)), parent=at)
+        # 0 if and only if for nobody.
+        self.bad("nobody", t(a, 2, ask(key, 0, x.address)), parent=at)
+        self.bad("nobody", t(a, 2, ask(key, 15_000, Z)), parent=at)
+        state = self.good(t(a, 2, ask(key, 0, Z)), parent=at)    # though nothing was asked
+        self.assertEqual(state[b"\6" + key], v())
+        # At least 1000 for one without an account, 1 for others.
+        self.good(t(a, 2, ask(key, 1000, x.address)), parent=at)
+        self.bad("too little", t(a, 2, ask(key, 999, x.address)), parent=at)
+        for who in (a, b):
+            self.good(t(a, 2, ask(key, 1, who.address)), parent=at)
+        # "There" is after the transactions before it: B opens the account first.
+        opens = t(b, 0, outputs=[(x.address, 1000)])
+        self.good(opens, t(a, 2, ask(key, 1, x.address)), parent=at)
+        self.bad("too little", t(a, 2, ask(key, 1, x.address)), opens, parent=at)
+        # Only the owner, only what is there.
+        self.bad("not for this", t(b, 0, ask(key, 1, b.address)), parent=at)
+        self.bad("no account|not for this", t(x, 0, ask(key, 1000, x.address)), parent=at)
+        self.bad("not there", t(a, 2, ask(Z, 1, b.address)), parent=at)
+        self.bad("not there", t(a, 2, ask(Z, 0, Z)), parent=at)
+        # Asked again: the new one counts, and its time begins anew; or it is taken back.
+        state = self.good(t(a, 3, ask(key, 7, b.address)), parent=at8)
+        self.assertEqual(state[b"\6" + key], v(7, b.address, 12))
+        state = self.good(t(a, 3, ask(key, 0, Z)), parent=at8)
+        self.assertEqual(state[b"\6" + key], v())
+        self.bad("nothing is asked", t(a, 4, pay(key)), parent=self.last)
+
+    def test_ask_leaves_enough(self):
+        """Of coin nothing is left, or at least 11,000; whoever the rescuer and `to` are."""
+        a, b, x, g, t = self.A, self.B, self.X, self.gold, self.tx
+        for rescuer in (b, x):
+            key, at, _ = self.made(Z, 15_000, rescuer)
+            for to in (a, b, x):
+                for amount in (4000, 15_000):
+                    self.good(t(a, 2, ask(key, amount, to.address)), parent=at)
+                for amount in (4001, 14_999):
+                    self.bad("leaves too little", t(a, 2, ask(key, amount, to.address)), parent=at)
+        # An ask of 0 is not held to it (here it leaves the least), nor is a token.
+        key, at, _ = self.made(Z, 11_000, b)
+        self.good(t(a, 2, ask(key, 0, Z)), parent=at)
+        self.bad("leaves too little", t(a, 2, ask(key, 1, b.address)), parent=at)
+        self.good(t(a, 2, ask(key, 11_000, b.address)), parent=at)
+        key, at, _ = self.made(g, 100, b)
+        for amount in (1, 99, 100):
+            self.good(t(a, 2, ask(key, amount, x.address)), parent=at)
+        self.bad("more than", t(a, 2, ask(key, 101, x.address)), parent=at)
+        self.bad("nobody", t(a, 2, ask(key, 1, Z)), parent=at)
+
+    def test_ask_of_nothing(self):
+        """`to` is then zeros: that no account is there asks for no least amount."""
+        a = self.A
+        c = Checker(network(rules=4), fake_verify)
+        at = c.add(make_block(c, miner=a.address))
+        made = body(c.network, a, 0, vault(Z, 11_000, self.B.address, 1))
+        key = h(b"vault", h(b"tx", made))
+        got = c.add(make_block(c, [signed(a, made), signed(a, body(c.network, a, 1, ask(key, 0, Z)))],
+                               miner=a.address, parent=at))
+        self.assertNotIn(b"\0" + Z, c.state(got))
+        self.assertEqual(c.state(got)[b"\6" + key], self.value(Z, 11_000, self.B, 1))
+
+    def test_ask_in_the_block_that_made_it(self):
+        a, b, t = self.A, self.B, self.tx
+        raw = body(self.net, a, 1, vault(Z, 11_005, b.address, 1))
+        key = h(b"vault", h(b"tx", raw))
+        state = self.good(signed(a, raw), t(a, 2, ask(key, 5, b.address)))
+        self.assertEqual(state[b"\6" + key], self.value(Z, 11_005, b, 1, 5, b.address, 8))
+        self.bad("too early", signed(a, raw), t(a, 2, ask(key, 5, b.address)), t(a, 3, pay(key)))
+        self.bad("not there", t(a, 1, ask(key, 5, b.address)), signed(a, raw))
+        # And rescued in it: only the cost of the vault is gone; it was never in a block's state.
+        state = self.good(signed(a, raw), t(b, 0, rescue(key)))
+        self.assertEqual((coin_of(state, a), coin_of(state, b)), (self.a0 - 21_005, 100_011_005))
+        self.assertNotIn(b"\6" + key, state)
+
+    def test_pay_when(self):
+        a, b, t = self.A, self.B, self.tx
+        key, at7, _ = self.made(Z, 15_000, b, 3)
+        self.bad("nothing is asked", t(a, 2, pay(key)), parent=at7)
+        self.good(t(a, 2, ask(key, 4000, b.address)), parent=at7)
+        for height in (9, 10):
+            self.bad("too early", t(a, 3, pay(key)), parent=self.last)
+            self.good(parent=self.last)
+        self.assertEqual(self.c.blocks[self.last].height, 10)
+        at10 = self.last
+        self.good(t(a, 3, pay(key)), parent=at10)                # block 11
+        self.good(parent=at10)
+        self.good(t(a, 3, pay(key)), parent=self.last)           # and any later one
+        # Asked for the same once more, just before: it has to wait again.
+        self.bad("too early", t(a, 3, ask(key, 4000, b.address)), t(a, 4, pay(key)), parent=at10)
+
+    def test_pay_part_and_all(self):
+        a, b, x, t = self.A, self.B, self.X, self.tx
+        key, at = self.asked(Z, 16_000, x, 5000, b.address)
+        before = self.c.state(at)
+        state = self.good(t(a, 3, pay(key), fee=2), parent=at)
+        self.assertEqual(state[b"\6" + key], self.value(Z, 11_000, x, 1))    # the least there can be
+        self.assertEqual(coin_of(state, b), coin_of(before, b) + 5000)
+        self.assertEqual(state[b"\0" + a.address], b8(coin_of(before, a) - 2) + b8(4))
+        self.bad("nothing is asked", t(a, 3, pay(key)), t(a, 4, pay(key)), parent=at)
+        # The rest may be asked for, and no more.
+        rest = self.last
+        self.bad("more than", t(a, 4, ask(key, 11_001, b.address)), parent=rest)
+        self.bad("leaves too little", t(a, 4, ask(key, 1, b.address)), parent=rest)
+        self.good(t(a, 4, ask(key, 11_000, b.address)), parent=rest)
+        state = self.good(t(a, 5, pay(key)), parent=self.last)
+        self.assertNotIn(b"\6" + key, state)
+        self.assertEqual(coin_of(state, b), coin_of(before, b) + 16_000)
+        # All at once.
+        key, at = self.asked(Z, 15_000, b, 15_000, b.address)
+        state = self.good(t(a, 3, pay(key)), parent=at)
+        self.assertNotIn(b"\6" + key, state)
+        self.bad("not there", t(a, 3, pay(key)), t(a, 4, pay(key)), parent=at)
+        # Only the owner sends it, not the rescuer, who is paid by it.
+        self.bad("not for this", t(b, 0, pay(key)), parent=at)
+        self.bad("not there", t(a, 3, pay(Z)), parent=at)
+
+    def test_pay_opens_an_account(self):
+        a, x, t = self.A, self.X, self.tx
+        key, at = self.asked(Z, 15_000, self.B, 1000, x.address)
+        have = coin_of(self.c.state(at), a)
+        state = self.good(t(a, 3, pay(key)), parent=at)
+        self.assertEqual(state[b"\0" + x.address], b8(1000) + b8(0))
+        self.assertEqual(coin_of(state, a), have - 10_000)       # the owner pays for the entry
+        self.good(t(a, 3, pay(key), fee=have - 10_000), parent=at)
+        self.bad("new entries", t(a, 3, pay(key), fee=have - 9_999), parent=at)
+        # Not if somebody has opened it since.
+        opens = t(self.B, 0, outputs=[(x.address, 1000)])
+        state = self.good(opens, t(a, 3, pay(key)), parent=at)
+        self.assertEqual((coin_of(state, x), coin_of(state, a)), (2000, have))
+
+    def test_pay_to_oneself(self):
+        """It is income: once, and good for the fee of the same transaction."""
+        a, t = self.A, self.tx
+        key, at = self.asked(Z, 16_000, self.B, 5000, a.address)
+        have = coin_of(self.c.state(at), a)
+        state = self.good(t(a, 3, pay(key), fee=3), parent=at)
+        self.assertEqual(state[b"\0" + a.address], b8(have + 5000 - 3) + b8(4))
+        self.assertEqual(state[b"\6" + key], self.value(Z, 11_000, self.B, 1))
+        state = self.good(t(a, 3, pay(key), fee=have + 5000), parent=at)
+        self.assertEqual(coin_of(state, a), 0)
+        self.bad("not enough coin", t(a, 3, pay(key), fee=have + 5001), parent=at)
+        # What goes to somebody else is no income.
+        key, at = self.asked(Z, 16_000, self.B, 5000, self.B.address)
+        self.good(t(a, 3, pay(key), fee=have), parent=at)
+        self.bad("not enough coin", t(a, 3, pay(key), fee=have + 1), parent=at)
+
+    def test_pay_token(self):
+        a, b, x, g, t = self.A, self.B, self.X, self.gold, self.tx
+        key, at = self.asked(g, 1_000_000, b, 1, x.address)      # 1, for one with no account
+        have = coin_of(self.c.state(at), a)
+        state = self.good(t(a, 3, pay(key)), parent=at)
+        self.assertEqual((tokens_of(state, g, x), coin_of(state, x)), (1, None))
+        self.assertEqual(coin_of(state, a), have - 10_000)       # a new balance
+        self.assertEqual(state[b"\6" + key], self.value(g, 999_999, b, 1))
+        # To oneself: no income, a balance that is made again.
+        key, at = self.asked(g, 1_000_000, b, 1_000_000, a.address)
+        state = self.good(t(a, 3, pay(key)), parent=at)
+        self.assertEqual((tokens_of(state, g, a), coin_of(state, a)), (1_000_000, have - 10_000))
+        self.assertNotIn(b"\6" + key, state)
+        self.bad("not enough coin", t(a, 3, pay(key), fee=have + 1), parent=at)
+        # And one that is there is added to, at no cost.
+        key, at = self.asked(g, 400_000, b, 400_000, a.address)
+        state = self.good(t(a, 3, pay(key)), parent=at)
+        self.assertEqual((tokens_of(state, g, a), coin_of(state, a)), (1_000_000, have))
+
+    def test_rescue(self):
+        a, b, x, t = self.A, self.B, self.X, self.tx
+        key, at7, _ = self.made(Z, 15_000, b, 2 ** 32)
+        for who, nonce in ((a, 2), (self.P, 0), (x, 0)):
+            self.bad("not for this", t(who, nonce, rescue(key)), parent=at7)
+        self.bad("not there", t(b, 0, rescue(Z)), parent=at7)
+        state = self.good(t(b, 0, rescue(key), fee=4), parent=at7)    # nothing need be asked
+        self.assertEqual(state[b"\0" + b.address], b8(100_015_000 - 4) + b8(1))
+        self.assertNotIn(b"\6" + key, state)
+        self.good(t(b, 0, rescue(key), fee=100_015_000), parent=at7)
+        self.bad("not enough coin", t(b, 0, rescue(key), fee=100_015_001), parent=at7)
+        self.bad("not there", t(b, 0, rescue(key)), t(b, 1, rescue(key)), parent=at7)
+        # While something is asked, and when it is ready: whichever comes first in the block.
+        key, at8 = self.asked(Z, 16_000, b, 5000, self.P.address)
+        state = self.good(t(b, 0, rescue(key)), parent=at8)
+        self.assertEqual(coin_of(state, b), 100_016_000)
+        self.bad("not there", t(b, 0, rescue(key)), t(a, 3, pay(key)), parent=at8)
+        state = self.good(t(a, 3, pay(key)), t(b, 0, rescue(key)), parent=at8)
+        self.assertEqual((coin_of(state, b), coin_of(state, self.P)), (100_011_000, 50_005_000))
+        self.assertNotIn(b"\6" + key, state)
+
+    def test_rescuer_without_account(self):
+        a, x, t = self.A, self.X, self.tx
+        key, at, _ = self.made(Z, 15_000, x)
+        state = self.good(t(x, 0, rescue(key), fee=4000), parent=at)
+        self.assertEqual(state[b"\0" + x.address], b8(1000) + b8(1))
+        self.bad("too little", t(x, 0, rescue(key), fee=4001), parent=at)
+        self.bad("nonce", t(x, 1, rescue(key)), parent=at)
+        # The least vault leaves no fee.
+        key, at, _ = self.made(Z, 11_000, x)
+        self.assertEqual(coin_of(self.good(t(x, 0, rescue(key)), parent=at), x), 1000)
+        self.bad("too little", t(x, 0, rescue(key), fee=1), parent=at)
+        # What a payment leaves of a vault is always enough to open the account with.
+        key, at = self.asked(Z, 15_000, x, 4000, self.B.address)
+        state = self.good(t(a, 3, pay(key)), t(x, 0, rescue(key)), parent=at)
+        self.assertEqual(coin_of(state, x), 1000)
+
+    def test_rescuer_of_a_token(self):
+        """Has an account, but needs coin for the balance as well: tokens are no income."""
+        a, x, g, t = self.A, self.X, self.gold, self.tx
+        raw = body(self.net, a, 1, vault(g, 500, x.address, 1))
+        key = h(b"vault", h(b"tx", raw))
+        self.good(t(self.B, 0, outputs=[(x.address, 1000)]), signed(a, raw))
+        at = self.last
+        gives = lambda n: t(self.B, 1, outputs=[(x.address, n)])
+        self.bad("new entries", t(x, 0, rescue(key)), parent=at)
+        self.bad("new entries", gives(8_999), t(x, 0, rescue(key)), parent=at)
+        state = self.good(gives(9_000), t(x, 0, rescue(key)), parent=at)
+        self.assertEqual((coin_of(state, x), tokens_of(state, g, x)), (0, 500))
+        self.assertNotIn(b"\6" + key, state)
+
+    def test_bytes(self):
+        a, t = self.A, self.tx
+        for action in (vault(Z, 11_000, self.B.address, 1), ask(Z, 0, Z), pay(Z), rescue(Z)):
+            self.bad("too short|left over", t(a, 1, action[:-1]))
+            self.bad("too short|left over", t(a, 1, action + b"\0"))
+        self.bad("unknown action", t(a, 1, b"\x0d" + Z))
+
+
+class NoVaults(WithCoin):
+    """With rules 3 all four are refused; one made for rules 4 is not valid here either."""
+
+    def test_refused(self):
+        for action in (vault(Z, 11_000, self.B.address, 1), ask(Z, 0, Z), pay(Z), rescue(Z)):
+            self.bad("no vaults", self.tx(self.A, 1, action))
+        self.good(self.tx(self.A, 1, lock(Z, 11_000, self.B.address, Z, 8)))
+        other = network(retarget_window=50, max_new=self.MAX_NEW, rules=4)
+        self.bad("other chain", signed(self.A, body(other, self.A, 1,
+                                                    outputs=[(self.B.address, 1)])))
+
+
 class HowMany(WithCoin):
     """max_new = 4: so many new accounts for a payment, so many others for a transfer. Block 7: A opens a pool of 500,000 and 500,000 and
     gives 1000 GOLD each to B and to H0 ... H2, then 1000 to H3 and H4."""
@@ -882,6 +1263,28 @@ class Trades(WithCoin):
         self.assertEqual(tokens_of(state, g, a), 500_000 - 997 + 99_801)
 
 
+# "In nothing else do the two differ": the older rules once more, in a network with rules 4.
+
+class Payments4(Payments):
+    RULES = 4
+
+
+class Tokens4(Tokens):
+    RULES = 4
+
+
+class Escrows4(Escrows):
+    RULES = 4
+
+
+class HowMany4(HowMany):
+    RULES = 4
+
+
+class Trades4(Trades):
+    RULES = 4
+
+
 class Orders(unittest.TestCase):
     """Section 9's orders alone. An order is (sender, side, amount, least)."""
 
@@ -965,18 +1368,27 @@ class Orders(unittest.TestCase):
 
 class Hostile(WithCoin):
     def test_changed_bytes(self):
-        """Nothing but Bad, whatever the bytes; and no changed block is good."""
+        """Nothing but Bad, whatever the bytes; and no changed block is good, but one that has
+        only another time or nonce, and by luck (1 in 16) its work done: that is a block."""
+        fixed = lambda data: (data[:169], data[177:241], data[249:])
         a, b, g, t = self.A, self.B, self.gold, self.tx
         txs = [t(a, 1, deposit(g, 5000, 5000)), t(b, 0, order(g, 1, 100, 1)),
                t(self.P, 0, outputs=[(a.address, 5)]), t(a, 2, lock(Z, 5000, b.address, Z, 9)),
                t(a, 3, transfer(g), [(b.address, 5)]), t(a, 4, issue(b"x", 5)),
                t(b, 1, withdraw(g, 1)), t(b, 2, claim(Z, Z)), t(b, 3, refund(Z))]
+        if self.RULES == 4:
+            made = body(self.net, a, 1, vault(Z, 11_005, b.address, 1))
+            key = h(b"vault", h(b"tx", made))
+            txs = [signed(a, made), t(a, 2, ask(key, 5, b.address)), t(b, 0, rescue(key)),
+                   t(a, 3, vault(g, 5, b.address, 9)), t(self.P, 0, outputs=[(a.address, 5)]),
+                   t(b, 1, outputs=[(a.address, 5)]), t(a, 4, pay(key)), t(b, 2, rescue(Z))]
         raw = make_block(self.c, txs[:6], parent=self.base)
         self.c.add(raw)
         rest = make_block(self.c, txs, parent=self.base)
         rng = random.Random(2)
         for n in range(3000):
             data = bytearray(rng.choice((raw, rest)))
+            before = bytes(data)
             how = n % 4
             at = rng.choice((rng.randrange(400), rng.randrange(len(data))))
             if how == 0:
@@ -986,18 +1398,22 @@ class Hostile(WithCoin):
             elif how == 2:
                 data[at:at] = rng.randbytes(rng.choice((1, 4, 40)))
             else:
-                data = bytearray(b"\3" + rng.randbytes(rng.randrange(600)))
-            with self.assertRaises(Bad):
+                data = bytearray(bytes([self.RULES]) + rng.randbytes(rng.randrange(600)))
+            try:
                 self.c.add(bytes(data))
+            except Bad:
+                continue
+            self.assertEqual(fixed(bytes(data)), fixed(before))
+            self.assertLessEqual(rules.work_number(self.net, data[:249]), 2 ** 252 - 1)
 
     def test_changed_transactions(self):
         """Random transactions in blocks that are otherwise right: Bad or good, never another
         exception; and coin, tokens and shares add up after every good one."""
         rng = random.Random(3)
-        net = network(retarget_window=1000, halving_interval=5, max_new=4)
+        net = network(retarget_window=1000, halving_interval=5, max_new=4, rules=self.RULES)
         c = Checker(net, fake_verify)
         people = [Who(n) for n in "abcde"]
-        nonces, tokens, locks = {w: 0 for w in people}, [], []
+        nonces, tokens, locks, vaults = {w: 0 for w in people}, [], [], []
         n64 = lambda: rng.choice((0, 1, 2, 999, 1000, 1001, 2 ** 64 - 1, rng.randrange(20_000),
                                   rng.randrange(10 ** 6), rng.randrange(5000, 10 ** 5)))
         for w in people:
@@ -1017,12 +1433,20 @@ class Hostile(WithCoin):
         good, seen, full = 0, {}, 0
         for step in range(5000):
             txs, used = [], dict(nonces)
-            new_tokens, new_locks, kinds = [], [], set()
+            new_tokens, new_locks, new_vaults, kinds = [], [], [], set()
             for _ in range(rng.choice((1, 1, 2, 5))):
                 w = rng.choice(people)
                 kind = rng.choice((0, 1, 2, 3, 4, 5, 6, 6, 6, 7, 7, 8, 8))
+                box = owner = helper = Z
+                if self.RULES == 4 and rng.random() < .5:
+                    kind = rng.choice((9, 9, 10, 10, 10, 11, 11, 11, 12))
+                    if vaults and kind > 9:
+                        box, owner, helper = rng.choice(vaults[-6:])
+                        if rng.random() < .9:
+                            w = helper if kind == 12 else owner
                 token = rng.choice(tokens[:2] * 4 + tokens + [Z])
                 to = lambda: rng.choice(people + [Who(str(rng.random()))]).address
+                other = rng.choice(people)
                 key, secret = rng.choice(locks[-6:]) if locks else (Z, Z)
                 action = [lambda: NO_ACTION, lambda: issue(b"T", n64()), lambda: transfer(token),
                           lambda: lock(rng.choice((Z, token)), n64(), to(), sha(b"s" * 32),
@@ -1030,7 +1454,11 @@ class Hostile(WithCoin):
                           lambda: claim(key, secret), lambda: refund(key),
                           lambda: order(token, rng.randrange(2), n64(), n64()),
                           lambda: deposit(token, n64(), n64(), rng.choice((0, n64()))),
-                          lambda: withdraw(token, n64())][kind]()
+                          lambda: withdraw(token, n64()),
+                          lambda: vault(rng.choice((Z, token)), n64(), other.address,
+                                        rng.choice((0, 1, 1, 2, 3))),
+                          lambda: ask(box, *rng.choice(((0, Z), (n64(), to()), (n64(), to())))),
+                          lambda: pay(box), lambda: rescue(box)][kind]()
                 outputs = ([(to(), n64()) for _ in range(rng.randrange(1, 4))]
                            if kind in (0, 2) else [])
                 if outputs and rng.random() < .1:                # many new entries
@@ -1044,6 +1472,8 @@ class Hostile(WithCoin):
                     new_tokens.append(h(b"token", name))
                 if kind == 3:
                     new_locks.append((h(b"escrow", name), b"s" * 32))
+                if kind == 9:
+                    new_vaults.append((h(b"vault", name), w, other))
                 kinds.add(kind)
             old = c.state()
             try:
@@ -1055,11 +1485,12 @@ class Hostile(WithCoin):
             for kind in kinds:
                 seen[kind] = seen.get(kind, 0) + 1
             nonces, tokens, locks = used, tokens + new_tokens, locks + new_locks
+            vaults += new_vaults
             self.check_sums(c)
             self.assertLessEqual(len(c.state()) - len(old), 4 * len(txs))
         self.assertGreater(good, 300)
         self.assertGreater(full, 0)
-        self.assertTrue(all(seen.get(kind, 0) >= 10 for kind in range(9)), seen)
+        self.assertTrue(all(seen.get(kind, 0) >= 10 for kind in range(9 if self.RULES == 3 else 13)), seen)
 
     def check_sums(self, c):
         state = c.state()
@@ -1071,9 +1502,9 @@ class Hostile(WithCoin):
             elif k[0] == 2:
                 tokens[k[1:33]] = tokens.get(k[1:33], 0) + num(v)
                 self.assertGreater(num(v), 0)
-            elif k[0] == 3 and v[:32] == Z:
+            elif k[0] in (3, 6) and v[:32] == Z:
                 coin += num(v[32:40])
-            elif k[0] == 3:
+            elif k[0] in (3, 6):
                 tokens[v[:32]] = tokens.get(v[:32], 0) + num(v[32:40])
             elif k[0] == 4:
                 coin += num(v[:8])
@@ -1083,11 +1514,21 @@ class Hostile(WithCoin):
             elif k[0] == 5:
                 shares[k[1:33]] = shares.get(k[1:33], 0) + num(v)
                 self.assertGreater(num(v), 0)
+            if k[0] == 6:
+                held, asked, to, ready = num(v[32:40]), num(v[112:120]), v[120:152], num(v[152:])
+                self.assertTrue(held >= (11_000 if v[:32] == Z else 1) and asked <= held)
+                self.assertTrue(v[:32] != Z or held - asked == 0 or held - asked >= 11_000)
+                self.assertTrue(v[:32] == Z or b"\0" + v[72:104] in state)
+                self.assertTrue((asked == 0) == (to == Z) == (ready == 0))
         paid = sum(rules.block_reward(c.network, n) for n in range(1, c.height + 1))
         self.assertLessEqual(coin, paid)
         self.assertEqual((paid - coin) % 10_000, 0)              # only entry costs are gone
         self.assertEqual(tokens, {k[1:]: num(v[32:40]) for k, v in state.items() if k[0] == 1})
         self.assertTrue(all(v == 0 for v in shares.values()))
+
+
+class Hostile4(Hostile):
+    RULES = 4
 
 
 class Command(unittest.TestCase):
@@ -1106,9 +1547,12 @@ class Command(unittest.TestCase):
         _, net = command.arguments(["f", "--name", "n"])
         self.assertEqual((net.difficulty_bits, net.block_seconds, net.retarget_window, net.reward,
                           net.halving_interval, net.max_txs, net.min_new_account, net.entry_cost,
-                          net.genesis_time, net.memory_mb, net.max_new),
+                          net.genesis_time, net.memory_mb, net.max_new, net.rules),
                          (12, 10, 17, 50_000_000, 12_623_040, 64, 1000, 10_000, 1_798_243_200, 2,
-                          4))
+                          4, 4))
+        self.assertEqual(command.arguments(["f", "--name", "n", "--rules", "3"])[1].rules, 3)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            command.arguments(["f", "--name", "n", "--rules", "5"])
         self.assertEqual(command.arguments(["f", "--name", "n", "--max-new", "0"])[1].max_new, 0)
         _, net = command.arguments(["f", "--name", "n", "--memory", "0"])
         self.assertEqual((net.difficulty_bits, net.memory_mb), (20, 0))
@@ -1125,7 +1569,8 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0)
         for part in (checker.tip.hex(), checker.state_root().hex(), " 100000000 ", "3 of 3"):
             self.assertIn(part, out)
-        for wrong in (data[:-1], data + b"\0", data + b4(1) + b"\3"):
+        self.assertEqual(self.run_it(data, "--rules", "3")[0], 1)    # another network
+        for wrong in (data[:-1], data + b"\0", data + b4(1) + b"\4"):
             code, out = self.run_it(wrong)
             self.assertEqual(code, 1)
             self.assertRegex(out, "block [23] ")

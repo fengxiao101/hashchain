@@ -31,8 +31,8 @@ import urllib.parse
 from dataclasses import dataclass, replace
 
 from . import files, net, pool, sig
-from .chain import (CLAIM, DEPOSIT, ISSUE, LOCK, MULTI_SUITE, ORDER, REFUND, TRADES, TRANSFER, WITHDRAW, ZERO_HASH,
-                    Block, Invalid, Params, Tx, address, escrow_key, parse_policy, pool_key, sign_tx, tx_root, verify_tx)
+from .chain import (ASK, CLAIM, DEPOSIT, ISSUE, LOCK, MULTI_SUITE, ON_VAULTS, ORDER, PAY, REFUND, RESCUE, TRADES, TRANSFER,
+                    VAULT, WITHDRAW, ZERO_HASH, Block, Invalid, Params, Tx, address, escrow_key, parse_policy, pool_key, sign_tx, tx_root, vault_key, verify_tx)
 from .encoding import HASH_LEN, DecodeError, H, Reader
 from .light import MAX_HEADERS_PER_REPLY, OUTDATED, Disagreement, LightClient, Marks, decode_header
 from .net import NotConnected, http_json
@@ -1127,8 +1127,9 @@ class Record:
         could be mined. (One that holds no number and had this very one is
         no danger: only one payment per number can ever be mined. A replaced
         one counts: it may still win. `but` is the payment itself.)"""
-        if action[:1] in ((CLAIM,), (REFUND,)):
-            return []                       # an escrow is settled once, whatever is sent
+        if action[:1] and action[0] in pool.HINDERS:
+            return []                       # an escrow is settled once, whatever is sent; and to ask, or have paid
+                                            # what was asked, a second time brings nobody anything more
         def deed(outs, act):
             # In whatever order or parts the same people get the same. And a
             # lock's deadline is counted from the newest block, so typing the
@@ -1277,7 +1278,7 @@ def coin_needed(tx: Tx, params: Params) -> int:
     """Coin a payment takes from its sender. (What it burns for storage
     depends on the state, where it does: see `opening_cost`.)"""
     need = tx.fee + (sum(a for _, a in tx.outputs) if tx.kind is None else 0)
-    if tx.kind == LOCK:
+    if tx.kind in (LOCK, VAULT):
         need += params.entry_cost + (tx.action[2] if tx.action[1] == ZERO_HASH else 0)
     if tx.kind == ISSUE:
         need += 2 * params.entry_cost
@@ -1292,7 +1293,7 @@ def leaving(sender: bytes, outputs: tuple, action: tuple) -> dict:
     kind = action[0] if action else None
     if kind == TRANSFER:
         return {token_balance_key(action[1], sender): sum(a for to, a in outputs if to != sender)}
-    if kind == LOCK and action[1] != ZERO_HASH:
+    if kind in (LOCK, VAULT) and action[1] != ZERO_HASH:
         return {token_balance_key(action[1], sender): action[2]}
     if kind == ORDER and not action[2]:
         return {token_balance_key(action[1], sender): action[3]}
@@ -1387,8 +1388,8 @@ def not_taken(nodes, client, params: Params, waiting: list, tx: Tx, behind: list
 
     (The wallet used to have sums of its own for this. Four reviews found
     four cases in which they were not the node's.)"""
-    if tx.kind not in (CLAIM, REFUND) and any(e.tx.kind in (CLAIM, REFUND) for e in waiting):
-        return "a claim or refund from this account is waiting, and must be mined first", tx.nonce
+    if tx.kind not in pool.AFTER and any(e.tx.kind in pool.HINDERS for e in waiting):
+        return "a claim or refund from this account, or what it does with a vault, is waiting, and must be mined first", tx.nonce
     walk = pool.Walk(params, Proven.of(nodes, client), client.height + 1)
     try:
         for entry in waiting:
@@ -1413,6 +1414,10 @@ def held_back(nodes, client, params: Params, sender: bytes, waiting: list, spare
             with contextlib.suppress(Stop):
                 found = nodes.entry(client, escrow_key(e.tx.action[1]))
                 held -= refund_or_claim_income(found, sender, e.tx.kind) if found else 0
+        if e.tx.kind == RESCUE:
+            with contextlib.suppress(Stop):
+                found = nodes.entry(client, vault_key(e.tx.action[1]))
+                held -= found[1] if found and found[0] == ZERO_HASH else 0
     worst = params.entry_cost * sum(len(e.tx.outputs) + 2 * (e.tx.kind in TRADES) for e in waiting)
     if worst and held + worst > spare:
         held += params.entry_cost * sum(map(len, opened(nodes, client, params, sender,
@@ -1458,12 +1463,13 @@ class Account:
     def record(self) -> Record:
         return Record(self.record_base, self.params.chain_id, self.address, self.say, self.keep)
 
-    def _believed_view(self, what: str, out: bool = False) -> LightClient:
+    def _believed_view(self, what: str, out: bool = False, anybody: bool = False) -> LightClient:
         try:
             client = self.view()
         except Stop as stop:
             raise Stop(f"{stop} Nothing was sent.") from None
-        need_vouched(client, what, f"Nothing was sent. {FIRST_LOOK}", out=out)
+        if not anybody:
+            need_vouched(client, what, f"Nothing was sent. {FIRST_LOOK}", out=out)
         self._note_retiring(client)
         return client
 
@@ -1541,6 +1547,14 @@ class Account:
         An escrow that is not there may also have been UNDONE, with the
         block it was made in, and come back. Then a claim whose secret is
         out must go out again at once."""
+        for e in record.entries:
+            # What was in a vault can be rescued, or paid, while this waited.
+            if e.tx.kind in ON_VAULTS and e.tx.nonce >= count and e.state == "waiting" \
+                    and self.nodes.entry(client, vault_key(e.tx.action[1])) is None:
+                e.state = "refused"
+                self.say(f"payment number {e.tx.nonce} (id {e.tx.txid.hex()[:16]}..., {describe(e.tx, self.address)}) cannot be "
+                         f"mined now: that vault is not there. All it held was paid or rescued, or the block it was made in was "
+                         f"undone. The number is free again.")
         for e in list(record.entries):
             if e.tx.kind not in (CLAIM, REFUND) or e.tx.nonce < count \
                     or e.state not in ("waiting", "refused") or (e.state, e.tx.kind) == ("refused", REFUND):
@@ -1724,7 +1738,7 @@ class Sender(Account):
 
     def _send(self, outputs=(), action=(), fee: int = None, allow_high_fee: bool = False,
               expires_in: int = EXPIRES_IN, expires: int = None, again: bool = False,
-              income: int = 0, burn: int = 0, before_signing=None, regardless: bool = False):
+              income: int = 0, burn: int = 0, before_signing=None, regardless: bool = False, anybody: bool = False):
         """Sign and send. Returns (entry, blocks known at sending).
 
         `before_signing(client, number waiting, rivals)` runs last, after
@@ -1735,18 +1749,22 @@ class Sender(Account):
         `regardless`: go on where others follow later rules (the user says
         that the secret is out already, by somebody else's claim).
 
+        `anybody`: go by a chain that nobody vouches for. Only for what is as
+        good on any other: a rescue shows no secret, and pays its own signer.
+
         A claim or refund that is already on its way is given out again and
         returned, not made twice.
         """
         outputs, action = tuple(outputs), tuple(action)
         settles = action[:1] in ((CLAIM,), (REFUND,))
+        once = bool(action) and action[0] in pool.HINDERS       # a second one would change nothing
         with self.record() as record:
             # The chain is read AFTER the lock is held: another run may have
             # had payments mined while this one waited.
-            client = self._believed_view("sending", out=regardless or record.out(action))
+            client = self._believed_view("sending", out=regardless or record.out(action), anybody=anybody)
             balance, count = self._settle(record, client)
             record.height = client.height
-            on_its_way = next((e for e in record.live() if settles and e.tx.action == action), None)
+            on_its_way = next((e for e in record.live() if once and e.tx.action == action), None)
             secret_out = record.out(action)
             number = self._way_through(record, count, on_its_way) if secret_out \
                 else record.next_number(count)
@@ -1767,10 +1785,10 @@ class Sender(Account):
                 self._offer_waiting(record, below=number)
             if not again:
                 self._refuse_twin(record, outputs, action, number)
-            if not settles and any(
-                    e.tx.kind in (CLAIM, REFUND) and e.tx.nonce < number for e in record.live()):
+            if action[:1] not in [(kind,) for kind in pool.AFTER] and any(
+                    e.tx.kind in pool.HINDERS and e.tx.nonce < number for e in record.live()):
                 record.save()
-                raise Stop("STOPPED: a claim or refund from this key is waiting to be mined, and "
+                raise Stop("STOPPED: a claim or refund from this key is waiting to be mined, or what it does with a vault, and "
                            "nodes take nothing else behind one. Nothing new was sent. Try again "
                            "after the next block or two.")
             fee = self.fee_for(outputs, action, fee, allow_high_fee)
@@ -1822,7 +1840,7 @@ class Sender(Account):
         this: a payment that a node has seen and refused could still turn up,
         and that is hard to explain to anybody. What cannot be looked up is
         left for the node to say."""
-        if any(e.tx.kind in (ISSUE, CLAIM, REFUND) for e in waiting):
+        if any(e.tx.kind in (ISSUE, *pool.HINDERS) for e in waiting):
             return                      # what those bring counts already, and is not looked up here
         try:
             why = self._lacks(client, outputs, action, waiting)
@@ -1893,6 +1911,11 @@ class Sender(Account):
         """Whether the user's own node was sent it, and gave no answer."""
         with self.record() as record:
             return record.known(tuple(action)) == MAYBE
+
+    def on_its_way(self, action: tuple, count: int):
+        """The payment that does this and still waits, or None. `count`: the next number the chain takes."""
+        with self.record() as record:
+            return next((e for e in record.live() if e.tx.action == tuple(action) and e.tx.nonce >= count), None)
 
     def has_shown(self, action: tuple) -> bool:
         """Whether this claim's secret has already left this machine."""
@@ -2291,12 +2314,14 @@ class Shared(Account):
 
 def payees(tx: Tx) -> set:
     """Who gets something by it, or may. (For a trade: the pool.)"""
-    return {to for to, _ in tx.outputs} | ({tx.action[3]} if tx.kind == LOCK else
+    return {to for to, _ in tx.outputs} | ({tx.action[3]} if tx.kind == LOCK or tx.kind == ASK and tx.action[2] else
                                            {pool_key(tx.action[1])} if tx.kind in TRADES else set())
 
 
 def made_id(tx: Tx):
-    """("escrow" or "token", id) if the payment makes one."""
+    """("escrow", "vault" or "token", id) if the payment makes one."""
+    if tx.kind == VAULT:
+        return "vault", H(b"vault", tx.txid).hex()
     if tx.kind == LOCK:
         return "escrow", H(b"escrow", tx.txid).hex()
     if tx.kind == ISSUE:
@@ -2304,10 +2329,33 @@ def made_id(tx: Tx):
     return None
 
 
+def amount_of(n: int, asset: bytes) -> str:
+    return f"{n} " + ("coin" if asset == ZERO_HASH else f"of token {asset.hex()}")
+
+
+def _with_a_vault(tx: Tx) -> str:
+    """What is done with a vault, in words."""
+    if tx.kind == VAULT:
+        _, asset, held, rescuer, delay = tx.action
+        return (f"{amount_of(held, asset)} into a vault, id {made_id(tx)[1]}: whatever is asked of it waits {delay} "
+                f"blocks, and {show_address(rescuer)} can take ALL of it at any moment")
+    name = tx.action[1].hex()
+    if tx.kind == ASK:
+        _, _, asked, to = tx.action
+        return (f"asks {asked} of vault {name} for {show_address(to)}, to be paid once its waiting time is over"
+                if asked else f"takes back what was asked of vault {name}")
+    if tx.kind == PAY:
+        return f"has vault {name} pay what was asked of it"
+    assert tx.kind == RESCUE
+    return f"takes ALL that is in vault {name}, for itself"
+
+
 def describe(tx: Tx, own: bytes = None) -> str:
     """What a payment does, in words, with every id its owner may need."""
     if tx.kind is None and tx.outputs == ((own, 1),):
         return "a cancellation, which pays nobody"
+    if tx.kind == VAULT or tx.kind in ON_VAULTS:
+        return _with_a_vault(tx)
     made = made_id(tx)
     if tx.kind == LOCK:
         _, asset, amount, recipient, hashlock, deadline = tx.action
@@ -2680,6 +2728,25 @@ def claim_fee(amount: int, asset: bytes, usual: int, size: int, least: int) -> i
     if asset != ZERO_HASH:
         return max(usual, 25 * least)
     return max(usual, 4 * least, -(-amount * max(size, SMALLEST_PAYMENT) // (256 * SMALLEST_PAYMENT)))
+
+
+NEAR = 3                    # a rescue with no more blocks than this before somebody else can be paid
+
+
+def rescue_fee(amount: int, asset: bytes, usual: int, size: int, least: int, left: int, before: int, most: int) -> int:
+    """What a rescue should pay. While there is time, as a claim: to be kept
+    out it must be outbid in every block. With `left` blocks or fewer before
+    the thief can be paid it is one auction, and what is at stake is all of
+    it. So it offers an eighth then, and each time it is sent again (`before`:
+    what it offers now) twice as much, up to half."""
+    fee = claim_fee(amount, asset, usual, size, least)
+    if asset == ZERO_HASH:
+        fee = max(usual, min(fee, amount // 20))
+    if left <= NEAR:
+        half = amount // 2 if asset == ZERO_HASH else most
+        fee = max(fee, min(half, max(2 * before, amount // 8 if asset == ZERO_HASH else 0)))
+    # On a busy network an ordinary fee can be more than a small vault holds. Then it is not worth that.
+    return max(least, min(fee, most, amount // 2 if asset == ZERO_HASH else most))
 
 
 def starving_cost(fee: int, size: int, blocks: int, params: Params) -> int:

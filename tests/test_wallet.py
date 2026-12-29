@@ -532,7 +532,7 @@ class MadeUpChain:
         for i in range(1, blocks + 1):
             parent = self.headers[-1]
             header = Header(params.chain_id, i, parent.hash, tx_root(()), wit_root(()), state.root(),
-                            now - 10 * (blocks - i), params.initial_target, bytes(32), 0)
+                            now - 10 * (blocks - i), params.initial_target, bytes(32), 0, params.edition_at(i))
             self.headers.append(mine(Block(header), 0, 10**7).header)
         self.got = []
 

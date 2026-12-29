@@ -28,12 +28,12 @@ from hashchain import files, light
 from hashchain import node as node_module
 from hashchain import pool as pool_module
 from hashchain import sig, store, wallet
-from hashchain.chain import (CLAIM, DEPOSIT, ISSUE, LOCK, ORDER, REFUND, TRANSFER, WITHDRAW, ZERO_HASH, Block, Chain,
+from hashchain.chain import (ASK, CLAIM, DEPOSIT, ISSUE, LOCK, ON_VAULTS, ORDER, PAY, REFUND, RESCUE, TRANSFER, VAULT, WITHDRAW, ZERO_HASH, Block, Chain,
                              Invalid, Orphan, Params, Tx, address, apply_tx, mine, tx_root, witness_commitment)
 from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.pool import Pool
-from hashchain.state import escrow_key, pool_key
+from hashchain.state import escrow_key, pool_key, vault_key
 from tests.helpers import Clock
 
 MINER = bytes([7]) * 32
@@ -67,7 +67,7 @@ class PoolAlways(unittest.TestCase):
     somebody else's**: a crowd that dies together holds its places free."""
 
     PARAMS = Params(name="always", difficulty_bits=4, min_new_account=10, entry_cost=2000, max_txs=6,
-                    reward=20_000)
+                    reward=20_000, rules=4)
 
     def history(self, seed: int, steps: int = 250):
         rng, p = random.Random(seed), self.PARAMS
@@ -77,6 +77,7 @@ class PoolAlways(unittest.TestCase):
         for w in people:
             chain.add_block(mine(chain.build_block(addr[w]), 0, 10**7))
         pool, secret, escrows, tokens = Pool(p, rng.choice((0, 1))), bytes(32), [], []
+        vaults = []
         hashlock = hashlib.sha256(secret).digest()
         mined, accepted = 0, 0
         for _ in range(steps):
@@ -118,6 +119,16 @@ class PoolAlways(unittest.TestCase):
                 else:
                     escrow = rng.choice([e for e in escrows if escrow_key(e) in state] or escrows)
                     action = rng.choice(((CLAIM, escrow, secret), (CLAIM, escrow, secret), (REFUND, escrow)))
+                if seed % 2 and rng.random() < 0.25:            # (in every second history, or the rest gets too rare)
+                    outputs, mine_ = (), [(v, state[vault_key(v)]) for v in vaults if vault_key(v) in state]
+                    action = (VAULT, rng.choice([ZERO_HASH] + tokens[-2:]), rng.choice((3, 2100, 9000)), addr[rng.choice(people)],
+                              rng.choice((1, 2, 30)))
+                    if mine_ and rng.random() < 0.8:
+                        name, v = rng.choice(mine_)
+                        what = rng.choice((PAY, PAY, ASK, RESCUE) if v[5] and height >= v[7] else (ASK, RESCUE) if not v[5] else ON_VAULTS)
+                        who = next(w for w in people if addr[w] == v[3 if what == RESCUE else 2])
+                        number = state[addr[who]][1] + (len(pool.queue(addr[who], state[addr[who]][1])) if rng.random() < 0.7 else 0)
+                        action = (what, name, *((rng.choice((v[1], 1, v[1] // 3)), addr[rng.choice(people)]) if what == ASK else ()))
                 tx = signed(p, who, number, fee, outputs, action, expires)
                 before = {k: pool.get(k) for k in pool.keys()}
                 try:
@@ -136,11 +147,22 @@ class PoolAlways(unittest.TestCase):
                 chain.add_block(block)
                 mined += len(block.txs)
                 escrows += [H(b"escrow", t.txid) for t in block.txs if t.kind == LOCK]
+                vaults += [H(b"vault", t.txid) for t in block.txs if t.kind == VAULT]
+                self.done += Counter(t.kind for t in block.txs)
                 tokens += [H(b"token", t.txid) for t in block.txs if t.kind == ISSUE]
                 pool.recheck(chain.state(), chain.height + 1)
             pool.check(chain.state(), chain.height + 1)
+            self.assertNoCrowdBehind(pool, chain.state())
             self.assertNobodyKillsOthers(pool, chain.state(), chain.height + 1, rng)
         return accepted, mined
+
+    def assertNoCrowdBehind(self, pool, state):
+        """What somebody else can make impossible has nothing behind it but
+        settlements and rescues: whatever stood there would die with it, unpaid."""
+        for sender in {t.sender for t in pool.payments()}:
+            queue = pool.queue(sender, state.get(sender)[1])
+            first = next((i for i, t in enumerate(queue) if t.kind in ON_VAULTS), len(queue))
+            self.assertLessEqual({t.kind for t in queue[first + 1:]}, {CLAIM, REFUND, RESCUE})
 
     def assertFairlyRemoved(self, before, pool, tx):
         """What went and was not the newcomer's own, nor settling the same
@@ -179,7 +201,7 @@ class PoolAlways(unittest.TestCase):
 
     def test_promises_hold(self):
         fast_signatures(self)
-        totals = [0, 0]
+        totals, self.done = [0, 0], Counter()
         for limits in ((1000, 8 * 1024 * 1024), (5, 8 * 1024 * 1024), (1000, 60_000)):
             with mock.patch.object(pool_module, "MAX_COUNT", limits[0]), \
                     mock.patch.object(pool_module, "MAX_BYTES", limits[1]):
@@ -188,10 +210,14 @@ class PoolAlways(unittest.TestCase):
                     totals = [totals[0] + accepted, totals[1] + mined]
         self.assertGreater(totals[0], 1500, "too little was accepted for this to mean anything")
         self.assertGreater(totals[1], 500)
+        for kind in (VAULT, *ON_VAULTS):
+            self.assertGreater(self.done[kind], 5, kind)
 
     def test_the_test_notices_a_broken_pool(self):
         fast_signatures(self)
+        self.done = Counter()
         breaks = {
+            "others may stand behind what is done with a vault": mock.patch.object(pool_module, "HINDERS", pool_module.SETTLES),
             "nobody ever makes room": mock.patch.object(Pool, "_make_room", lambda *a: []),
             "two may settle one escrow": mock.patch.object(Pool, "_rival", lambda *a: []),
             "tokens given to others cost nothing to spare": mock.patch.object(

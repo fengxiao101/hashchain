@@ -25,10 +25,11 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import history
-from .chain import CLAIM, DEPOSIT, ISSUE, LOCK, ORDER, REFUND, TRANSFER, WITHDRAW, ZERO_HASH, Invalid
+from . import history, vaults
+from .chain import (CLAIM, DEPOSIT, ISSUE, LOCK, ON_VAULTS, ORDER, PAY, REFUND, RESCUE, TRANSFER, VAULT, WITHDRAW, ZERO_HASH,
+                    Invalid)
 from .encoding import H
-from .state import escrow_key, pool_key, token_balance_key, token_key
+from .state import escrow_key, pool_key, token_balance_key, token_key, vault_key
 from .wallet import Stop, show_address
 
 LATEST = 20                 # blocks on the first page
@@ -167,6 +168,8 @@ class Explorer:
         return link("/address/" + show_address(addr), short(addr))
 
     def what(self, asset: bytes):
+        if asset is None:                   # asked of a vault that was made before the blocks that were read
+            return "(of what, these blocks do not say)"
         return "coin" if asset == ZERO_HASH else ["of token ", link("/token/" + asset.hex(), short(asset))]
 
     def does(self, tx) -> list:
@@ -187,6 +190,13 @@ class Explorer:
         if kind in (CLAIM, REFUND):
             return ["claims " if kind == CLAIM else "takes back ", link("/escrow/" + tx.action[1].hex(),
                                                                          "escrow " + short(tx.action[1]))]
+        if kind == VAULT or kind in ON_VAULTS:
+            name = H(b"vault", tx.txid) if kind == VAULT else tx.action[1]
+            words = {VAULT: ["puts ", number(tx.action[2]), " ", self.what(tx.action[1]), " in"], PAY: ["has what was asked paid by"],
+                     RESCUE: ["rescues all from"]}.get(kind) or (
+                         ["asks ", number(tx.action[2]), " for ", self.address(tx.action[3]), " of"] if tx.action[2] else
+                         ["takes back what was asked of"])
+            return [*words, " ", link("/vault/" + name.hex(), "vault " + short(name))]
         token = self.what(tx.action[1])
         if kind == ORDER:
             coin, amount, least = tx.action[2:5]
@@ -262,17 +272,19 @@ class Explorer:
         events, missing = history.read(client.at, self.block, self.params, addr, low, client.height)
         words = {"mined": "mined", "in": "received", "out": "paid", "locked": "locked", "claimed": "received from escrow",
                  "given": "claimed from its escrow", "refunded": "came back from escrow",
-                 "lost": "went back to who had locked it", "claim?": "claim or refund", "trade": "trade"}
+                 "lost": "went back to who had locked it", "claim?": "claim or refund", "trade": "trade", "vaulted": "put in a vault",
+                 "rescued": "rescued from a vault", "unpaid": "taken from its vault by the rescue key", "vault-in": "received from a vault",
+                 "vault-out": "paid from its vault"}
         rows = [(link(f"/block/{e.height}", number(e.height)), words.get(e.what) or (self.does(e.tx) if e.tx else ""),
                  "" if e.amount is None else [number(e.amount), " ", self.what(e.asset)],
                  self.address(e.other) if e.other else "") for e in reversed(events)
-                if e.what != "claim?" or e.other == addr]
-        unsure = sum(e.what == "claim?" and e.other != addr for e in events)
+                if e.what not in ("claim?", "vault?") or e.other == addr]
+        unsure = sum(e.what in ("claim?", "vault?") and e.other != addr for e in events)
         return [tag("h1", "Address"), tag("p", tag("code", show_address(addr))),
                 table(("#Coin", "#Payments made"), [(number(balance), number(count))]),
                 tag("h2", f"In the newest {client.height - low + 1} blocks"),
                 table(("Block", "What", "#Amount", "With"), rows) if rows else tag("p", "Nothing."),
-                tag("p", f"{unsure} claims or refunds in these blocks are of what was locked before them. If any of it was "
+                tag("p", f"{unsure} claims, refunds, or things done with vaults, in these blocks are of what was put away before them. If any of it was "
                          f"for this address, it is not shown here; the command 'history' with --since finds it.",
                     class_="unsure") if unsure else "",
                 tag("p", f"No node showed block {history.ranges(missing)} in time. What is in there is not known: ask "
@@ -300,6 +312,18 @@ class Explorer:
             ("Opens with the secret of", tag("code", hashlock.hex())),
             ("Goes back from", f"block {number(deadline)}")])]
 
+    def one_vault(self, client, name: bytes) -> list:
+        v = vaults.look(self.nodes, client, name)
+        if v is None:
+            raise Stop("error: there is no such vault now: it was emptied, or never was")
+        spacing = self.params.block_seconds
+        return [tag("h1", "Vault"), table(("", ""), [
+            ("Id", tag("code", name.hex())), ("Holds", [number(v.amount), " ", self.what(v.asset)]),
+            ("Who may ask", self.address(v.owner)), ("Who may take all of it at once", self.address(v.rescuer)),
+            ("Whoever asks waits", f"{number(v.delay)} blocks, {vaults.about(v.delay, spacing)}"),
+            ("Asked now", [number(v.asked), " for ", self.address(v.to), f", from block {number(v.ready)} on"] if v.asked
+             else "nothing")])]
+
     def find(self, client, text: str) -> str:
         """The path of what somebody typed."""
         text = text.strip().replace(",", "")
@@ -311,7 +335,8 @@ class Explorer:
         if len(data) == 32:
             if data in client.hashes:
                 return "/block/" + data.hex()
-            for key, path in ((token_key(data), "/token/"), (escrow_key(data), "/escrow/")):
+            for key, path in ((token_key(data), "/token/"), (escrow_key(data), "/escrow/"),
+                              (vault_key(data), "/vault/")):
                 if self.nodes.entry(client, key) is not None:
                     return path + data.hex()
             for height in range(client.height, max(client.base, 1, client.height - LOOK_BACK + 1) - 1, -1):
@@ -319,7 +344,7 @@ class Explorer:
                 if block and any(tx.txid == data for tx in block.txs):
                     return f"/block/{height}"
         raise Stop("error: nothing by that name. Try a block's number or hash, an address, or the id of a token, of an "
-                   f"escrow, or of a payment in the newest {LOOK_BACK} blocks")
+                   f"escrow, of a vault, or of a payment in the newest {LOOK_BACK} blocks")
 
     # ---- one page -------------------------------------------------------------
 
@@ -334,7 +359,7 @@ class Explorer:
                 inside, status = self.first(client), 200
             elif steps == ["find"]:
                 return 303, None, self.find(client, parse_qs(parts.query).get("q", [""])[0][:200])
-            elif len(steps) == 2 and steps[0] in ("block", "address", "token", "escrow"):
+            elif len(steps) == 2 and steps[0] in ("block", "address", "token", "escrow", "vault"):
                 kind, name = steps
                 if kind == "block":
                     inside = self.one_block(client, name)
@@ -347,7 +372,7 @@ class Explorer:
                     data = bytes.fromhex(name)
                     if len(data) != 32:
                         raise Stop("error: that is not an id")
-                    inside = (self.one_token if kind == "token" else self.one_escrow)(client, data)
+                    inside = {"token": self.one_token, "escrow": self.one_escrow, "vault": self.one_vault}[kind](client, data)
                 status = 200
             else:
                 inside, status = [tag("p", "There is no such page.")], 404
@@ -368,7 +393,7 @@ class Explorer:
                    tag("meta", **{"http-equiv": "refresh", "content": str(max(5, self.params.block_seconds))}) if refresh else "",
                    Markup(f"<style>{STYLE}</style>"))
         top = tag("header", tag("b", link("/", "hashchain")), tag(
-            "form", tag("input", name="q", placeholder="block, address, token, escrow or payment", maxlength="200"),
+            "form", tag("input", name="q", placeholder="block, address, token, escrow, vault or payment", maxlength="200"),
             tag("button", "Find"), action="/find"))
         return Markup("<!doctype html>" + tag("html", head, tag("body", top, sure, inside), lang="en"))
 

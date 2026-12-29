@@ -27,10 +27,10 @@ class ClaimsOnAnOldRelease(Lab):
     since it no longer mines, and others are far ahead."""
 
     def left_behind(self, ahead):
-        patch = mock.patch.dict(chain_module.EDITIONS, {4: Edition()})
+        patch = mock.patch.dict(chain_module.EDITIONS, {5: Edition()})
         patch.start()
         self.addCleanup(patch.stop)
-        new = Node(replace(self.P, changes=((self.chain.height + 1, 4),)), clock=self.clock)
+        new = Node(replace(self.P, changes=((self.chain.height + 1, 5),)), clock=self.clock)
         self.addCleanup(new.stop)
         for h in self.chain.main[1:]:
             new.submit_block(self.chain.blocks[h], relay=False)
@@ -103,8 +103,8 @@ class ClaimsOnAnOldRelease(Lab):
             for h in range(5):
                 self.block([])
             self.run_it("verify-balance", cli.format_address(self.addr("me")), "--confirmations", 0)
-            with mock.patch.dict(chain_module.EDITIONS, {4: Edition()}):
-                new = Node(replace(self.P, changes=((fork + 1, 4),)), clock=self.clock)
+            with mock.patch.dict(chain_module.EDITIONS, {5: Edition()}):
+                new = Node(replace(self.P, changes=((fork + 1, 5),)), clock=self.clock)
                 self.addCleanup(new.stop)
                 for h in old.chain.main[1:fork + 1]:
                     new.submit_block(old.chain.blocks[h], relay=False)

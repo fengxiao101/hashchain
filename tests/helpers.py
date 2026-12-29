@@ -95,7 +95,7 @@ def forge(chain: Chain, txs=(), miner: bytes = bytes(32), parent: bytes = None,
     block = Block(None, tuple(txs), proof, chain.params.aggregation, sig_root)
     header = Header(chain.params.chain_id, prev.height + 1, parent, tx_root(txs),
                     witness_commitment(block), state_root(chain.state(parent)),
-                    prev.timestamp + 1, chain.next_target(parent), miner, 0)
+                    prev.timestamp + 1, chain.next_target(parent), miner, 0, chain.params.edition_at(prev.height + 1))
     block = replace(block, header=replace(header, **overrides))
     return mine(block, 0, 10**7) if solve else block
 
