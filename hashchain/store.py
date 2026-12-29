@@ -117,15 +117,15 @@ class DiskBlocks:
     """
 
     def __init__(self, path: str, decode, cache_size: int = 128, network_id: bytes = bytes(32),
-                 decode_slim=None, piece_bytes: int = None):
+                 decode_slim=None, piece_bytes: int = None, older_ids=()):
         """`network_id` (32 bytes) names the network the file belongs to. It
         is written at the start of a new file and checked on every later
         start, so a node started with the wrong settings stops with a clear
         message instead of finding every stored block unreadable.
-        `decode_slim` reads a block without signatures. With `piece_bytes` a
+        `older_ids`: what earlier versions called it. `decode_slim` reads a block without signatures. With `piece_bytes` a
         new file is started after about so many bytes."""
         self._path, self._decode, self._cache_size = path, decode, cache_size
-        self._network_id = bytes(network_id)
+        self._network_id, self._older_ids = bytes(network_id), older_ids
         self.hashes = Hashes()
         # block hash -> file, offset of the block bytes in it, and size, in one number (24, 48 and 24 bits)
         self._index = Column(self.hashes, 12)
@@ -307,9 +307,14 @@ class DiskBlocks:
             size_on_disk = start
         else:
             piece.marker = head[len(tag):len(tag) + MARKER_LEN]
+            if head[len(tag) + MARKER_LEN:] in self._older_ids:
+                raise RuntimeError("this data folder was made by an earlier version of this program, whose rules for blocks "
+                                   "were others. This version cannot go on with it, and has left it as it was. For the "
+                                   "network with the new rules give --data another folder. Coins of the old one are there "
+                                   "only, for the version that made them")
             if head[len(tag) + MARKER_LEN:] != self._network_id:
                 raise RuntimeError("this data folder belongs to a different network; check "
-                                   "--network, --bits, --spacing and --aggregate")
+                                   "--network, --bits, --spacing, --memory and --aggregate")
         good_end = start
         MAGIC = piece.marker
         if size_on_disk > start:

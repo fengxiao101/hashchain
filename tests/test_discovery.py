@@ -72,9 +72,11 @@ class Discovery(unittest.TestCase):
 
     def test_announcements_from_one_address_fill_only_a_small_share(self):
         n = self.start()
+        sizes = set()
         for port in range(9000, 9400):
             http_json("POST", n.url + "/hello", {"url": f"http://127.0.0.1:{port}"})
-        self.assertEqual(len(n.book), MAX_PER_SOURCE)       # (a private address: ports may differ)
+            sizes.add(len(n.book))      # (it visits them meanwhile, finds nobody there, and lets some go)
+        self.assertEqual(max(sizes), MAX_PER_SOURCE)        # (a private address: ports may differ)
 
     def test_peer_that_lists_thousands_of_addresses_or_junk(self):
         import json

@@ -10,6 +10,7 @@ strangers to talk to (peers.py).
 
 import contextlib
 import fcntl
+import heapq
 import os
 import random
 import struct
@@ -20,10 +21,10 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import replace
 
-from . import files, net, sig
-from .chain import (MAX_BLOCK_BYTES, STATE_ALWAYS, ZERO_HASH, Block, CannotCheck, Chain, Header, Invalid, Orphan,
+from . import effort, files, net, sig
+from .chain import (MAX_BLOCK_BYTES, NO_WORK, STATE_ALWAYS, ZERO_HASH, Block, CannotCheck, Chain, Header, Invalid, Orphan,
                     Newer, Params, TooEarly, Tx,
-                    account_key, aggregate_block, check_header, check_witnesses, entry_proof, mine,
+                    account_key, aggregate_block, check_header, in_a_row, sound_but_for_work, check_witnesses, entry_proof, mine,
                     replaced_signatures, tx_root, verify_tx, witness_commitment, work_of)
 from .chain import _apply_block as apply_block
 from .light import MAX_HEADERS_PER_REPLY, NEWER_BY, OUTDATED, STOP_BY, count_unseen, decode_header, to_outweigh
@@ -40,9 +41,13 @@ RETAIN_WITNESSES = 2000           # merged blocks whose replaced signatures stay
 AUDIT_MODES = ("off", "report", "strict")
 SYNC_MAX_BLOCKS = 5000            # blocks fetched from one peer in one round
 SYNC_WALK_SECONDS = 1800          # how long one look along a peer's headers may take
+SYNC_FREE_WORK = 2               # and the seconds of memory-hard work they may cost us
 SYNC_FREE_HEADERS = 1000         # headers a peer may show in a round for nothing
 SYNC_RETRIES = (0.2, 0.5, 1.0)   # seconds before asking again for headers that did not come
+ALONE_SECONDS = 360             # with no word from any neighbour for so long, a node is alone (one may be left
+                                # alone for SYNC_PAUSE_MAX on purpose)
 SYNC_PAUSE_MAX = 300              # a peer whose chain is less than it claims is left alone this long
+SYNC_REST_MAX = 3600             # and this long at most if its headers took long to look at (memory-hard work)
 MAX_PUSH_DEPTH = 100              # a pushed block this far below the tip is refused
 PROOF_DEPTH = 256                 # balance proofs are served for this many recent blocks
 SYNC_INTERVAL = 2.0
@@ -55,6 +60,10 @@ KEEP_LEAST = 1000                 # signatures are never forgotten before a bloc
 FORGET_EVERY = 60                 # seconds between looks for old signatures to forget
 GONE_PATIENCE = 30                # seconds without a block from anybody before that is said
 FORGET_PAUSE_MAX = 3600          # and at most, after tries that failed
+UNDONE_BLOCKS = 6                 # so many blocks undone at once are no ordinary race (the wallet's SHALLOW)
+UNDONE_SECONDS = 86400            # how long it is told
+UNDONE_LATE = 12                  # blocks after which one that is not mined again is named too
+UNDONE_WATCHED = 10_000           # payments that were undone and may be replaced yet
 OLD_GONE = ("the neighbours that are ahead no longer have the signatures of the blocks this node needs, and "
             "without them it cannot check those. Name one more --peer that keeps them all")
 FEW = 3                           # so many blocks behind, the payments of the next are mostly here already
@@ -109,12 +118,20 @@ class Node:
     def __init__(self, params: Params, datadir: str = None, peers=(), clock=time.time,
                  aggregate_min: int = None, audit: str = "report", prove_first: bool = False,
                  discover: bool = False, advertise: str = None, allow_private_peers: bool = False,
-                 full_check: bool = False, keep_signatures: int = None):
+                 full_check: bool = False, keep_signatures: int = None, mining_threads: int = 1,
+                 answer_secret: bytes = None):
         if audit not in AUDIT_MODES:
             raise ValueError("audit must be off, report or strict")
         if keep_signatures is not None and (keep_signatures < KEEP_LEAST or params.aggregation or not datadir):
             raise ValueError(f"signatures are kept for at least {KEEP_LEAST} blocks; it takes a data folder, and "
                              "does not go together with aggregation")
+        if params.memory_mb and not effort.available():
+            raise RuntimeError("this network's work needs scrypt, which this Python does not have (Apple's own has "
+                               "not); use another Python")
+        if not 1 <= mining_threads <= 1024:
+            raise ValueError("mining_threads must be from 1 to 1024")
+        self._answer_secret = answer_secret         # shared with the owner's wallet: see net.proof_of_answer
+        self.mining_threads = mining_threads        # only used where the work needs memory
         self.keep_signatures = keep_signatures      # blocks deeper than this lose theirs; None: none do
         self.params = params
         self.aggregate_min = aggregate_min    # miner policy: merge signatures from this many up
@@ -133,6 +150,8 @@ class Node:
         self.last_mining_error = None
         self.last_disk_error = None           # shown in /status: the operator must see it
         self.last_check_error = None          # the same, when signatures cannot be checked
+        self.undone = None                    # what changed in history of late: see _note_undone
+        self._undone_txs = {}                 # txid -> what _note_undone wants to know of one not yet decided
         self.unchecked = set()                # stored blocks whose signatures are gone, with full_check
         self.last_forget_error = None
         self._gone_since = self._gone_at = None     # neighbours without a whole copy of a block we need: first, last
@@ -153,7 +172,7 @@ class Node:
             self._store = DiskBlocks(
                 os.path.join(datadir, "blocks.dat"),
                 lambda raw: Block.decode(raw, params.max_txs, params.aggregation),
-                network_id=params.chain_id, decode_slim=lambda raw: Block.read_slim(raw, params.max_txs),
+                network_id=params.chain_id, older_ids=params.older_ids(), decode_slim=lambda raw: Block.read_slim(raw, params.max_txs),
                 piece_bytes=PIECE_BYTES if keep_signatures else None)
         self.chain = Chain(params, clock, blocks=self._store)
         self.peers = list(peers)     # the operator's own peers: always used, never dropped
@@ -183,7 +202,9 @@ class Node:
         self._stranded = OrderedDict()      # (sender, number) -> (payment, up to which height it is kept)
         self._heard, self._born = False, stopwatch()        # whether any peer has shown its chain since then
         self._heard_at = self._news_at = self._born         # when one last did, and when a block last came
+        self._others = set()         # the operator's own peers that turned out to be of another network
         self._visited = set()        # peers whose chain is being read at this moment
+        self._broke = set()         # peers whose line broke while we looked at their headers, since they last gave a block
         self._rests = {}             # peer -> (left alone until, for how long): it wasted our time
         self._pool_path = None
         self._pool_fd = None
@@ -241,7 +262,7 @@ class Node:
             # forgotten: without the seal it is refused.)
             if full_check and block.forgotten:      # nothing to check it by, and that was asked for
                 self.unchecked.add(block.hash)
-                if self.keep_signatures is None:
+                if self.keep_signatures is None or not effort.enough(block.header, params.memory_mb):
                     return False
             trusted = sealed and (not full_check or bool(block.forgotten))
             self.rechecked += not trusted
@@ -414,7 +435,22 @@ class Node:
             # Under the lock, so that peers are told in the order accepted.
             self._tell_peers("/tx", {"tx": tx.encode().hex()})
 
-    def _look_at_head(self, header: Header, earned: bool) -> bool:
+    def _work_first(self, header: Header, earned: bool, source: str = None) -> None:
+        """Do the work of a header that a stranger sent, if it needs memory:
+        after every cheap rule, and never under the lock. Then it counts as
+        done for all who look at that header later. Whoever sent junk before
+        waits in the slow lane."""
+        if not effort.known(header.hash, self.params.memory_mb) and header.hash not in self.chain.headers:
+            # (One of our own, just mined, is known. It once waited here
+            # behind a crowd of strangers with junk.)
+            with self.lock:
+                with contextlib.suppress(TooEarly, Newer):      # (said once its work is known)
+                    self._look_at_head(header, earned, work_done=True)
+            with self._slow_lane(source) if source and self.refused(source) else self._verify_slots:
+                if not effort.enough(header, self.params.memory_mb):
+                    raise Invalid(NO_WORK)
+
+    def _look_at_head(self, header: Header, earned: bool, work_done: bool = False) -> bool:
         """Every rule that a header can break, and whether we want the block
         at all, before anything dearer is done for it. Raises Invalid,
         Orphan or Newer. True if we have the block already. (Under the lock.)"""
@@ -430,7 +466,7 @@ class Node:
         if header.hash in chain.headers:
             return True
         # Proof-of-work at the required difficulty included.
-        check_header(self.params, header, chain._header, int(chain._clock()))
+        check_header(self.params, header, chain._header, int(chain._clock()), work_done)
         # Height is not work. A side chain of easy blocks can keep
         # pace with our height for almost nothing, so a pushed block
         # must also carry total work close to ours to be stored.
@@ -467,6 +503,7 @@ class Node:
             raise Invalid("block too large")
         if not earned and block.header.height + MAX_PUSH_DEPTH < self.chain.height:
             raise Invalid("too far below the tip; this node accepts it only through sync")
+        self._work_first(block.header, earned)
         with self.lock:
             chain, known = self.chain, self._look_at_head(block.header, earned)
             if not known:
@@ -505,7 +542,7 @@ class Node:
             with self.lock:
                 worth_it = (block.hash not in self.chain.blocks
                             and block.header.prev in self.chain.blocks
-                            and int.from_bytes(block.hash, "big") <= block.header.target)
+                            and effort.enough(block.header, self.params.memory_mb))
             if worth_it:
                 if witnesses is None:
                     # Asking every peer costs eight requests. The same block
@@ -564,6 +601,8 @@ class Node:
                               everything=bool(dropped) or self.params.edition_at(self.chain.height + 1)
                               != self.params.edition_at(self.chain.height))
             self._strand(undone)
+            if dropped or self._undone_txs:
+                self._note_undone(dropped)
             self._try_disk(self._save_pool)
         if relay:
             self._tell_peers("/block", Parcel(block))
@@ -838,12 +877,14 @@ class Node:
                         self._try_disk(self._store.settle)
 
     def _visit_once(self, peer: str, pause: float) -> bool:
-        tally, useful = {"headers": 0, "blocks": 0, "strange": False}, False
+        tally, useful, worked = {"headers": 0, "blocks": 0, "strange": False}, False, effort.spent()
         try:
             self._mend(peer)
             before = self._beyond.get(peer)
             found = self._sync_from(peer, tally)
             useful = found not in (False, "short")
+            if peer in self.peers:
+                (self._others.add if found is False else self._others.discard)(peer)
             if found is not False:                  # (that would be another network's)
                 self._heard, self._heard_at = True, stopwatch()
             if self._beyond.get(peer) is before and not tally.get("cut"):
@@ -860,15 +901,29 @@ class Node:
         except _Gone:
             self._gone_at = time.monotonic()
             self._gone_since = self._gone_since or self._gone_at
-        except Exception:               # whatever a peer sends, the next peer still gets its turn
-            pass
-        if (tally["headers"] > SYNC_FREE_HEADERS or tally["strange"]) and not tally["blocks"]:
-            useful, pause = False, min(SYNC_PAUSE_MAX, 2 * pause)
+        except Exception as error:      # whatever a peer sends, the next peer still gets its turn
+            tally["broke"] = tally.get("broke") or isinstance(error, OSError)
+        worked = effort.spent() - worked
+        much = tally["headers"] > SYNC_FREE_HEADERS or tally["strange"] or worked > SYNC_FREE_WORK
+        if (much or worked) and not tally["blocks"]:
+            # Work that needs memory costs us every time what it cost the peer once, if ever. So it is asked again
+            # only when ten times as long has passed, however little it was (many small ones add up), and however its
+            # chain ended. A line that breaks (or a chain that changes meanwhile) is forgiven once: each time, and to
+            # hang up would be the way around this.
+            rest = min(SYNC_REST_MAX, 10 * worked) if not tally.get("broke") or peer in self._broke else 0
+            if much:
+                useful, pause = False, min(SYNC_PAUSE_MAX, 2 * pause)
+                rest = max(rest, pause)
+            if tally.get("broke"):
+                if len(self._broke) > 1000:
+                    self._broke.clear()
+                self._broke.add(peer)
             if len(self._rests) > 1000:
                 self._rests.clear()
-            self._rests[peer] = time.monotonic() + pause, pause
+            self._rests[peer] = time.monotonic() + rest, min(max(pause, rest) if much else pause, SYNC_PAUSE_MAX)
         elif tally["blocks"]:
             self._rests.pop(peer, None)
+            self._broke.discard(peer)
         return useful
 
     def _mend(self, peer: str) -> None:
@@ -1034,16 +1089,30 @@ class Node:
         while batch and not early and (work <= self.chain.total_work or len(order) < SYNC_MAX_BLOCKS):
             spent, now = time.monotonic(), int(self.chain._clock())
             tally["headers"] += len(batch)
+            try:
+                effort.ahead([h for h in in_a_row(batch, last) if h.hash not in self.chain.headers], self.params.memory_mb,
+                             sound_but_for_work(self.params, lookup))
+            except CannotCheck as error:
+                raise _Ours(error) from None
             for header in batch:
                 if header.prev != last:
-                    return              # its chain changed as we read, or was never one
+                    # Between two answers its chain may have changed. One answer is one chain.
+                    if header is batch[0]:
+                        tally["broke"] = True
+                    else:
+                        tally["strange"] = True
+                    return
                 last = header.hash
                 if not order and last in self.chain.blocks:
                     work = self.chain.work[last]
                     continue
                 try:
                     check_header(self.params, header, lookup, now)      # raises on any fault
-                except (TooEarly, Newer):
+                except Invalid as error:
+                    if not isinstance(error, (TooEarly, Newer)):
+                        # (Where work needs memory, junk is not looked at again two seconds later.)
+                        tally["strange"] = tally["strange"] or bool(self.params.memory_mb)
+                        raise
                     # Not a fault, only not yet. (Taken for one, it threw away
                     # the whole chain before it: two miners whose blocks came
                     # quickly, dated up to the limit, never joined at all.)
@@ -1087,8 +1156,9 @@ class Node:
                 break
             try:
                 batch = self._persist(lambda: self._peer_headers(peer, start))
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError, KeyError, TypeError) as error:
                 batch = []              # what it showed so far may be enough
+                tally["broke"] = isinstance(error, OSError)
         if work <= self.chain.total_work:
             if early:
                 return                  # the rest of what it claims may yet come
@@ -1166,18 +1236,119 @@ class Node:
                 self._chased.discard(peer)
         threading.Thread(target=chase, daemon=True).start()
 
+    def _note_undone(self, dropped: list) -> None:
+        """Another chain took the place of the blocks in `dropped`, or a
+        block came after that. A race of a block or two is ordinary. What is
+        not: many at once, or a payment in them that can never come back,
+        because its sender used the number for another one. That is what
+        paying twice looks like to whoever was paid first. The other payment
+        may come later than the switch, so they are watched until then."""
+        chain, headers = self.chain, self.chain.headers
+        first = headers[dropped[0]].height if dropped else chain.height
+        for at, block_hash in enumerate(dropped):       # the deepest first: if they are too many, those count
+            deep = len(dropped) - at
+            with contextlib.suppress(OSError, DecodeError):         # (damaged on disk, and reported)
+                for tx in chain.blocks[block_hash].txs if deep > 1 else ():
+                    if len(self._undone_txs) < UNDONE_WATCHED:
+                        self._undone_txs.setdefault(tx.txid, (tx.sender, tx.nonce, tx.expires, deep, first, time.monotonic()))
+        state, now = chain.state(), time.monotonic()
+        for txid in [t for t, seen in self._undone_txs.items() if now - seen[-1] > UNDONE_SECONDS]:
+            del self._undone_txs[txid]
+        used = {txid: deep for txid, (sender, nonce, expires, deep, _, _) in self._undone_txs.items()
+                if nonce < state.get(sender, (0, 0))[1] or 0 < expires < chain.height}
+        last, again = self._undone_now(), set()
+        for block_hash in chain.main[first:] if used or last else ():
+            with contextlib.suppress(OSError, DecodeError):
+                again.update(tx.txid for tx in chain.blocks[block_hash].txs)
+        for txid in used:
+            del self._undone_txs[txid]
+        gone = {txid: deep for txid, deep in used.items() if txid not in again}
+        old = {txid: deep for txid, deep in last["gone"].items() if txid not in again} if last else {}
+        if last and len(old) < len(last["gone"]):       # the first chain won again, and they are mined after all
+            self.undone = last | {"gone": old} if old or last["blocks"] >= UNDONE_BLOCKS else None
+        if len(dropped) >= UNDONE_BLOCKS or gone:
+            # What came before stays named: a small one must not hide it.
+            self.undone = {"at": now, "when": time.strftime("%Y-%m-%d %H:%M:%S"), "gone": dict(heapq.nlargest(UNDONE_WATCHED, {**gone, **old}.items(),
+                                                       key=lambda item: item[1])),
+                           "blocks": max(len(dropped), last["blocks"] if last else 0)}
+
+    def _undone_now(self):
+        """What there is to tell about changed history, or None."""
+        last = self.undone
+        return last if last and time.monotonic() - last["at"] < UNDONE_SECONDS else None
+
+    def _undone_worst(self, most: int) -> list:
+        """(txid, how deep), the deepest first. (There may be thousands, and
+        anybody may ask.)"""
+        gone = (self._undone_now() or {"gone": {}})["gone"]
+        return heapq.nlargest(most, gone.items(), key=lambda item: item[1])
+
+    def _undone_text(self):
+        """In words. A payment can also be lost without another in its place:
+        if the coin it spent came from a payment that was replaced."""
+        last, height = self._undone_now(), self.chain.height
+        late = [txid.hex() for txid, (*_, since, _) in list(self._undone_txs.items())
+                if height >= since + UNDONE_LATE]
+        if not last and not late:
+            return None
+        last = last or {"when": "", "gone": {}, "blocks": 0}
+        gone = last["gone"]
+        names = self._undone_worst(5)
+        said = f"{last['when']} ".lstrip()
+        if late:
+            said += (f"{len(late)} payments that were mined were undone and have not been mined again so far: "
+                     + ", ".join(late[:5]) + (", ..." if len(late) > 5 else "") + ". ")
+        if last["blocks"] >= UNDONE_BLOCKS:
+            said += f"another chain took the place of the last {last['blocks']} blocks. "
+        if names:
+            said += (f"{len(gone)} payments that were mined, up to {names[0][1]} blocks deep, were undone and "
+                     "can never be mined again: their senders used the same number for another payment, or their last "
+                     "block has passed. Whoever they were to was not paid, unless that other payment went to them as well: "
+                     + ", ".join(t.hex() for t, _ in names)
+                     + (", ... (whether yours is among them: ask this node for /undone/ID)" if len(gone) > 5 else "") + ". ")
+        return said + "Wait for more confirmations before you rely on a payment"
+
     def troubles(self) -> dict:
         """What the operator should know of, by kind; None where all is well."""
         newer = self.newer()
         gone, now = self._gone_since, time.monotonic()
-        return {"disk_error": self.last_disk_error, "check_error": self.last_check_error,
-                "forget_error": self.last_forget_error, "mining_error": self.last_mining_error, "outdated": OUTDATED.format(newer) if newer else None,
+        return {"history_error": self._undone_text(), "peer_error": self._peer_text(),
+                "disk_error": self.last_disk_error, "check_error": self.last_check_error,
+                "forget_error": self.last_forget_error, "mining_error": self.last_mining_error,
+                "outdated": OUTDATED.format(newer) if newer else None,
                 # (While another neighbour is sending them, all is well.)
                 "old_blocks_error": OLD_GONE if gone and now - gone > GONE_PATIENCE
                 and now - self._gone_at < SYNC_PAUSE_MAX + 60 else None,
                 "clock_error": None if newer or (self.unseen() or 0) < CLOCK_SLOW else
                 "others have blocks dated later than this machine's clock allows. If the clock is "
                 "slow, this node is behind"}
+
+    def alone(self) -> bool:
+        """Whether this node has neighbours to follow, and follows none: what
+        it mines, and every payment it shows as mined, may then be a chain of
+        its own. (A node that was given none is meant to be the first.)"""
+        if not self.targets():
+            return False
+        if self._heard:
+            return self.silent()[1] > ALONE_SECONDS
+        return stopwatch() - self._born > HEARD_SECONDS or set(self.targets()) <= self._others
+
+    def _peer_text(self):
+        """What is wrong with the neighbours. (Two that were started with
+        different options, or with versions whose rules differ, once said
+        nothing: each mined on by itself, and its owner took it for one of
+        the network.)"""
+        others, said = sorted(self._others), []
+        if others:
+            said.append(f"{', '.join(others[:3])}{' and others' if others[3:] else ''}, named with --peer, "
+                        f"{'is' if len(others) == 1 else 'are'} of another network: started with another --network, --bits, "
+                        f"--spacing, --memory or --aggregate, or by a version of this program with other rules. No block and "
+                        f"no payment goes between you")
+        if self.alone():
+            said.append("No neighbour of this network has answered " + ("for some minutes" if self._heard else "since the start")
+                        + ". Until one does, this node is alone. What it mines, and payments that it shows as mined, are "
+                          "undone if the others have done more work meanwhile")
+        return ". ".join(said) or None
 
     def newer(self, by: int = NEWER_BY) -> int:
         """The height from which others follow later rules than this software
@@ -1229,11 +1400,16 @@ class Node:
         with self._stray:
             self._stray.wait_for(lambda: self._strays != strays or self._stopped, 0.9 * SYNC_INTERVAL)
 
-    def _note_stray(self, header) -> None:
+    def _note_stray(self, header, source: str = None) -> None:
         """Only one that took about the work of a block of ours counts, and
         only while its height is near ours (it could be sent for ever)."""
-        if (-100 <= header.height - self.chain.height <= 1000 and int.from_bytes(header.hash, "big") <= header.target
+        if (-100 <= header.height - self.chain.height <= 1000 and header.chain_id == self.params.chain_id
                 and header.target // 4 <= self.chain.next_target(self.chain.tip)):
+            with self._slow_lane(source) if source and self.refused(source) else self._verify_slots:
+                if not effort.enough(header, self.params.memory_mb):
+                    if self.params.memory_mb and source:        # cheap to send, dear to look at
+                        self.strike(source)
+                    return
             with self._stray:
                 self._strays += 1
                 self._stray.notify_all()
@@ -1301,8 +1477,9 @@ class Node:
             if "block" in proved and kept is None:
                 kept = replaced_signatures(draft)
                 candidate, start = proved["block"], 0
-            solved = mine(candidate, start, 20_000)
-            start += 20_000
+            tries = 4 * self.mining_threads if self.params.memory_mb else 20_000        # (some hundredths of a second)
+            solved = mine(candidate, start, tries, self.params.memory_mb, self.mining_threads)
+            start += tries
             if solved:
                 try:
                     self.submit_block(solved, witnesses=kept if solved.proof else None)
@@ -1348,7 +1525,7 @@ class Node:
     def start(self, host: str = "127.0.0.1", port: int = 0, miner: bytes = None) -> int:
         """Start serving. Returns the port in use."""
         self._server = net.make_server(host, port, lambda path: self.handle_get(path),
-                                       lambda path, obj, source: self.handle_post(path, obj, source))
+                                       lambda path, obj, source: self.handle_post(path, obj, source), self._answer_secret)
         self._running, self._born = True, stopwatch()           # (reading what is stored may have taken long)
         self._heard_at = self._news_at = self._born
         targets = [(self._server.serve_forever, ())]
@@ -1493,12 +1670,18 @@ class Node:
                              "known_peers": len(self.book) + len(self.peers),
                              "rules": self.params.edition_at(chain.height + 1), "newer": self.newer(),
                              "next_rules_at": next((h for h, _ in self.params.changes if h > chain.height + 1), None),
-                             "unseen": unseen, "silent": self.silent()[0], "unheard": self.silent()[1],
+                             "alone": self.alone(), "unseen": unseen, "silent": self.silent()[0], "unheard": self.silent()[1],
                              "whole_from": self._store.forgotten_to() + 1 if self._store else 0,
                              **self.troubles(),
+                             "undone": {t.hex(): deep for t, deep in self._undone_worst(100)},
                              "aggregation": self.params.aggregation, "audit": self.audit,
                              "merged_blocks": self._on_best_chain(self.merged),
                              "audited_blocks": self._on_best_chain(self.audited)}
+            if len(parts) == 2 and parts[0] == "undone":
+                # One by its name: whoever pays twice can add any number of others, and a list must end somewhere.
+                txid = bytes.fromhex(parts[1])
+                return 200, {"deep": (self._undone_now() or {"gone": {}})["gone"].get(txid, 0),
+                             "waiting": txid in self._undone_txs}
             if parts == ["fees"]:
                 # Advice, not a promise: per 1,000 bytes, the least this node
                 # takes and what a payment should offer to be mined next.
@@ -1695,7 +1878,7 @@ class Node:
                 size += len(part)
         return 200, {"txs": found}
 
-    def _short_block(self, payload: dict) -> tuple:
+    def _short_block(self, payload: dict, source: str = None) -> tuple:
         """A block as its header and the marks of its payments. Its header is
         looked at first: without its work done, nobody learns or costs us
         anything here. Nothing is kept between this message and the next."""
@@ -1703,6 +1886,7 @@ class Node:
         try:
             if header.height + MAX_PUSH_DEPTH < self.chain.height:
                 raise Invalid("too far below the tip; this node accepts it only through sync")
+            self._work_first(header, False, source)
             with self.lock:
                 if self._look_at_head(header, False):
                     return 200, {"new": False}
@@ -1714,7 +1898,7 @@ class Node:
                 return 200, {"want": lacking}
             return 200, {"new": self.submit_block(Block(header, txs))}
         except (Orphan, Newer):
-            self._note_stray(header)
+            self._note_stray(header, source)
             raise
 
     def handle_post(self, path: str, payload: dict, source: str = None):
@@ -1732,7 +1916,7 @@ class Node:
             if path == "/parts" and not self.params.aggregation:
                 return self._parts(payload)
             if path == "/short" and not self.params.aggregation:
-                return self._short_block(payload)
+                return self._short_block(payload, source)
             if path == "/hello" and self.discover:
                 # A node telling us where it is. It may only name the
                 # address it is calling from, so nobody can fill our table
@@ -1747,9 +1931,10 @@ class Node:
                 block = Block.decode(bytes.fromhex(payload["block"]), self.params.max_txs,
                                      self.params.aggregation)
                 try:
+                    self._work_first(block.header, False, source)
                     return 200, {"new": self.submit_block(block)}
                 except (Orphan, Newer):
-                    self._note_stray(block.header)
+                    self._note_stray(block.header, source)
                     raise
         except CannotCheck as error:
             return 503, {"error": str(error)}     # our fault, not the sender's
@@ -1761,7 +1946,7 @@ class Node:
             return 503, {"error": "this node cannot write to its disk"}
         except Invalid as error:
             # Junk that costs nothing to make counts against whoever sent it.
-            if source and (str(error) == "bad signature" or "aggregate proof" in str(error)
+            if source and (str(error) == "bad signature" or str(error) == NO_WORK and self.params.memory_mb or "aggregate proof" in str(error)
                            or str(error).startswith(BROKEN)):
                 self.strike(source)
             if str(error).startswith("node is busy"):

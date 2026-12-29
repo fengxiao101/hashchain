@@ -195,7 +195,10 @@ class HardeningTests(unittest.TestCase):
         time.sleep(0.3)
         extra = socket.create_connection(("127.0.0.1", port), timeout=5)
         extra.sendall(b"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-        self.assertIn(b"503", extra.recv(200))
+        # (It was turned away until stage 27. Now the silent one that came first makes room.)
+        self.assertIn(b"200 OK", extra.recv(200))
+        self.assertLessEqual(len(n._server._places), 3)
+        self.assertEqual(idle[0].recv(10), b"")
         extra.close()
         for s in idle:
             s.close()

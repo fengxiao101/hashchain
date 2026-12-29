@@ -2,7 +2,7 @@
 restarted at random. At the end every node must hold the same chain, with
 no coin or token created or lost, those in the exchange pool included.
 
-Run: .venv/bin/python bench/soak.py [minutes] [nodes]
+Run: .venv/bin/python bench/soak.py [minutes] [nodes] [MB of memory for each try at a block; 2]
 Everything runs on this machine, in a temporary folder that is removed
 afterwards. Only the processes this script starts are stopped.
 """
@@ -26,9 +26,11 @@ from hashchain.exchange import LOCKED                       # noqa: E402
 from hashchain.node import Node, http_json                  # noqa: E402
 from hashchain.state import TAG_POOL, TAG_SHARE, TAG_TOKEN_BALANCE      # noqa: E402
 
-NETWORK, BITS, SPACING = "soak", 16, 2
+NETWORK, SPACING = "soak", 2
+MEMORY = int(sys.argv[3]) if len(sys.argv) > 3 else cli.MEMORY
+BITS = 8 if MEMORY else 16
 SUPPLY = 10**9              # of the one token
-BASE = [sys.executable, "-m", "hashchain", "--network", NETWORK, "--bits", str(BITS),
+BASE = [sys.executable, "-m", "hashchain", "--network", NETWORK, "--bits", str(BITS), "--memory", str(MEMORY),
         "--spacing", str(SPACING)]
 
 
@@ -188,7 +190,7 @@ def main():
                 m.kill(hard=False)
                 m.log.close()
         # Read every node's stored chain back in this process and check it.
-        params = cli.cli_params(NETWORK, BITS, SPACING)
+        params = cli.cli_params(NETWORK, BITS, SPACING, memory=MEMORY)
         roots, ends = set(), set()
         for m in members:
             slim = sum(os.path.getsize(os.path.join(m.data, f)) for f in os.listdir(m.data) if f.endswith(".slim"))
@@ -198,7 +200,9 @@ def main():
             chain = node.chain
             state = dict(chain.state())
             coin = sum(v[0] for k, v in state.items() if len(k) == 32 or k[0] == TAG_POOL)
-            burned = sum(params.entry_cost for k in state if len(k) != 32)
+            # (An account that has mined may have been opened by that, which is free.)
+            miners = {chain.headers[h].miner for h in chain.main}
+            burned = params.entry_cost * sum(1 for k in state if len(k) != 32 or k not in miners)
             minted = sum(params.reward_at(h) for h in range(1, chain.height + 1))
             # (An entry that is gone was paid for too: so at least that much.)
             if minted - coin < burned or (minted - coin) % params.entry_cost:

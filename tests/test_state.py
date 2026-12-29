@@ -2,13 +2,15 @@
 and proofs that cannot be forged."""
 
 import copy
+import gc
 import os
 import random
+import tracemalloc
 import unittest
 
 from hashchain.encoding import H
-from hashchain.state import (DEPTH, EMPTY, Invalid, State, _Branch, _Leaf, _bit, _path,
-                             account_key, decode_value, escrow_key, token_balance_key, token_key,
+from hashchain.state import (DEPTH, EMPTY, PACK, Invalid, State, _Branch, _bit, _key, _path, _unpack,
+                             account_key, decode_value, encode_value, escrow_key, token_balance_key, token_key,
                              verify_account_proof, verify_entry_proof)
 
 
@@ -29,17 +31,31 @@ def random_entry(rng):
 
 
 def shape_ok(node, depth=0, prefix=0):
-    """The canonical shape: no part of the tree holds exactly one entry
-    except as that entry itself, and every entry sits on its own path."""
-    if node is None:
-        return 0
-    if isinstance(node, _Leaf):
-        assert node.path >> (DEPTH - depth) == prefix if depth else True
-        return 1
+    """How it is kept: every entry on its own path, no pack too large, and
+    no branch above so few that they should be one pack."""
+    if not isinstance(node, _Branch):
+        entries = _unpack(node or b"")
+        assert node is None or 1 <= len(entries) <= PACK
+        assert all(_path(_key(e)) >> (DEPTH - depth) == prefix for e in entries if depth)
+        return len(entries)
     count = shape_ok(node.left, depth + 1, prefix << 1) + shape_ok(node.right, depth + 1,
                                                                    (prefix << 1) | 1)
-    assert count >= 2, "a branch above fewer than two entries"
+    assert count > PACK // 2, "a branch above too few entries"
     return count
+
+
+def plain_root(entries: dict) -> bytes:
+    """The root as docs/spec.md defines it, straight from a dictionary."""
+    def part(leaves, bits):
+        if len(leaves) < 2:
+            return H(b"state-leaf", leaves[0][1]) if leaves else bytes(32)
+        return H(b"state-node", part([e for e in leaves if e[0][bits] == "0"], bits + 1)
+                 + part([e for e in leaves if e[0][bits] == "1"], bits + 1))
+    leaves = []
+    for key, value in entries.items():
+        key = account_key(key) if len(key) == 32 else key
+        leaves.append((f"{int.from_bytes(H(b'state-path', key), 'big'):0256b}", key + encode_value(key, value)))
+    return H(b"state", len(leaves).to_bytes(8, "big") + part(leaves, 0))
 
 
 class TestAgainstDictionary(unittest.TestCase):
@@ -58,6 +74,7 @@ class TestAgainstDictionary(unittest.TestCase):
                 self.assertEqual(dict(state.items()), plain)
                 self.assertEqual(shape_ok(state._tree), len(plain))
                 self.assertEqual(state.root(), State(plain).root())
+                self.assertEqual(state.root(), plain_root(plain))
         for key, value in plain.items():
             self.assertEqual(state[key], value)
             self.assertIn(key, state)
@@ -122,13 +139,62 @@ class TestAgainstDictionary(unittest.TestCase):
                 break
             seen[prefix] = i
         state = State({a: (1, 0), b: (2, 0)})
-        depth, node = 0, state._tree
-        while isinstance(node, _Branch) and (node.left is None or node.right is None):
-            node, depth = node.left or node.right, depth + 1
-        self.assertGreaterEqual(depth, 12)
+        self.assertGreaterEqual(len(state.prove(account_key(a))["siblings"]), 12)
+        self.assertEqual(state.root(), plain_root({a: (1, 0), b: (2, 0)}))
         state.pop(a)
-        self.assertIsInstance(state._tree, _Leaf)
+        self.assertEqual(state.prove(account_key(b))["siblings"], [])
         self.assertEqual(state.root(), State({b: (2, 0)}).root())
+
+    def test_more_side_by_side_than_a_pack_holds(self):
+        """An attacker who seeks keys that begin alike: they come to lie deep
+        down, under branches with one side, and go again."""
+        alike = [a for a in map(addr, range(60_000)) if _path(account_key(a)) >> (DEPTH - 11) == 5][:PACK + 8]
+        self.assertGreater(len(alike), PACK)
+        plain = {a: (n, 0) for n, a in enumerate(alike)}
+        for order in (alike, alike[::-1]):
+            state = State({a: plain[a] for a in order})
+            self.assertEqual((state.root(), shape_ok(state._tree)), (plain_root(plain), len(plain)))
+            for n, a in enumerate(order):
+                proof = state.prove(account_key(a))
+                self.assertGreaterEqual(len(proof["siblings"]), 11 if n + 1 < len(order) else 0)
+                self.assertEqual(verify_account_proof(state.root(), a, proof), plain[a])
+                state.pop(a)
+                self.assertEqual(state.root(), plain_root({k: plain[k] for k in order[n + 1:]}))
+                shape_ok(state._tree)
+            self.assertIsNone(state._tree)
+
+    def test_the_hashes_kept_are_those_of_what_is_there(self):
+        """Each branch remembers the hashes of its sides, also across copies
+        that went different ways."""
+        rng, states = random.Random(9), [(State(), {})]
+        for step in range(1500):
+            state, plain = states[rng.randrange(len(states))]
+            if rng.random() < 0.1 and len(states) < 8:
+                state, plain = state.copy(), dict(plain)
+                states.append((state, plain))
+            key, value = random_entry(rng)
+            key = rng.choice(list(plain)) if plain and rng.random() < 0.5 else key
+            if rng.random() < 0.4:
+                self.assertEqual(state.pop(key), plain.pop(key, None))
+            elif len(key) == 32:
+                state[key] = plain[key] = (step, 1)
+            else:
+                state[key] = plain[key] = plain.get(key, value)
+            if rng.random() < 0.3:
+                self.assertEqual(state.root(), plain_root(plain))
+        for state, plain in states:
+            self.assertEqual((state.root(), dict(state.items())), (plain_root(plain), plain))
+
+    def test_an_entry_takes_little_room(self):
+        """O59: 570 bytes at first."""
+        rng, state = random.Random(8), State()
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        for _ in range(20_000):
+            state[rng.randbytes(32)] = (1000, 0)
+        state.root()
+        gc.collect()
+        self.assertLess(tracemalloc.get_traced_memory()[0] / 20_000, 110)
 
     def test_malformed_keys_are_refused(self):
         state = State()
@@ -219,11 +285,12 @@ class TestProofs(unittest.TestCase):
     def test_inner_node_cannot_pass_as_an_entry(self):
         # Present the two hashes under the root as if they were an entry.
         tree = self.state._tree
-        fake = account_key(tree.left.hash) + tree.right.hash[:16]
-        proof = {"count": len(self.state), "tree_root": tree.hash.hex(), "siblings": [],
+        left, right = tree.hashes
+        fake = account_key(left) + right[:16]
+        proof = {"count": len(self.state), "tree_root": H(b"state-node", left + right).hex(), "siblings": [],
                  "leaf": fake.hex()}
         with self.assertRaises(Invalid):
-            verify_entry_proof(self.root, account_key(tree.left.hash), proof)
+            verify_entry_proof(self.root, account_key(left), proof)
 
     def test_wrong_count_or_root(self):
         key = self.full(next(iter(self.entries)))

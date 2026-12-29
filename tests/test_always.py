@@ -195,7 +195,7 @@ class PoolAlways(unittest.TestCase):
             "nobody ever makes room": mock.patch.object(Pool, "_make_room", lambda *a: []),
             "two may settle one escrow": mock.patch.object(Pool, "_rival", lambda *a: []),
             "tokens given to others cost nothing to spare": mock.patch.object(
-                pool_module._Walk, "_entries", lambda *a: set()),
+                pool_module.Walk, "_entries", lambda *a: set()),
             "shares of a pool that another may open first": mock.patch.object(
                 pool_module, "share_key", lambda *a: bytes(65)),
             "nothing rechecked after a block": mock.patch.object(Pool, "recheck", lambda *a: None),
@@ -340,7 +340,7 @@ class WalletAlways(unittest.TestCase):
 
         def command(*argv):
             out = io.StringIO()
-            argv = ["hashchain", "--network", "always-wallet", "--bits", "4", *map(str, argv),
+            argv = ["hashchain", "--network", "always-wallet", "--bits", "4", "--memory", "0", *map(str, argv),
                     "--trust-node", "http://n0", "--allow-stale"]
             for i in rng.choice(((0,), (1,), (0, 1))):
                 argv += ["--node", f"http://n{i}"]
@@ -707,7 +707,7 @@ class WatchingAlways(unittest.TestCase):
 
         def command(*argv):
             out = io.StringIO()
-            argv = ["hashchain", "--network", "always-watch", "--bits", "4", *map(str, argv), "--trust-node",
+            argv = ["hashchain", "--network", "always-watch", "--bits", "4", "--memory", "0", *map(str, argv), "--trust-node",
                     "http://n0", "--allow-stale", *(() if stranger == "none" else ("--node", "http://n1"))]
             with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out):
                 try:
@@ -922,8 +922,8 @@ class SharedAlways(unittest.TestCase):
 
         def do(who, *argv):
             out = io.StringIO()
-            argv = ["hashchain", "--network", "always-shared", "--bits", "4", *map(str, argv)]
-            if argv[5] not in ("multisig-sign", "multisig-new"):
+            argv = ["hashchain", "--network", "always-shared", "--bits", "4", "--memory", "0", *map(str, argv)]
+            if argv[7] not in ("multisig-sign", "multisig-new"):
                 argv += ["--trust-node", "http://n0", "--allow-stale"]
             stop = None
             with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out), \
@@ -933,7 +933,7 @@ class SharedAlways(unittest.TestCase):
                 except SystemExit as error:
                     stop = str(error.code)
             text = out.getvalue() + (stop or "")
-            trail.append((node.chain.height, who, argv[5], text[-200:]))
+            trail.append((node.chain.height, who, argv[7], text[-200:]))
             for tx in {t.txid: t for t in seen + drafts_txs()}.values():
                 for line in text.splitlines():
                     if tx.txid.hex()[:16] in line and "never can be mined" in line:
@@ -982,7 +982,7 @@ class SharedAlways(unittest.TestCase):
                 elif act < 0.6 and drafts:
                     do(who, "multisig-sign", owners[who][0], rng.choice(drafts[-4:])[1], "--yes")
                 elif act < 0.8 and drafts:
-                    do(who, "multisig-send", rng.choice(drafts[-6:])[1])
+                    do(who, "multisig-send", rng.choice(drafts[-6:])[1], "--yes")
                 elif act < 0.86:
                     do(who, "multisig-pending", policy)
                 elif act < 0.9:
@@ -1206,7 +1206,12 @@ class NetworkAlways(unittest.TestCase):
                 self.assertEqual(n.chain.state().root(), chain.headers[chain.tip].state_root)
             minted = sum(p.reward_at(h) for h in range(1, chain.height + 1))
             coin = sum(v[0] for k, v in dict(chain.state()).items() if len(k) == 32)
-            self.assertEqual(coin, minted, f"seed {seed}: coin created or lost")
+            there, burned = set(), 0            # each account that a payment opened burned coin, once
+            for h in chain.main[1:]:
+                new = {to for tx in chain.blocks[h].txs for to, _ in tx.outputs} - there
+                burned += p.entry_cost * len(new)
+                there |= new | {chain.headers[h].miner}
+            self.assertEqual(coin + burned, minted, f"seed {seed}: coin created or lost")
             mined_txs = [t.txid for h in chain.main for t in chain.blocks[h].txs]
             self.assertEqual(len(mined_txs), len(set(mined_txs)), f"seed {seed}: a payment twice")
             tally["paid"], tally["height"] = len(mined_txs), chain.height

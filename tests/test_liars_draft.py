@@ -43,7 +43,7 @@ class BentDrafts(unittest.TestCase):
         for path in self.keys:
             open(path, "w").close()
         self.policy = encode_policy(2, [sig.public_key(k) for k in self.keys])
-        self.chain_id = cli.cli_params("hashchain-dev", 20, 10).chain_id
+        self.chain_id = cli.cli_params("hashchain-dev", None, 10, memory=cli.MEMORY).chain_id
 
     def sign(self):
         out, stop = io.StringIO(), None

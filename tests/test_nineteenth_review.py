@@ -19,7 +19,7 @@ from tests.helpers import Clock
 from tests.test_fourteenth_review import Lab
 
 AT = 8
-OLD = Params(name="nineteenth", difficulty_bits=4, block_seconds=1)
+OLD = Params(name="nineteenth", difficulty_bits=4, block_seconds=2)
 
 
 class ClaimsOnAnOldRelease(Lab):

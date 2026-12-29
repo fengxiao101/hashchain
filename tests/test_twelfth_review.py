@@ -13,13 +13,14 @@ import time
 import unittest
 from unittest import mock
 
+from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import node as node_module
 from hashchain import pool as pool_module
 from hashchain import store as store_module
 from hashchain.chain import Chain, Invalid, mine
 from hashchain.node import Node
-from hashchain.pool import _Walk
+from hashchain.pool import Walk
 from tests.helpers import Clock
 from tests.test_pool import MINER, PARAMS, Base, addr
 
@@ -304,7 +305,7 @@ class Stopping(unittest.TestCase):
         for number in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(number), tempfile.TemporaryDirectory() as folder:
                 node = subprocess.Popen(
-                    [sys.executable, "-m", "hashchain", "--network", "stopping", "--bits", "8", "node",
+                    [sys.executable, "-m", "hashchain", "--network", "stopping", "--bits", "8", "--memory", "0", "node",
                      "--port", "0", "--data", folder], stdout=subprocess.PIPE, text=True,
                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
                 try:
@@ -317,6 +318,35 @@ class Stopping(unittest.TestCase):
                     node.wait()
 
 
+    def test_whenever_it_is_told(self):
+        """Seen on Linux, one time in three: told in the moment after it says
+        that it runs, it ended where it stood."""
+        for number in (signal.SIGINT, signal.SIGTERM):
+            for when in ("start", "say"):
+                with self.subTest(number=number, when=when):
+                    old, stopped = {n: signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)}, []
+                    real_start, real_stop = Node.start, Node.stop
+
+                    def start(node, *args):
+                        if when == "start":
+                            os.kill(os.getpid(), number)
+                        return real_start(node, *args)
+
+                    def say(*words, **more):
+                        if when == "say" and words[0].startswith("node on"):
+                            os.kill(os.getpid(), number)
+                    argv = ["hashchain", "--network", "stopping", "--bits", "8", "--memory", "0", "node", "--port", "0"]
+                    try:
+                        with mock.patch.object(Node, "start", start), mock.patch("builtins.print", say), \
+                                mock.patch.object(Node, "stop", lambda node: stopped.append(real_stop(node))), \
+                                mock.patch.object(sys, "argv", argv):
+                            cli.main()
+                    finally:
+                        for n, handler in old.items():
+                            signal.signal(n, handler)
+                    self.assertEqual(stopped, [None])
+
+
 class FreeQuestions(Base):
     """4 of the review: junk that cost its sender nothing held the lock."""
 
@@ -324,12 +354,12 @@ class FreeQuestions(Base):
         n = self.node(1)
         for i in range(16):
             n.submit_tx(self.pay(1, number=i, fee=2000))
-        steps, real = [0], _Walk.step
+        steps, real = [0], Walk.step
 
         def counting(walk, tx):
             steps[0] += 1
             return real(walk, tx)
-        with mock.patch.object(_Walk, "step", counting):
+        with mock.patch.object(Walk, "step", counting):
             for i in range(20):
                 with self.assertRaisesRegex(Invalid, "insufficient"):
                     n.submit_tx(self.pay(1, number=15, fee=9000 + i, amount=10**12))
@@ -356,7 +386,7 @@ class FreeQuestions(Base):
         for i in range(3):
             n.submit_tx(self.pay(1, number=i, fee=2000))
         # It leaves nothing for the ones behind it, and does not pay for them.
-        greedy = self.pay(1, number=0, fee=5000, amount=n.chain.account(addr(1))[0] - 5000)
+        greedy = self.pay(1, number=0, fee=5000, amount=n.chain.account(addr(1))[0] - 5000 - PARAMS.entry_cost)
         checked, real = [], n._good
         n._good = lambda tx: checked.append(1) or real(tx)
         for _ in range(5):

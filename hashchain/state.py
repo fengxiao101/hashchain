@@ -134,79 +134,110 @@ def _bit(path: int, depth: int) -> int:
     return (path >> (DEPTH - 1 - depth)) & 1
 
 
-class _Leaf:
-    __slots__ = ("path", "key", "raw", "value", "_hash")
+# Every node holds every entry for ever, so it matters how. An entry is its
+# bytes, key and then value. Up to PACK that lie side by side in the tree are
+# held as one string of bytes, each behind its length: as objects of their own,
+# with a branch above every two, they took four times the room. This is how they
+# are kept, not what they are: hashes and proofs are those of the tree in which
+# each has its own place.
+PACK = 12
 
-    def __init__(self, key: bytes, raw: bytes, value):
-        self.path, self.key, self.raw, self.value, self._hash = _path(key), key, raw, value, None
 
-    @property
-    def hash(self) -> bytes:
-        if self._hash is None:
-            self._hash = H(b"state-leaf", self.key + self.raw)
-        return self._hash
+def _pack(entries: list) -> bytes:
+    return b"".join(bytes([len(entry)]) + entry for entry in entries) or None
+
+
+def _unpack(pack: bytes) -> list:
+    entries, at = [], 0
+    while at < len(pack):
+        end = at + 1 + pack[at]
+        entries.append(pack[at + 1:end])
+        at = end
+    return entries
+
+
+def _key(entry: bytes) -> bytes:
+    return entry[:_KEY_LEN[entry[0]]]
+
+
+def _value(entry: bytes):
+    key = _key(entry)
+    return decode_value(key, entry[len(key):])
+
+
+def _by_path(entries: list) -> list:
+    return [(_path(_key(entry)), entry) for entry in entries]
+
+
+def _halves(placed: list, depth: int) -> tuple:
+    return [e for e in placed if not _bit(e[0], depth)], [e for e in placed if _bit(e[0], depth)]
+
+
+def _tree_hash(placed: list, depth: int) -> bytes:
+    """The hash of the part of the tree at `depth` that holds these [(path, entry)]."""
+    if not placed:
+        return EMPTY
+    if len(placed) == 1:
+        return H(b"state-leaf", placed[0][1])
+    left, right = _halves(placed, depth)
+    return H(b"state-node", _tree_hash(left, depth + 1) + _tree_hash(right, depth + 1))
 
 
 class _Branch:
-    __slots__ = ("left", "right", "_hash")
+    """A part of the tree with too many entries for one pack. `hashes`: of its
+    left and right side, None until somebody asks."""
+    __slots__ = ("left", "right", "hashes")
 
-    def __init__(self, left, right):
-        self.left, self.right, self._hash = left, right, None
-
-    @property
-    def hash(self) -> bytes:
-        if self._hash is None:
-            self._hash = H(b"state-node", _hash(self.left) + _hash(self.right))
-        return self._hash
+    def __init__(self, left, right, hashes=(None, None)):
+        self.left, self.right, self.hashes = left, right, hashes
 
 
-def _hash(node) -> bytes:
-    return EMPTY if node is None else node.hash
+def _hash(node, depth: int) -> bytes:
+    if not isinstance(node, _Branch):
+        return EMPTY if node is None else _tree_hash(_by_path(_unpack(node)), depth)
+    left, right = node.hashes
+    if left is None or right is None:
+        left, right = node.hashes = left or _hash(node.left, depth + 1), right or _hash(node.right, depth + 1)
+    return H(b"state-node", left + right)
 
 
-def _insert(node, leaf: _Leaf, depth: int):
-    """The tree with `leaf` added or replaced. Returns (tree, added)."""
-    if node is None:
-        return leaf, True
-    if isinstance(node, _Leaf):
-        if node.path == leaf.path:
-            if node.key != leaf.key:        # two keys with one SHA-256 hash: cannot happen
-                raise Invalid("state path collision")
-            return leaf, False
-        # Push both down to the first level where their paths part.
-        split = depth
-        while _bit(node.path, split) == _bit(leaf.path, split):
-            split += 1
-        out = _Branch(node, leaf) if _bit(leaf.path, split) else _Branch(leaf, node)
-        for level in range(split - 1, depth - 1, -1):
-            out = _Branch(None, out) if _bit(leaf.path, level) else _Branch(out, None)
-        return out, True
-    if _bit(leaf.path, depth):
-        right, added = _insert(node.right, leaf, depth + 1)
-        return _Branch(node.left, right), added
-    left, added = _insert(node.left, leaf, depth + 1)
-    return _Branch(left, node.right), added
+def _split(placed: list, depth: int):
+    """The least tree for these [(path, entry)], packed."""
+    if len(placed) <= PACK:
+        return _pack([entry for _, entry in placed])
+    left, right = _halves(placed, depth)
+    return _Branch(_split(left, depth + 1), _split(right, depth + 1))
 
 
-def _delete(node, path: int, depth: int):
-    """The tree without the entry at `path`. Returns (tree, removed)."""
-    if node is None:
-        return None, False
-    if isinstance(node, _Leaf):
-        return (None, True) if node.path == path else (node, False)
-    left, right = node.left, node.right
+def _insert(node, entry: bytes, key: bytes, path: int, depth: int):
+    """The tree with `entry` added or replaced at `path`. Returns (tree, added)."""
+    if isinstance(node, _Branch):
+        if _bit(path, depth):
+            right, added = _insert(node.right, entry, key, path, depth + 1)
+            return _Branch(node.left, right, (node.hashes[0], None)), added
+        left, added = _insert(node.left, entry, key, path, depth + 1)
+        return _Branch(left, node.right, (None, node.hashes[1])), added
+    held = [] if node is None else _unpack(node)
+    rest = [e for e in held if not e.startswith(key)]       # (no key begins another: its tag gives its length)
+    added = len(rest) == len(held)
+    rest.append(entry)
+    return (_pack(rest) if len(rest) <= PACK else _split(_by_path(rest), depth)), added
+
+
+def _delete(node, key: bytes, path: int, depth: int):
+    """The tree without the entry `key`, which is in it."""
+    if not isinstance(node, _Branch):
+        return _pack([e for e in _unpack(node) if not e.startswith(key)])
+    left, right, (left_hash, right_hash) = node.left, node.right, node.hashes
     if _bit(path, depth):
-        right, removed = _delete(right, path, depth + 1)
+        right, right_hash = _delete(right, key, path, depth + 1), None
     else:
-        left, removed = _delete(left, path, depth + 1)
-    if not removed:
-        return node, False
-    # Keep the one canonical shape: a part holding a single entry is that entry.
-    if left is None and (right is None or isinstance(right, _Leaf)):
-        return right, True
-    if right is None and isinstance(left, _Leaf):
-        return left, True
-    return _Branch(left, right), True
+        left, left_hash = _delete(left, key, path, depth + 1), None
+    if not isinstance(left, _Branch) and not isinstance(right, _Branch):
+        few = _unpack(left or b"") + _unpack(right or b"")
+        if len(few) <= PACK // 2:               # (half, so that one that comes and goes does not split it each time)
+            return _pack(few)
+    return _Branch(left, right, (left_hash, right_hash))
 
 
 class State:
@@ -235,11 +266,11 @@ class State:
         while isinstance(node, _Branch):
             node = node.right if _bit(path, depth) else node.left
             depth += 1
-        return node if node is not None and node.key == key else None
+        return next((e for e in _unpack(node or b"") if e.startswith(key)), None)
 
     def get(self, key: bytes, default=None):
         leaf = self._find(key)
-        return default if leaf is None else leaf.value
+        return default if leaf is None else _value(leaf)
 
     def __contains__(self, key: bytes) -> bool:
         return self._find(key) is not None
@@ -248,13 +279,13 @@ class State:
         leaf = self._find(key)
         if leaf is None:
             raise KeyError(key)
-        return leaf.value
+        return _value(leaf)
 
     def __setitem__(self, key: bytes, value) -> None:
         key = _full(key)
         if not valid_key(key):
             raise ValueError("malformed state key")
-        self._tree, added = _insert(self._tree, _Leaf(key, encode_value(key, value), value), 0)
+        self._tree, added = _insert(self._tree, key + encode_value(key, value), key, _path(key), 0)
         self._count += added
         self.writes += 1
 
@@ -262,10 +293,11 @@ class State:
         leaf = self._find(key)
         if leaf is None:
             return default
-        self._tree, _ = _delete(self._tree, leaf.path, 0)
+        key = _key(leaf)
+        self._tree = _delete(self._tree, key, _path(key), 0)
         self._count -= 1
         self.writes += 1
-        return leaf.value
+        return _value(leaf)
 
     def __len__(self) -> int:
         return self._count
@@ -275,11 +307,12 @@ class State:
         stack = [self._tree]
         while stack:
             node = stack.pop()
-            if isinstance(node, _Leaf):
-                yield _short(node.key), node.value
-            elif node is not None:
+            if isinstance(node, _Branch):
                 stack.append(node.right)
                 stack.append(node.left)
+            elif node is not None:
+                for _, entry in sorted(_by_path(_unpack(node))):
+                    yield _short(_key(entry)), _value(entry)
 
     def keys(self):
         return [key for key, _ in self.items()]
@@ -299,23 +332,27 @@ class State:
 
     def root(self) -> bytes:
         """Commits to every entry and to how many there are."""
-        return _wrap(self._count, _hash(self._tree))
+        return _wrap(self._count, _hash(self._tree, 0))
 
     def prove(self, key: bytes) -> dict:
         """Evidence, checkable against root() alone, of one entry's value or
         of its absence. `key` is a full tagged key."""
         path, node, siblings, depth = _path(key), self._tree, [], 0
+        tree_root = _hash(node, 0)                      # (after this every branch knows its hashes)
         while isinstance(node, _Branch):
-            if _bit(path, depth):
-                siblings.append(_hash(node.left))
-                node = node.right
-            else:
-                siblings.append(_hash(node.right))
-                node = node.left
+            side = _bit(path, depth)
+            siblings.append(node.hashes[1 - side])
+            node = node.right if side else node.left
             depth += 1
-        return {"count": self._count, "tree_root": _hash(self._tree).hex(),
+        placed = _by_path(_unpack(node or b""))
+        while len(placed) > 1:
+            sides, side = _halves(placed, depth), _bit(path, depth)
+            depth += 1
+            siblings.append(_tree_hash(sides[1 - side], depth))
+            placed = sides[side]
+        return {"count": self._count, "tree_root": tree_root.hex(),
                 "siblings": [s.hex() for s in siblings],
-                "leaf": None if node is None else (node.key + node.raw).hex()}
+                "leaf": placed[0][1].hex() if placed else None}
 
 
 def _wrap(count: int, tree_root: bytes) -> bytes:

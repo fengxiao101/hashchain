@@ -220,7 +220,8 @@ class Two(unittest.TestCase):
             view = wallet.open_view(OLD, wallet.Nodes([self.old.url]), allow_stale=True, say=lambda text: None)
             with mock.patch.object(light, "KEEP", 20), mock.patch.object(wallet, "LightClient") as made:
                 made.load.return_value = view
-                made.weigh = LightClient.weigh
+                made.load_part.return_value = None
+                made.side_effect = LightClient
                 view._set(view.headers[-20:], sum(light.work_of(h.target) for h in view.headers[1:-19]))
                 self.assertEqual(view.total_work, self.old.chain.total_work)
                 view = wallet.open_view(OLD, wallet.Nodes([self.old.url, self.new.url]), allow_stale=True,

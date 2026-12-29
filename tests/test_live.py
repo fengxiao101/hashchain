@@ -50,12 +50,14 @@ class TwoMiners(unittest.TestCase):
 
 class LiveSwap(unittest.TestCase):
     """One swap over two networks of two mining nodes each, by the real
-    commands with real signatures. The first time this was played by hand it
+    commands with real signatures. One of the networks has work that needs
+    memory. The first time this was played by hand it
     failed, after fourteen reviews."""
 
     def run_it(self, who, network, *argv):
         env = dict(os.environ, HASHCHAIN_HOME=os.path.join(self.folder, "home-" + who))
-        done = subprocess.run([sys.executable, "-W", "ignore", "-m", "hashchain", "--network", network, "--bits", "12",
+        memory = ["--bits", "5", "--memory", "1"] if network == "live-b" else ["--bits", "12", "--memory", "0"]
+        done = subprocess.run([sys.executable, "-W", "ignore", "-m", "hashchain", "--network", network, *memory,
                                "--spacing", "3", *map(str, argv)], env=env, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=150, cwd=ROOT)
         self.assertEqual(done.returncode, 0, f"{who} {argv[0]}: {done.stdout[-1500:]}{done.stderr[-1500:]}")
@@ -73,7 +75,7 @@ class LiveSwap(unittest.TestCase):
         (alice, alice_addr), (bob, bob_addr) = self.key("alice"), self.key("bob")
         urls = {}
         for name in ("live-a", "live-b"):
-            nodes, ports = [Node(cli_params(name, 12, 3)) for _ in range(2)], [free_port() for _ in range(2)]
+            nodes, ports = [Node(cli_params(name, 5, 3, memory=1) if name == "live-b" else cli_params(name, 12, 3)) for _ in range(2)], [free_port() for _ in range(2)]
             for i, (n, who) in enumerate(zip(nodes, (alice_addr, bob_addr))):       # both earn on both
                 n.peers = [f"http://127.0.0.1:{ports[1 - i]}"]
                 self.addCleanup(n.stop)
@@ -88,8 +90,8 @@ class LiveSwap(unittest.TestCase):
                           hashlib.sha256(secret).hexdigest(), "--blocks", 260, "--trust-node", urls["live-a"][0],
                           "--wait", 120, "--wait-confirmations", 8)
         first = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
-        out = self.run_it("bob", "live-b", "swap-respond", bob, 7000, "--their-escrow", first, "--trust-their-node",
-                          urls["live-a"][1], "--their-network", "live-a", "--their-bits", 12, "--their-spacing", 3,
+        out = self.run_it("bob", "live-b", "swap-respond", bob, 70_000, "--their-escrow", first, "--trust-their-node",
+                          urls["live-a"][1], "--their-network", "live-a", "--their-bits", 12, "--their-memory", "0", "--their-spacing", 3,
                           "--recipient", format_address(alice_addr), "--yes", "--trust-node", urls["live-b"][1],
                           "--wait", 120)
         second = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)

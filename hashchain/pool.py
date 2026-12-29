@@ -26,7 +26,7 @@ tests/test_always.py. The rules came out of five rounds of attacks:
   under 1% of what it was worth. So: one settlement per escrow, and the
   payee's own is never displaced by a stranger's; behind a settlement only
   settlements may wait (each cost its owner an escrow); a queue must be
-  affordable at its DEAREST, whatever others do meanwhile (see `_Walk`),
+  affordable at its DEAREST, whatever others do meanwhile (see `Walk`),
   when it comes in and again after every block; and what can die of old
   age before the pool drains may not push others out.
 """
@@ -49,6 +49,7 @@ SETTLES = (CLAIM, REFUND)
 
 SAME = "already have this payment"
 TAKEN = "another payment with this number is already waiting"
+USED = "nonce outside the accepted window"
 GAP = "an earlier payment from this sender is missing"
 FULL = "pending pool is full"
 BEHIND = "a claim or refund from this sender must be mined first"
@@ -80,7 +81,7 @@ class Waiting:
         self.checked = checked      # the sender's (balance, count) when it was last tried
 
 
-class _Walk:
+class Walk:
     """One sender's queue, applied in order, at its dearest.
 
     What a payment costs its sender depends on others in one way: giving a
@@ -101,8 +102,8 @@ class _Walk:
         self.touched, self.charged = 0, set()   # entries of others; those paid for in `view` already
         self.made = {}                          # escrows made earlier in this very queue
 
-    def copy(self) -> "_Walk":
-        other = _Walk(self.params, self.view, self.height)      # copying balances is free
+    def copy(self) -> "Walk":
+        other = Walk(self.params, self.view, self.height)      # copying balances is free
         other.state, other.touched = self.state, self.touched
         other.charged, other.made = set(self.charged), dict(self.made)
         return other
@@ -180,7 +181,7 @@ class Pool:
 
     # ---- taking a payment ------------------------------------------------
 
-    def _walked(self, sender: bytes, count: int, number: int, state, height: int) -> _Walk:
+    def _walked(self, sender: bytes, count: int, number: int, state, height: int) -> Walk:
         """The sender's queue applied up to, not with, `number`. Yours to go
         on from. Remembered: walking it afresh for each question let anybody
         with a queue of sixteen hold the node's lock for 20 ms, for nothing."""
@@ -193,7 +194,7 @@ class Pool:
             walk = self._walks.get((sender, start - 1))
             start -= walk is None
         if walk is None:
-            walk = _Walk(self.params, state, height)
+            walk = Walk(self.params, state, height)
         for n in range(start, number):
             walk = walk.copy()
             walk.step(self.items[(sender, n)].tx)
@@ -213,7 +214,7 @@ class Pool:
         a restart), so rules about what may newly come in do not apply."""
         balance, count = state.get(tx.sender, (0, 0))
         if not count <= tx.nonce < count + WINDOW:
-            raise Invalid("nonce outside the accepted window")
+            raise Invalid(USED)
         key = (tx.sender, tx.nonce)
         old = self.items.get(key)
         if old is not None and old.tx.txid == tx.txid:
@@ -405,7 +406,7 @@ class Pool:
                     w.checked == account and w.tx.kind is None
                     and not (w.tx.expires and height > w.tx.expires) for _, w in queue)):
                 continue
-            walk, expected, alive = _Walk(self.params, state, height), account[1], True
+            walk, expected, alive = Walk(self.params, state, height), account[1], True
             for number, waiting in queue:
                 if number >= account[1] and alive and number == expected:
                     try:
@@ -493,7 +494,7 @@ class Pool:
             count = state.get(sender, (0, 0))[1]
             assert sorted(numbers) == list(range(count, count + len(numbers))), "a gap"
             assert len(numbers) <= WINDOW
-            walk = _Walk(self.params, state, height)
+            walk = Walk(self.params, state, height)
             for number in sorted(numbers):      # the whole queue can be mined, in order, now
                 walk.step(self.items[(sender, number)].tx)
                 kept = self._walks.get((sender, number))

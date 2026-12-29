@@ -87,17 +87,17 @@ class SelfPaying(unittest.TestCase):
         claim = self.new.act((CLAIM, escrow, SECRET), 0, fee=300, params=self.P)
         block = extend(self.chain, MINER, [claim])
         self.assertEqual(block.txs, (claim,))
-        self.assertEqual(self.chain.account(self.new.addr), (4700, 1))
-        self.assertEqual(coin(self.chain.state()), before + self.P.reward)      # nothing made or lost
+        self.assertEqual(self.chain.account(self.new.addr), (4650, 1))        # (50 for the account's storage)
+        self.assertEqual(coin(self.chain.state()), before + self.P.reward - 50)     # nothing else made or lost
 
     def test_newcomer_cannot_spend_more_than_the_escrow_holds_or_open_with_dust(self):
         escrow = self.lock(5000, self.new.addr)
         state = self.chain.state()
-        for fee, why in ((5001, "insufficient balance"), (4001, "too small to open"), (5000, "too small")):
+        for fee, why in ((5001, "insufficient balance"), (3951, "too small to open"), (5000, "too small")):
             with self.assertRaisesRegex(Invalid, why):
                 apply_tx(state.copy(), self.new.act((CLAIM, escrow, SECRET), 0, fee=fee, params=self.P),
                          self.P, height=3)
-        apply_tx(state.copy(), self.new.act((CLAIM, escrow, SECRET), 0, fee=4000, params=self.P),
+        apply_tx(state.copy(), self.new.act((CLAIM, escrow, SECRET), 0, fee=3950, params=self.P),
                  self.P, height=3)
 
     def test_a_stranger_cannot_have_their_fee_paid_from_someone_elses_escrow(self):

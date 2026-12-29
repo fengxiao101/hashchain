@@ -37,7 +37,7 @@ class ClocksAlways(Lab):
 
     def one_world(self, seed: int) -> str:
         rng = random.Random(seed)
-        spacing = rng.choice((1, 3, 10, 10, 60))
+        spacing = rng.choice((2, 3, 10, 10, 60))
         self.P = cli_params("lab", 4, spacing)
         self.nodes = own, true = [Node(self.P, clock=self.clock) for _ in range(2)]
         self.on_nap, self.last = None, None

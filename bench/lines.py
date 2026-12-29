@@ -51,7 +51,7 @@ def main() -> int:
                                    for i, usual in ((1, 6), (2, 0.2), (3, 250_000), (4, 0.03)))
     bits = int(os.environ.get("BITS") or right_bits())          # (the same, to compare two runs)
     params, problems = cli.cli_params(NETWORK, bits, SPACING), []
-    base = [sys.executable, "-W", "ignore", "-m", "hashchain", "--network", NETWORK, "--bits", str(bits), "--spacing", str(SPACING)]
+    base = [sys.executable, "-W", "ignore", "-m", "hashchain", "--network", NETWORK, "--bits", str(bits), "--memory", "0", "--spacing", str(SPACING)]
     with tempfile.TemporaryDirectory(prefix="hashchain-lines-") as folder:
         keys = []
         for i in range(NODES - 1):

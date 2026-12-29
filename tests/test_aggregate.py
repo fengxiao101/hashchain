@@ -677,7 +677,7 @@ class SurvivingABrokenProofSystem(unittest.TestCase):
         m = self.node("report", aggregate_min=2)
         for tx in self.pays:
             m.submit_tx(tx)
-        node_module.mine = lambda block, start=0, tries=0: (
+        node_module.mine = lambda block, start=0, tries=0, *rest: (
             real_mine(block, start, tries) if block.proof else (time.sleep(0.01) or None))
         try:
             proved = m.mine_one(MINER, max_tries=1)

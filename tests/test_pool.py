@@ -2,6 +2,7 @@
 finding of the tenth review and loses. (What must hold after ANY history is
 in test_always.py.)"""
 
+import socket
 import hashlib
 import os
 import tempfile
@@ -177,7 +178,7 @@ class CrowdsThatDieTogether(Base):
         token = self.token(n, 1)
         self.block(n, [self.pay(1, 1, to=addr(9), amount=11_000)])
         self.block(n, [signed(PARAMS, 1, 2, 10, [(addr(9), 50), (addr(2), 1)], (TRANSFER, token))])
-        with mock.patch.object(pool_module._Walk, "_entries", lambda *a: set()):      # let one in
+        with mock.patch.object(pool_module.Walk, "_entries", lambda *a: set()):      # let one in
             n.submit_tx(signed(PARAMS, 9, 0, 1500, [(addr(2), 5)], (TRANSFER, token)))
         self.block(n, [signed(PARAMS, 2, 0, 10, [(addr(1), 1)], (TRANSFER, token))])
         self.assertEqual(n.pool.keys(), [])
@@ -234,7 +235,7 @@ class WhoMakesWay(Base):
         """Node review, 4. Fifteen followers were checked and passed on by
         every node, then dropped by one cheap replacement in front."""
         n = self.node(1)
-        rest = n.chain.account(addr(1))[0]
+        rest = n.chain.account(addr(1))[0] - PARAMS.entry_cost      # (the first of them opens an account)
         for number in range(4):
             n.submit_tx(self.pay(1, number, fee=1000))
         drain = self.pay(1, 0, fee=2000, amount=rest - 9000)
@@ -324,7 +325,7 @@ class TheNodeAround(Base):
 
         n._running = True
         with mock.patch.object(n.chain, "build_block", counting), \
-                mock.patch.object(node_module, "mine", lambda block, start, tries: time.sleep(0.005)):
+                mock.patch.object(node_module, "mine", lambda *args: time.sleep(0.005)):
             t = threading.Thread(target=miner, daemon=True)
             t.start()
             end = time.monotonic() + 3
@@ -346,15 +347,20 @@ class TheServer(Base):
     def test_one_address_cannot_hold_every_place(self):
         server = net.make_server("127.0.0.1", 0, lambda p: (200, {}), lambda *a: (200, {}))
         self.addCleanup(server.server_close)
-        taken = [server._take_slot("203.0.113.9") for _ in range(net.MAX_CONNECTIONS)]
-        self.assertEqual(sum(taken), net.MAX_PER_ADDRESS)
-        self.assertTrue(server._take_slot("203.0.113.10"))
-        for _ in range(net.MAX_PER_ADDRESS):
-            server._free_slot("203.0.113.9")
-        self.assertTrue(server._take_slot("203.0.113.9"))
-        here = [server._take_slot("127.0.0.1") for _ in range(net.MAX_CONNECTIONS)]
-        self.assertEqual(sum(here), net.MAX_FROM_HERE)
-        self.assertTrue(server._take_slot("203.0.113.11"))          # still room for others
+        def take(address, count=1):
+            pairs = [socket.socketpair() for _ in range(count)]
+            for pair in pairs:
+                for end in pair:
+                    self.addCleanup(end.close)
+            return [ours for ours, _ in pairs if server._take_place(address, ours)]
+        taken = take("203.0.113.9", net.MAX_CONNECTIONS)
+        self.assertEqual(len(taken), net.MAX_PER_ADDRESS)
+        self.assertTrue(take("203.0.113.10"))
+        for sock in taken:
+            server._leave_place(sock)
+        self.assertTrue(take("203.0.113.9"))
+        self.assertEqual(len(take("127.0.0.1", net.MAX_CONNECTIONS)), net.MAX_FROM_HERE)
+        self.assertTrue(take("203.0.113.11"))          # still room for others
 
     def test_a_place_comes_back_when_no_thread_can_be_started(self):
         n, url = self.serve()
@@ -365,7 +371,7 @@ class TheServer(Base):
                     http_json("GET", url + "/status")
         self.assertEqual(http_json("GET", url + "/status")[0], 200)
         time.sleep(0.2)
-        self.assertEqual(n._server._held, {})
+        self.assertEqual(n._server._places, {})
 
     def raw(self, url, request):
         import socket

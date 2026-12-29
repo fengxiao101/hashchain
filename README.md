@@ -17,11 +17,11 @@ and is designed around the much larger signatures that come with it.
 
 **Highlights**
 
-- **A new node joins 70 times faster:** 4 hours instead of 12 days for a year of
+- **A new node joins nearly 60 times faster:** 5 hours instead of 12 days for a year of
   empty blocks.
 - **A fair on-chain exchange:** all trades of a token in a block get the same
   price, so miners gain nothing by reordering them.
-- **Tested by attack:** more than 350 weaknesses found and fixed, each with a test
+- **Tested by attack:** more than 400 weaknesses found and fixed, each with a test
   that carries out the attack.
 
 [The hard parts](#the-hard-parts) explains how these work.
@@ -96,7 +96,7 @@ cryptography.
 
 | Feature | In short |
 | --- | --- |
-| **Payments** | Send coins to up to 32 people with one signature. |
+| **Payments** | Send coins to up to 32 people with one signature (at most 4 of them new to the network). |
 | **Tokens** | Create your own token with a fixed supply. |
 | **Exchange** | Trade coins for tokens, and back. All trades of a token in the same block get the same price. |
 | **Escrow and swaps** | Lock funds that the other person claims with a secret, or that return to you after a deadline. This also allows swaps between two networks. |
@@ -174,6 +174,8 @@ only the block headers and a short proof.
 
 - **Which chain wins:** the one with the most total mining work. Payments from blocks
   that lose go back to waiting.
+- **Mining** needs 2 MB of memory for every try, which takes away most of a
+  graphics card's advantage over an ordinary computer.
 - **Difficulty** is adjusted at every block, based on how long the last 17 took. Each
   change is limited, so luck or false times cannot move it far.
 - **Block times** may be at most 2 minutes ahead of a node's clock.
@@ -263,7 +265,7 @@ and how long a new node takes to join.
 | --- | --- | --- |
 | **Disk:** full blocks add up to about 3 TB a year. | The block header stores the hash of the signatures separately from the transactions, so a node can delete old signatures and the chain still checks out. | About 63 GB a year |
 | **Network:** nodes sent every block in full to every neighbor. Five nodes used 799 MB to share 9.4 MB of blocks. | A node sends the header and a list of transactions. The receiver asks only for the ones it does not have. | Full blocks now get through on slow, unreliable connections |
-| **Joining:** a new node fetched and checked one block at a time. | Blocks are fetched in batches, and each signature check takes 0.25 ms instead of 12 ms. | A year of empty blocks takes 4 hours instead of 12 days |
+| **Joining:** a new node fetched and checked one block at a time. | Blocks are fetched in batches, and each signature check takes 0.25 ms instead of 12 ms. | A year of empty blocks takes about 5 hours instead of 12 days, 50 minutes of it to check the mining |
 
 An [experimental mode](docs/guide.md#experimental-one-proof-per-block), off by default,
 replaces up to 512 signatures with one proof. That cuts a payment to about 600 bytes,
@@ -312,7 +314,7 @@ decision, and it is tested against 3,648 combinations of conditions.
 
 A wallet that reads only block headers normally trusts the chain with the most
 work. On a small network that is not safe: at the default difficulty, one laptop
-made a valid seven-block chain in 9 seconds. So the wallet will not send money
+makes a valid seven-block chain in under a minute. So the wallet will not send money
 unless the chain comes from your own node, or two nodes on different computers
 agree on it.
 
@@ -325,7 +327,7 @@ with 200,000 accounts. The tree recalculates only the parts that changed, which 
 
 ## How it is tested
 
-- **853 automated tests** cover forged signatures, double spends, lying nodes, crashes
+- **1,065 automated tests** cover forged signatures, double spends, lying nodes, crashes
   and damaged files. NIST's official test cases for checking signatures also pass.
 - **More than 20 rounds of attack reviews** were done by AI agents, not by human
   security experts. A weakness counts as fixed only when a test carries out the attack
@@ -359,6 +361,7 @@ Every known weakness, fixed or not, is listed in the [gaps log](docs/gaps.md).
 ## Find your way around
 
 - [`hashchain/`](hashchain): the program
+- [`checker/`](checker): a second, separate program that checks a whole chain by the same rules
 - [`tests/`](tests) and [`bench/`](bench): tests and measurements
 - [`docs/`](docs): the [full guide](docs/guide.md), [gaps log](docs/gaps.md) and design notes
 - [`vendor/`](vendor): NIST's test cases

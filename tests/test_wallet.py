@@ -25,7 +25,7 @@ from tests.helpers import fresh_wallet, key
 
 MINER = bytes([7]) * 32
 PARAMS = cli.cli_params("wallet-test", 4, 10)
-BASE = ["--network", "wallet-test", "--bits", "4"]
+BASE = ["--network", "wallet-test", "--bits", "4", "--memory", "0"]
 
 
 def run(*argv, base=BASE, trust=True):
@@ -136,7 +136,7 @@ class WalletTests(unittest.TestCase):
 
     SECRET = bytes(range(32))
 
-    def lock(self, blocks, amount=5000):
+    def lock(self, blocks, amount=50_000):
         out, stop = self.cmd("lock", self.alice.file, cli.format_address(self.bob.addr), amount,
                              "--hash", hashlib.sha256(self.SECRET).hexdigest(), "--blocks", blocks)
         self.assertIsNone(stop, out)
@@ -187,7 +187,32 @@ class WalletTests(unittest.TestCase):
         self.mine()
         paid, count = self.node.chain.account(self.bob.addr)
         self.assertEqual(count, 1)
-        self.assertAlmostEqual(1_000_000 - paid, 1_000_000 / 256, delta=20)
+        self.assertAlmostEqual(1_000_000 - paid, 1_000_000 / 256 + PARAMS.entry_cost, delta=100)
+
+    def test_the_least_that_is_locked_for_somebody_new_can_be_claimed(self):
+        """An account costs what any entry does, and the claim's own fee must
+        come out of the escrow too. The chain alone would take 11,000, which
+        only a claim without a fee could ever get."""
+        to = cli.format_address(self.bob.addr)
+        out, stop = self.cmd("lock", self.alice.file, to, 30_999, "--hash", "ab" * 32, "--blocks", 40)
+        self.assertIn("must hold at least 31000 coin", stop)
+        self.assertEqual(self.posts, [])
+        escrow = self.lock(40, amount=31_000)
+        out, stop = self.claim(escrow)
+        self.assertIsNone(stop, out)
+        self.mine()
+        self.assertGreaterEqual(self.node.chain.account(self.bob.addr)[0], 1000)
+        self.lock(40, amount=100)                   # there is an account now: any amount will do
+
+    def test_a_payment_to_somebody_new_says_what_that_costs(self):
+        before = self.node.chain.account(self.alice.addr)[0]
+        out, stop = self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), 5000, "--fee", 1000, "--allow-high-fee")
+        self.assertIsNone(stop, out)
+        self.assertIn("costs 10000 coin more, once", out)
+        self.mine()
+        self.assertEqual(before - self.node.chain.account(self.alice.addr)[0], 5000 + 1000 + 10_000)
+        out, stop = self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), 5000, "--fee", 1000, "--allow-high-fee")
+        self.assertNotIn("costs", out)
 
     def test_a_claim_offers_as_much_by_size_whatever_the_key(self):
         """Tenth review, F4. Miners rank by fee per byte, the wallet paid by
@@ -680,7 +705,7 @@ class FirstContact(unittest.TestCase):
         bob, alice = self.bob.file, self.alice.file
         to = cli.format_address(self.bob.addr)
         commands = [("claim", bob, self.escrow.hex(), self.SECRET.hex()), ("send", alice, to, 5000),
-                    ("lock", alice, to, 5000, "--hash", "ab" * 32, "--blocks", 50),
+                    ("lock", alice, to, 50_000, "--hash", "ab" * 32, "--blocks", 50),
                     ("issue", alice, "gold", 5)]
         for command in commands:
             out, stop = run(*command, *self.nodes(2), trust=False)
@@ -780,7 +805,7 @@ class SwapTool(unittest.TestCase):
     `swap-respond` sets it from the other escrow, read by proof."""
 
     OTHER = cli.cli_params("wallet-test-b", 4, 10)
-    BASE_B = ["--network", "wallet-test-b", "--bits", "4"]
+    BASE_B = ["--network", "wallet-test-b", "--bits", "4", "--memory", "0"]
     SECRET = bytes(range(32))
 
     def setUp(self):
@@ -805,8 +830,8 @@ class SwapTool(unittest.TestCase):
 
     def respond(self, escrow, *extra, trust_theirs=True):
         """Bob, on network B, answers Alice's escrow on network A."""
-        return run("swap-respond", self.bob.file, "7000", "--their-escrow", escrow,
-                   "--their-node", self.url_a, "--their-network", "wallet-test", "--their-bits", "4",
+        return run("swap-respond", self.bob.file, "70000", "--their-escrow", escrow,
+                   "--their-node", self.url_a, "--their-network", "wallet-test", "--their-bits", "4", "--their-memory", "0",
                    "--node", self.url_b, "--yes", *extra,
                    *(["--trust-their-node", self.url_a] if trust_theirs else []), base=self.BASE_B)
 
@@ -817,7 +842,7 @@ class SwapTool(unittest.TestCase):
         mine_on(self.b)
         mine_id = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
         asset, amount, sender, recipient, hashlock, deadline = self.b.chain.escrow(bytes.fromhex(mine_id))
-        self.assertEqual((amount, sender, recipient), (7000, self.bob.addr, self.alice.addr))
+        self.assertEqual((amount, sender, recipient), (70_000, self.bob.addr, self.alice.addr))
         self.assertEqual(hashlock, hashlib.sha256(self.SECRET).digest())
         their_left = self.a.chain.escrow(bytes.fromhex(escrow))[5] - self.a.chain.height
         self.assertLessEqual(deadline - (self.b.chain.height - 1), their_left // 2)
@@ -833,8 +858,8 @@ class SwapTool(unittest.TestCase):
         self.assertIsNone(stop, out)
         mine_on(self.a)
         size = 7_988 + 26                   # a claim is a little larger than the smallest payment
-        for chain, who, amount in ((self.a, self.bob, 500_000), (self.b, self.alice, 7000)):
-            fee = amount - chain.chain.account(who.addr)[0]
+        for chain, who, amount in ((self.a, self.bob, 500_000), (self.b, self.alice, 70_000)):
+            fee = amount - chain.chain.account(who.addr)[0] - PARAMS.entry_cost     # (each opened an account)
             self.assertGreaterEqual(fee, amount / 256)
             self.assertLessEqual(fee, wallet.claim_fee(amount, ZERO_HASH, 0, size, 0) + 1)
 
@@ -874,7 +899,7 @@ class SwapTool(unittest.TestCase):
         self.assertGreaterEqual(ours[5] - self.b.chain.height + 1, cli.SWAP_MIN_BLOCKS)
 
     def test_the_reward_lasts_for_years(self):
-        for spacing in (1, 10, 600):
+        for spacing in (2, 10, 600):
             p = cli.cli_params("x", 20, spacing)
             years = p.halving_interval * spacing / 31_557_600
             self.assertAlmostEqual(years, 4, places=2)
@@ -1249,7 +1274,7 @@ class Sending(unittest.TestCase):
         """Tenth review, 10. The escrow id was shown only on success, and a
         bump changed it without a word: coins locked, and no id to take
         them back with."""
-        lock = ("lock", self.alice.file, cli.format_address(self.bob.addr), 5000, "--hash", "ab" * 32,
+        lock = ("lock", self.alice.file, cli.format_address(self.bob.addr), 50_000, "--hash", "ab" * 32,
                 "--blocks", 50, "--node", self.url_a)
         real = self.a.handle_post
 
@@ -1800,7 +1825,7 @@ class Sending(unittest.TestCase):
         """Found by a random world, seed 35: after its deadline no block can
         take a lock, but the wallet waited behind it until its last block,
         120 on. Nothing else could be sent."""
-        out, stop = run("lock", self.alice.file, cli.format_address(self.bob.addr), 5000, "--hash",
+        out, stop = run("lock", self.alice.file, cli.format_address(self.bob.addr), 50_000, "--hash",
                         "ab" * 32, "--blocks", 14, "--node", self.url_a)
         self.assertIsNone(stop, out)
         self.assertEqual(self.a.pool.payments()[0].expires, self.a.chain.height + 13)
@@ -1824,7 +1849,7 @@ class Sending(unittest.TestCase):
         """Eleventh review, 4. Its deadline is counted from the newest
         block, so a block later it was "another payment": three escrows
         behind one hash, all opened by one secret."""
-        lock = ("lock", self.alice.file, cli.format_address(self.bob.addr), 5000, "--hash", "ab" * 32,
+        lock = ("lock", self.alice.file, cli.format_address(self.bob.addr), 50_000, "--hash", "ab" * 32,
                 "--blocks", 50, "--node", self.url_a)
         self.assertIsNone(run(*lock)[1])
         self.give(self.block(self.a))

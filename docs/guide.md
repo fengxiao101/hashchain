@@ -16,16 +16,16 @@ It has not been reviewed by anyone else.
 | --- | --- | --- |
 | Signatures | SLH-DSA-SHA2-128s (FIPS 205), by OpenSSL 3.5+ (its program signs; its library, if there is one, checks) | Standardized, stateless, rests only on SHA-256. No cryptography is implemented in the chain's code. |
 | Addresses | Hash of the public key | The key stays hidden until its first spend. |
-| Blocks | SHA-256 proof-of-work; the chain with the most total work wins | Keeps the single assumption. |
+| Blocks | Proof of work: one scrypt with 2 MB for each try (`--memory`); the chain with the most total work wins | Keeps the single assumption: names and links of blocks are SHA-256 either way. |
 | Difficulty | Adjusts every block from the last 17, damped and clamped (the shape of Zcash's rule) | Blocks settle near the chosen spacing whatever the computing power. |
 | Supply | Reward halves every four years | Total coins are capped. |
 | Payments that end | Every payment names the last block it may be in (120 blocks ahead by default) | After that it is dead, and the wallet knows it is, so an unclear answer from a node can never turn into paying twice. |
 | Fees | At least 100 units per 1,000 bytes; miners fill blocks by what whole queues pay | The wallet asks nodes what the next block costs and never pays more than 20 times the least on their word. |
 | Ledger | Accounts with a balance and a counter (nonce) | The counter stops a payment being replayed. |
-| Payments | One signature can pay up to 32 recipients | A batch costs about 290 bytes per payment instead of 7,900. |
+| Payments | One signature can pay up to 32 recipients, of whom 4 may be new. Of a token, 4 | A batch costs about 290 bytes per payment instead of 7,900. |
 | Signatures in blocks | Committed under a separate root from the transaction bodies | A later upgrade can replace all signatures in a block with one proof without changing transaction ids. See [stage4-plan.md](stage4-plan.md). |
 | Balance proofs | Each header commits to every balance, token and escrow in one sparse Merkle tree | A wallet holding only headers can check any of them, present or absent, without trusting a node. Changing one entry re-hashes about 20 nodes instead of the whole state, so a block costs the same at 10 thousand accounts as at 200 thousand (`bench/state_scale.py`). |
-| Storage cost | Each new token, token balance or escrow burns 10,000 units; a new coin account must receive at least 1,000 | Filling every node's state costs real coin, and a miner cannot do it for free either. |
+| Storage cost | Each new account, token, token balance or escrow burns 10,000 units; a new account must receive at least 1,000 | Filling every node's state costs real coin, and a miner cannot do it for free either. |
 | Blocks on disk | An append-only file with a marker before each block; only an index stays in memory | A crash mid-write is trimmed on restart, damage costs one block instead of everything after it, and nothing is ever deleted for failing a check. |
 | Restart | Each stored block carries a seal under a key only this node holds; on start every rule is re-applied except signatures already verified. `--full-check` verifies everything, and leaves out what has no signatures left | Start-up no longer slows as the chain grows (0.34 s against 3.3 s in `bench/restart_time.py`), and a block file from elsewhere still gets the full check. |
 | Key files | Encrypted by OpenSSL under a passphrase (AES-256, key stretched by a million rounds of PBKDF2-HMAC-SHA512) | A copy of the file alone does not give away the coins. |
@@ -130,6 +130,18 @@ leave a payment out or make one up. It says so when a block was not to be
 had, and marks what is less than 6 blocks deep. Hand over goods only for what
 is deep enough for its worth.
 
+### Look at the chain in a browser
+
+```text
+python3 -m hashchain explore --node http://127.0.0.1:8001
+```
+
+Then open http://127.0.0.1:8600/ on the same machine: the latest blocks, and
+a field to look up a block, address, token, escrow or payment. What it shows is
+checked like everything else here, and each page says at the top whose word it
+rests on. It can only look: it holds no keys and sends nothing. Other machines
+and other web sites get no answer from it.
+
 ### Tokens and escrow
 
 Issue a token (the whole supply goes to you), then pay with it:
@@ -164,14 +176,17 @@ python3 -m hashchain claim bob.pem ESCROW_ID SECRET
 `escrow ESCROW_ID` shows an escrow, and `verify-balance ADDRESS --token
 TOKEN_ID` a token balance, both checked by proof. `refund KEY ESCROW_ID`
 returns an expired escrow. The deadline is at least 12 blocks away. A payment that opens a new coin account must be
-at least 1,000 units.
+at least 1,000 units, and to open it burns 10,000 of yours, once. One payment can
+open four. What is locked for somebody who has no account yet must be at least
+31,000: their claim opens the account, and its fee, which may have to be raised, comes
+out of the escrow too.
 
 What the wallet refuses to do, because each has lost people money on other
 chains:
 
 - **Pay a mistyped address.** Every address carries a check.
 - **Believe a chain because it adds up.** Seven blocks at the default
-  difficulty take a laptop nine seconds, so "the proof matches the chain"
+  difficulty take a laptop less than a minute, so "the proof matches the chain"
   says little. The wallet signs, locks and reveals only on a chain that
   your own node shows (`--trust-node URL`, remembered), or that two nodes
   on different hosts agree on (`--node` twice). Otherwise it can look, and
@@ -320,7 +335,7 @@ been changed on the way. **Then watch:** run the `find-secret` command it
 prints, and leave it running. When they claim yours, claim theirs at once.
 
 ```bash
-python3 -m hashchain --network mine multisig-swap POLICY swap.json 7000 --claim-key bob.pem --their-escrow ESCROW_ID --trust-their-node http://127.0.0.1:8001 --their-network theirs
+python3 -m hashchain --network mine multisig-swap POLICY swap.json 70000 --claim-key bob.pem --their-escrow ESCROW_ID --trust-their-node http://127.0.0.1:8001 --their-network theirs
 ```
 
 That machine cannot know that time has passed. When its record of signed
@@ -339,7 +354,7 @@ the other network must be your own, or be two run by different people
 (`--their-node` twice): one named by the other party can make up the escrow.
 
 ```bash
-python3 -m hashchain --network mine swap-respond bob.pem 7000 --their-escrow ESCROW_ID --trust-their-node http://127.0.0.1:8001 --their-network theirs
+python3 -m hashchain --network mine swap-respond bob.pem 70000 --their-escrow ESCROW_ID --trust-their-node http://127.0.0.1:8001 --their-network theirs
 ```
 
 When they claim yours, `find-secret` reads the secret from the block, and
@@ -356,9 +371,26 @@ By default a node talks only to the peers named with `--peer`. With
 tells others where to reach it; `--allow-private-peers` is needed for a
 test network on one machine.
 
-Choose your own `--network` name. Two groups that both use the default name
-and settings are on the same chain, and a payment signed on one is valid on
-the other.
+### A network with other people
+
+Make a name for it first, and give that name to every node and wallet:
+
+```bash
+python3 -m hashchain network-new shop
+```
+
+It prints something like `shop-5f0c1d9a77e2b346`. The random end matters. A chain
+begins at its name, so for a name that can be guessed anybody can mine a chain **in
+advance**, for days, and show it when yours is an hour old. It has more work, so every
+node goes over to it, and the payments made until then are undone. Five minutes of one
+computer were enough against a chain of nine blocks. A node that others can reach says
+so if its name has no such end.
+
+A young chain is still a weak one: whoever has more computers than all of you can
+undo it from the start. In the first days wait for more blocks than 6.
+
+Two groups that use the same name and settings are on the same chain, and a payment
+signed on one is valid on the other.
 
 **Swapping across two networks.** Each party locks for the other behind the
 same hash. The one who knows the secret claims first, which reveals it on
@@ -371,6 +403,60 @@ Blocks aim for ten seconds apart. `--bits` (starting difficulty) and
 `--spacing` (seconds between blocks) go before the command name and must be
 the same on every node and wallet; different values make a different
 network.
+
+### Your node on another machine
+
+The wallet believes your own node. If that is on another machine, whoever is on the
+line between can speak in its place: show another chain, or hide what was undone. So
+let the node prove itself. Make a file that it shares with your wallet, one for each node:
+
+```
+python3 -m hashchain node-secret line.secret
+python3 -m hashchain node --data data1 --host 0.0.0.0 --answer-secret line.secret
+```
+
+Bring a copy to the wallet's machine by a safe way (a USB stick, `scp`), and say once:
+
+```
+python3 -m hashchain status --trust-node http://192.168.1.20:8001 --node-secret line.secret
+```
+
+From then on every answer of that node, errors too, must carry an HMAC-SHA256 over the
+question, a number drawn for it, and the answer. One without it counts as no answer.
+`--forget-node` ends that. For a swap, do the same once with `--network` and the other
+settings of theirs. What this does not do: hide which addresses you ask about, or keep
+the line from being cut.
+
+### What the work of a block is
+
+Plain SHA-256 is what graphics cards do best: one of them makes as many tries
+as ten thousand of these nodes, and who has most of the tries decides what the
+chain is. So each try here is one scrypt (RFC 7914) that needs 2 MB, some 250
+a second on each processor core. `--memory MB` sets another size, and `--memory 0`
+is plain SHA-256: for tests on one machine, not for a network that others can
+reach. It is part of what a network is: everybody gives the same, before the
+command, and it cannot be changed later. (`--mining-threads` says on how many
+cores a node mines; half of them if it does not.)
+
+What it costs everybody: 4 ms for each header, once, so 50 minutes on eight
+cores for a year of them when a node starts from nothing. A wallet that has your own node
+(`--trust-node`) checks that work for its newest 2,000 blocks and for 500 others drawn by lot if more than
+10,000 are new to it, for it goes by that node's chain in any case. (If that node is away
+later, the wallet checks all of it before it goes by what others show.) One without does all of it, says how far it is,
+and can be stopped and started again. In a swap, name another size of theirs with
+`--their-memory`. Apple's own Python has no scrypt; use another one.
+
+### Let another program judge the chain
+
+`checker/` shares no line with the node. It fetches every block, has OpenSSL
+check every signature, and applies the rules as [spec.md](spec.md) puts them:
+
+```
+python3 -m checker.from_node http://127.0.0.1:8001 --network mine
+```
+
+It keeps every balance after every block, so it is for chains of some thousands
+of blocks, and the node must have kept all signatures.
 
 ### When the disk fills up
 
@@ -400,6 +486,24 @@ proofs are as before, and nothing about the rules changes. What to know:
   is lost, or the folder is copied without it, they are not believed, and the
   chain is fetched again. Do not copy it from somebody else's machine.
 - Stop the node before you copy its folder: files come and go in it.
+
+### If you ran an earlier version
+
+The rules for blocks changed with stages 21 to 25 (December 28, 2026): mining needs
+memory, and one payment can open at most four accounts. Software with other rules
+makes another network, so:
+
+- **Coins do not carry over.** Those of the old network exist only there, for the
+  version that made them.
+- A folder of the old version is refused and left as it was. Give `--data` another.
+- **Every node of a network must be upgraded.** An old one and a new one that name each
+  other exchange nothing, and each goes on alone. The new one says so within seconds;
+  the old one never does.
+- Keys and addresses stay the same. Nothing signed for one network counts on another.
+
+A node that names neighbours with `--peer` and follows none of them prints a WARNING
+and shows `"alone": true` in `/status`. Commands that speak of payments or balances then
+say it too: what such a node shows as mined can be undone when it finds the others.
 
 ### When the rules have to change
 
@@ -510,7 +614,7 @@ Other limits of the experiment:
 python3 -m unittest discover -s tests -t .
 ```
 
-853 tests, about twenty minutes; 35 of them cover the experimental network and
+1065 tests, about twenty minutes; 35 of them cover the experimental network and
 are skipped unless run with `.venv/bin/python`. They play the attacker:
 
 - **Signatures:** forged, truncated and swapped signatures; and OpenSSL is
@@ -595,6 +699,19 @@ are skipped unless run with `.venv/bin/python`. They play the attacker:
 - **What the sixteenth review found (`test_sixteenth_review.py`):** a secret
   called public that nobody had seen, a slow clock that hides blocks, a slip
   in a fee, a peer that does not know us.
+- **What stays for ever (`test_room.py`):** a block full of payments to nobody,
+  as it was and as it is; nobody but the sender can end what may be paid.
+- **Two judges (`test_two_judges.py`):** the rules are written down in
+  [spec.md](spec.md), and `checker/` was made from that text by somebody (an AI
+  model, as was the program) who had not seen the program. Both are asked
+  about the same thousands of random blocks, most of them at the very edge of a
+  rule, and must agree. `bench/two_judges.py` goes on for as long as you like.
+- **Payments that were undone (`test_undone.py`):** the same coin paid twice by
+  a longer chain, at once or later, coin taken away from under a customer, a
+  payment out of time; and an ordinary race, which says nothing.
+- **Work that needs memory (`test_effort.py`):** each header costs once, junk
+  costs no more than its first header and never holds the lock, a restart does
+  none of it again, and a machine without the memory blames nobody.
 - **Old signatures let go (`test_forget.py`):** the same chain after it, after a
   crash at each step, with files cut short, changed or put back, while others
   read, and after a deep fork; and nobody else believes such a block.
@@ -652,7 +769,8 @@ The full list, with what has been fixed and how each fix is tested, is in
   [stage4-plan.md](stage4-plan.md); one option is built as an
   experiment (above).
 - **Whoever has most of the computing power controls history.** True of
-  every proof-of-work chain; this one has almost none behind it.
+  every proof-of-work chain; this one has almost none behind it. Without
+  that memory (`--memory 0`) one graphics card is enough for that.
 - **A wallet does not check the signatures inside blocks,** and a chain to
   show it is cheap to make. It relies on your own node, or on two nodes
   that do not work together. If you name two run by the same person, you
@@ -660,6 +778,9 @@ The full list, with what has been fixed and how each fix is tested, is in
 - **Recent blocks can be undone** by a miner with a large share of the
   power: at 30%, two confirmations fail in about one try in three, six in
   one in eight. Prices are in [gaps.md](gaps.md) (O1).
+  A node names payments that were undone and replaced (`history_error` and
+  `undone` in `/status`, and in its terminal), after the fact. Whether a
+  certain one is among them, it says at `/undone/ID`.
 - **The wallet cannot know what a token is worth,** so it cannot tell how
   much a token claim should pay. It names the price of keeping one out.
 - **A block may be dated at most twelve block intervals ahead** (two
@@ -711,12 +832,15 @@ The full list, with what has been fixed and how each fix is tested, is in
 ## Layout
 
 ```
+checker/                a second judge of blocks, written from docs/spec.md alone
 hashchain/encoding.py   byte encodings, labelled hashing, Merkle trees and proofs
 hashchain/sig.py        SLH-DSA through OpenSSL
+hashchain/effort.py     the work behind a block, with memory or without
 hashchain/library.py    OpenSSL called as a library, to check signatures faster
 hashchain/exchange.py   what a block of trades with one pool comes to: the arithmetic alone
 hashchain/paper.py      a key as lines to write down, and back
 hashchain/history.py    who paid an address, out of checked blocks
+hashchain/explore.py    pages about the chain, for a browser on this machine
 hashchain/index.py      what is kept in memory for every block, in little room
 hashchain/state.py      the state tree: entries, root, proofs of presence and absence
 hashchain/store.py      blocks on disk, crash and damage recovery
@@ -731,6 +855,7 @@ hashchain/witness.py    replaced signatures kept on disk (experimental network)
 hashchain/peers.py      which peers a node knows and talks to, and the limits on strangers' claims
 hashchain/node.py       brings these together: sync, mining, relay
 bench/forget.py         measures the room saved by --keep-signatures
+bench/two_judges.py     asks the program and checker/ about the same random blocks
 bench/join.py           measures how long a new node takes to catch up
 bench/full_block.py     measures a full block with signatures and with one proof
 bench/state_scale.py    measures block cost against the number of accounts
@@ -752,6 +877,13 @@ docs/stage14-plan.md    live swaps, the fifteenth and sixteenth reviews, what co
 docs/stage15-plan.md    one place that decides about secrets, and what comes next
 docs/stage16-plan.md    the exchange: attacks on others like it, and the rules here
 docs/stage17-plan.md    rules that can change without a new chain, and what comes next
+docs/spec.md            the rules, down to the byte
+docs/stage26-plan.md    your own node proves that it is the one
+docs/stage25-plan.md    the safe setting is the one you get
+docs/stage24-plan.md    the state in a third of the memory; the chain in a browser
+docs/stage23-plan.md    what a block may leave behind in every node for ever
+docs/stage22-plan.md    a node that says when history changes; rules on paper, and a second judge
+docs/stage21-plan.md    work that a graphics card does not do ten thousand times faster
 docs/stage20-plan.md    joining in hours, not weeks
 docs/stage19-plan.md    room for years: letting go of old signatures
 docs/stage18-plan.md    bad lines: send peers only what they lack; and liars with a limit

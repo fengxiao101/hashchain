@@ -410,6 +410,13 @@ class MultiSigWallet(unittest.TestCase):
                 return stop
         return None
 
+    def test_a_lock_that_nobody_new_could_claim_is_no_draft(self):
+        """All its owners signed, and only then did a node refuse it."""
+        out, stop = run("multisig-lock", self.policy, self.draft, self.dave, 30_999, "--hash", "ab" * 32,
+                        "--blocks", 40, "--node", self.url)
+        self.assertIn("must hold at least 31000 coin", stop)
+        self.assertFalse(os.path.exists(self.draft))
+
     def test_a_payment_with_no_clear_answer_is_not_drafted_anew(self):
         """The attack: a node takes the payment and answers nothing. The
         owners draft it again; it gets the next number, and both are paid."""
@@ -835,7 +842,7 @@ class MultiSigWallet(unittest.TestCase):
         run("multisig-draft", self.policy, self.draft, self.dave, 7000, "--node", self.url)
         from unittest import mock
         import sys
-        other = ["hashchain", "--network", "other", "--bits", "4",
+        other = ["hashchain", "--network", "other", "--bits", "4", "--memory", "0",
                  "multisig-sign", self.keys[0].file, self.draft, "--yes"]
         with mock.patch.object(sys, "argv", other):
             with self.assertRaisesRegex(SystemExit, "different network"):

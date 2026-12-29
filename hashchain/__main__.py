@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -11,10 +12,12 @@ import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
 from math import isqrt
+from urllib.parse import urlsplit
 
-from . import exchange, files, history, paper, sig, wallet
+from . import effort, exchange, files, history, paper, sig, wallet
 from .chain import (CLAIM, DEPOSIT, ISSUE, LOCK, MULTI_SUITE, ORDER, REFUND, TRADES, TRANSFER, WITHDRAW, ZERO_HASH, Block, Invalid,
                     Params, Tx, address, encode_multi_sig, encode_policy, escrow_key, parse_policy,
                     pool_key, share_key, token_balance_key, trade_outcome, tx_root, verify_tx)
@@ -27,7 +30,8 @@ from .wallet import safe as _safe
 
 SUITE_NAMES = {"128s": 1, "192s": 2, "256s": 3, "lean": 4}
 MIN_NEW_ACCOUNT = 1000      # on the command line's networks, a new account must receive this much
-ENTRY_COST = 10_000         # and each new token, token balance or escrow burns this much
+MAX_NEW = 4                 # one payment may open so many
+ENTRY_COST = 10_000         # and each new account, token, token balance or escrow burns this much
 POOR_PRICE = 5              # percent worse than the pool's price: not traded without being asked for
 MOVED = 3                   # percent that a pool's price may have moved of late, before the user is asked
 LOOK_BACK = (1, 6, 15, 30, 60)     # blocks ago, at which it is compared
@@ -83,6 +87,12 @@ def _percent(text: str) -> float:
     return float(text)
 
 
+def _network_name(text: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", text) or text.startswith("-"):
+        raise argparse.ArgumentTypeError("letters, digits, dots and dashes, at most 40")
+    return text
+
+
 def _count(least: int, most: int):
     """An argument that is a plain number within sensible limits."""
     def parse(text: str) -> int:
@@ -101,19 +111,29 @@ def _fee(text: str) -> int:
     return int(text)
 
 
-def cli_params(network: str, bits: int, spacing: int, aggregate: bool = False) -> Params:
+MEMORY = 2                  # MB for each try at a block, unless the network says otherwise
+
+
+def cli_params(network: str, bits: int, spacing: int, aggregate: bool = False, memory: int = 0) -> Params:
     extra = {"aggregation": True, "max_txs": 512} if aggregate else {}
     # The reward halves every four years, whatever the spacing. (The plain
     # default, a number of blocks taken from a chain with ten-minute blocks,
     # would halve it every 24 days here and end it within two years.)
-    return Params(name=network, difficulty_bits=bits, block_seconds=spacing,
+    if bits is None:                    # a try that needs memory takes milliseconds
+        bits = 12 if memory else 20
+    return Params(name=network, difficulty_bits=bits, block_seconds=spacing, memory_mb=memory,
                   halving_interval=max(1, 4 * 31_557_600 // spacing),
-                  min_new_account=MIN_NEW_ACCOUNT, entry_cost=ENTRY_COST,
+                  min_new_account=MIN_NEW_ACCOUNT, entry_cost=ENTRY_COST, max_new=MAX_NEW,
                   genesis_time=GENESIS_TIME, **extra)
 
 
+def _their_params(args) -> Params:
+    """The other network of a swap."""
+    return cli_params(args.their_network, args.their_bits, args.their_spacing, memory=args.their_memory)
+
+
 def _params(args) -> Params:
-    return cli_params(args.network, args.bits, args.spacing, args.aggregate)
+    return cli_params(args.network, args.bits, args.spacing, args.aggregate, args.memory)
 
 
 def _ask(prompt: str) -> str:
@@ -139,12 +159,33 @@ def _nodes(args) -> Nodes:
     return Nodes(own + (args.node or ([] if own else ["http://127.0.0.1:8001"])), own)
 
 
+OPEN_LINE = ("NOTE: {} is on another machine, and what it says will be believed. Whoever is on the line between can change "
+             "that. Make a file with 'node-secret FILE', start the node with --answer-secret FILE, bring a copy here by a "
+             "safe way, and say --node-secret FILE once with --trust-node")
+
+
+def _remember(params: Params, own: list) -> None:
+    """These are the user's from now on. The first time: whether anybody
+    could speak in their place."""
+    known, proven = wallet.own_nodes(params), wallet.node_secrets()
+    wallet.remember_own_nodes(params, own)
+    for url in own:
+        if url not in known and url not in proven and not wallet.is_here(url):
+            print(OPEN_LINE.format(url), flush=True)
+
+
 def _own(args) -> list:
     params, named = _params(args), [wallet.same_url(u) for u in args.trust_node or ()]
     if args.forget_node:
-        wallet.forget_own_nodes(params, [wallet.same_url(u) for u in args.forget_node])
+        gone = [wallet.same_url(u) for u in args.forget_node]
+        wallet.forget_own_nodes(params, gone)
+        wallet.remember_secrets(gone, None)
+    if args.node_secret and len(named) != 1:
+        raise Stop("error: --node-secret goes with one --trust-node: the node that was started with that file")
+    if args.node_secret:
+        wallet.remember_secrets(named, wallet.read_secret(args.node_secret))
     if named:
-        wallet.remember_own_nodes(params, named)
+        _remember(params, named)
     known = wallet.own_nodes(params)
     return known + [u for u in named if u not in known]     # (if they could not be written down)
 
@@ -153,8 +194,8 @@ def _view(args):
     """A function giving the chain to go by, brought up to date."""
     params, nodes, own = _params(args), _nodes(args), _own(args)
 
-    def view(client=None, deadline=None):
-        return open_view(params, nodes, own, args.allow_stale, client, deadline)
+    def view(client=None, deadline=None, say=print):
+        return open_view(params, nodes, own, args.allow_stale, client, deadline, say)
     return view
 
 
@@ -172,6 +213,7 @@ def _sender(args) -> Sender:
 
 def _await(args, entry: Entry, known: set, view=None):
     """Returns the height it was mined at, or None if nobody waited."""
+    wallet.note_if_alone(_own(args))
     if (args.wait or 0) <= 0:
         print("accepted by the node, NOT yet mined; add --wait SECONDS to watch for the block")
         return
@@ -334,7 +376,7 @@ def cmd_verify_balance(args):
           f"block is {client.age} seconds old")
     print(f"this rests on {_how_sure(client)}")
     print(result if client.vouched else result.replace("\n", MARK + "\n", 1) + (MARK if "\n" not in result else ""))
-    _not_outdated(client)
+    _not_outdated(client, args)
 
 
 SHALLOW = 6                 # blocks: anything less deep may still be undone (see docs/guide.md, "Known limits")
@@ -395,18 +437,37 @@ def cmd_history(args):
     if missing:
         raise Stop(f"NOT WHOLE: no node showed block {history.ranges(missing)} in time. What is in there is not known. "
                    f"Ask again, name another --node, or give it longer with --time")
-    _go_by(client)
+    _go_by(client, args)
 
 
-def _not_outdated(client) -> None:
+def cmd_explore(args):
+    """Pages about the chain, for a browser on this machine."""
+    from . import explore
+    explorer = explore.Explorer(_params(args), _nodes(args), _view(args), _how_sure,
+                                lambda client: OUTDATED.format(client.newer) if client.newer else None)
+    try:
+        server = explore.serve(explorer, args.port)
+    except OSError as error:
+        raise Stop(f"error: cannot use port {args.port}: {error.strerror}. Name another with --port") from None
+    print(f"open http://127.0.0.1:{server.server_port}/ in a browser on this machine. Ctrl-C ends it.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def _not_outdated(client, args) -> None:
     """End in an error if what was printed is not to be gone by: a program
     that reads it looks at that, and not at a warning far above."""
     if client.newer:
         raise Stop(f"do not go by this: {OUTDATED.format(client.newer)}")
+    wallet.note_if_alone(_own(args))
 
 
-def _go_by(client) -> None:
-    _not_outdated(client)
+def _go_by(client, args) -> None:
+    _not_outdated(client, args)
     if not client.vouched:
         raise Stop(f"do not go by this: {wallet.FIRST_LOOK}")
 
@@ -505,7 +566,7 @@ def cmd_pool(args):
             print(f"held by that address: {shares}, worth {shares * pool.coin // pool.shares} coin and "
                   f"{shares * pool.tokens // pool.shares} of the token")
     print("this holds by proof, in", _how_sure(client))
-    _not_outdated(client)
+    _not_outdated(client, args)
 
 
 def _trader(args) -> bytes:
@@ -667,15 +728,15 @@ def _traded(args, entry, known) -> None:
 
 def cmd_pending(args):
     """What this key has sent that may still be mined."""
-    _show_pending(_sender(args))
+    _show_pending(_sender(args), args)
 
 
 def cmd_multisig_pending(args):
     """What this wallet drafted, signed or sent from a shared account."""
-    _show_pending(Shared(_policy(args.policy), _params(args), _nodes(args), _view(args)))
+    _show_pending(Shared(_policy(args.policy), _params(args), _nodes(args), _view(args)), args)
 
 
-def _show_pending(account) -> None:
+def _show_pending(account, args) -> None:
     entries, client = account.waiting()
     if not client.vouched:
         print(f"what is finished cannot be told from this chain. {wallet.FIRST_LOOK}")
@@ -701,7 +762,7 @@ def _show_pending(account) -> None:
         print(f"{notes[e.state]}number {tx.nonce}: {wallet.describe(tx, tx.sender)}; fee {tx.fee}; "
               + (f"possible up to block {tx.expires} (chain at {client.height})" if tx.expires
                  else "never expires") + f"; id {tx.txid.hex()}")
-    _not_outdated(client)
+    _not_outdated(client, args)
 
 
 def _still_fits(args, tx: Tx, client) -> None:
@@ -756,7 +817,14 @@ def _or_yes(args, words: str) -> None:
 
 
 def cmd_bump(args):
-    entry, known = _sender(args).replace(args.number, look=lambda tx, client: _still_fits(args, tx, client), fee=args.fee,
+    sender = _sender(args)
+
+    def look(tx, client):
+        _still_fits(args, tx, client)
+        if tx.kind == CLAIM:
+            found = _nodes(args).entry(client, escrow_key(tx.action[1]))
+            return None if found is None else _claim_most(_nodes(args), client, sender, found)[0]
+    entry, known = sender.replace(args.number, look=look, fee=args.fee,
                                          allow_high_fee=args.allow_high_fee,
                                          expires_in=args.expires_in)
     (_traded if entry.tx.kind in TRADES else _await)(args, entry, known)
@@ -791,6 +859,16 @@ def cmd_new_secret(args):
     print("hash (give it to the other party):", hashlib.sha256(secret).hexdigest())
 
 
+def cmd_node_secret(args):
+    try:
+        files.create(args.file, os.urandom(32).hex().encode() + b"\n")
+    except OSError as error:
+        raise Stop(f"error: cannot make {args.file}: {error.strerror}") from None
+    print(f"made {args.file}. Start your node with --answer-secret {args.file}, and bring a copy to your wallet's machine "
+          f"by a safe way. There, once: --trust-node http://HOST:PORT --node-secret FILE. From then on every answer of "
+          f"that node must prove itself. Who has the file can speak for your node: one for each node, and show it to nobody")
+
+
 def cmd_lock(args):
     client = _view(args)()
     need_vouched(client, "locking coins")
@@ -813,10 +891,10 @@ def _their_side(args, claimer: tuple, payees: dict, nothing: str = "Nothing was 
     is there, deep enough, pays one of `payees` {address: name}, and that `claimer` (suite,
     public key) can pay for the claim. Returns (escrow, seconds in which it
     can be claimed, less the margin for doing so)."""
-    their_params = cli_params(args.their_network, args.their_bits, args.their_spacing)
+    their_params = _their_params(args)
     trusted = [wallet.same_url(u) for u in args.trust_their_node or ()]
     if trusted:
-        wallet.remember_own_nodes(their_params, trusted)
+        _remember(their_params, trusted)
     own = wallet.own_nodes(their_params)
     own += [u for u in trusted if u not in own]
     their_nodes = Nodes(own + (args.their_node or []))
@@ -845,7 +923,7 @@ def _their_side(args, claimer: tuple, payees: dict, nothing: str = "Nothing was 
     fee = wallet.claim_fee(amount, asset, least, size, least)
     burn = _claim_burn(their_nodes, their_chain, their_params, asset, recipient)
     if asset == ZERO_HASH and recipient == me:
-        enough = amount >= fee + MIN_NEW_ACCOUNT
+        enough = amount >= fee + burn + MIN_NEW_ACCOUNT
     else:
         enough = balance >= fee + burn
     if not enough:
@@ -938,11 +1016,23 @@ def _claim_size(params: Params, suite: int, pubkey: bytes) -> int:
 
 
 def _claim_burn(nodes: Nodes, client, params: Params, asset: bytes, payee: bytes) -> int:
-    """The storage cost of settling an escrow: what a token's payee without
-    an entry for it adds to the state."""
-    if asset == ZERO_HASH or nodes.entry(client, token_balance_key(asset, payee)) is not None:
-        return 0
-    return params.entry_cost
+    """The storage cost of settling an escrow: what a payee without an
+    account, or without an entry for that token, adds to the state."""
+    if asset == ZERO_HASH:
+        there = nodes.account(client, payee) != (0, 0)
+    else:
+        there = nodes.entry(client, token_balance_key(asset, payee)) is not None
+    return 0 if there else params.entry_cost
+
+
+def _claim_most(nodes: Nodes, client, sender, found: tuple) -> tuple:
+    """(the highest fee that a claim of this escrow can pay, what it burns,
+    what the account holds with what the claim brings)."""
+    account = nodes.account(client, sender.address)
+    has = account[0] + wallet.refund_or_claim_income(found, sender.address, CLAIM)
+    burn = _claim_burn(nodes, client, sender.params, found[0], found[3])
+    # (An account that is there may be left empty. One that this opens may not.)
+    return has - burn - (MIN_NEW_ACCOUNT if account == (0, 0) else 0), burn, has
 
 
 def _token_warning(fee: int, size: int, params: Params) -> str:
@@ -1122,7 +1212,7 @@ def _claim_once(args) -> tuple:
                  f"{remaining} blocks before the deadline" if remaining > 0 else
                  "and the deadline is at hand"))
         if recipient != sender.address:
-            print("that is NOT this key: this key only pays the fee, and gets nothing")
+            print("that is NOT this key: this key only pays" + (" the costs" if burn else " the fee") + ", and gets nothing")
 
         def still():
             left = now[5] - wallet.blocks_gone(fresh, sender.params, unseen)
@@ -1134,10 +1224,8 @@ def _claim_once(args) -> tuple:
 
     size = sender.size_of((), action)
     usual = sender.fee_for((), action, None, True)
-    balance, _ = nodes.account(client, sender.address)
     income = wallet.refund_or_claim_income(found, sender.address, CLAIM)
-    burn = _claim_burn(nodes, client, sender.params, asset, recipient)
-    most = balance + income - burn - (0 if balance else MIN_NEW_ACCOUNT)
+    most, burn, has = _claim_most(nodes, client, sender, found)
     least = -(-size * sender.floor_rate // 1000)
     own_fee = min(wallet.claim_fee(amount, asset, usual, size, least), most)
     fee = own_fee if args.fee is None else args.fee
@@ -1151,12 +1239,16 @@ def _claim_once(args) -> tuple:
                   f"wallet would pay, because the secret is out"
                   + (". To offer more, pass --allow-high-fee as well" if args.fee > high else ""))
     elif fee > most or fee < least:
-        raise Stop(f"error: this key cannot pay for the claim: it has {balance + income} coin counting "
+        raise Stop(f"error: this key cannot pay for the claim: it has {has} coin counting "
                    f"what the escrow pays, storage takes {burn}, and the least fee is "
                    f"{least}. {not_sent}")
     if args.fee is None:
         print(f"paying a fee of {fee} (an ordinary payment would pay {usual}; --fee sets another): once the secret is out, whoever locked this gains by "
               f"keeping the claim out of every block until the deadline, and has to outbid it")
+    if burn:
+        print(f"besides the fee it costs {burn} coin, once: to open "
+              + ("an account" if asset == ZERO_HASH else "an entry for that token")
+              + f" for {'this key' if recipient == sender.address else format_address(recipient)}. This key pays that too")
     if asset != ZERO_HASH:
         print(_token_warning(fee, size, sender.params))
     try:
@@ -1194,7 +1286,7 @@ def cmd_escrow(args):
         print(f"no such escrow as of {args.confirmations} confirmations "
               f"(never made, not yet confirmed, or already settled). 'history' with the address it paid, or "
               f"the one that made it, shows what became of it")
-        _not_outdated(client)
+        _not_outdated(client, args)
         return
     asset, amount, sender, recipient, hashlock, deadline = found
     print(f"asset: {'coin' if asset == ZERO_HASH else asset.hex()}  amount: {amount}")
@@ -1202,7 +1294,7 @@ def cmd_escrow(args):
     print(f"hash: {hashlock.hex()}")
     print(f"deadline: block {deadline} (chain is at {client.height}, newest block "
           f"{client.age} seconds old)")
-    _not_outdated(client)
+    _not_outdated(client, args)
 
 
 # ---- accounts that need several signatures ------------------------------
@@ -1303,6 +1395,11 @@ def _describe(args, tx: Tx, policy, signatures: dict) -> None:
         print(f"  pays {amount} {unit} to {format_address(to)}")
     print(f"  fee {tx.fee} coin; " + (f"can be mined up to block {tx.expires}" if tx.expires
                                        else "NEVER EXPIRES"))
+    params, others = _params(args), len({to for to, _ in tx.outputs if to != tx.sender})
+    if others and params.entry_cost and tx.kind in (None, TRANSFER):
+        most = min(others, params.max_new or others)
+        print(f"  and {params.entry_cost} coin more for each of them that holds nothing"
+              + (" of it" if tx.kind else "") + f" yet: up to {most * params.entry_cost}")
     print(f"signatures: {len(signatures)} of the {m} needed")
 
 
@@ -1378,7 +1475,8 @@ def cmd_multisig_swap(args):
     found, usable = _their_side(args, claimer, {
         shared: "the shared account", address(*claimer): "the claim key"}, "No draft was written.")
     blocks, to = _swap_blocks(args, usable), args.recipient or found[2]
-    note = {"network": args.their_network, "bits": args.their_bits, "spacing": args.their_spacing,
+    note = {"network": args.their_network, "bits": _their_params(args).difficulty_bits,
+            "spacing": args.their_spacing, "memory": args.their_memory,
             "escrow": args.their_escrow.hex(), "confirmations": args.confirmations,
             "claimer": [claimer[0], claimer[1].hex()]}
     tx = _draft(args, (), lambda height: (LOCK, args.token or ZERO_HASH, args.amount, to, found[4],
@@ -1433,11 +1531,13 @@ def _check_swap(args, tx: Tx, note: dict, ours: bool) -> None:
     try:
         args.their_network, args.their_bits, args.their_spacing = str(note["network"]), *(
             _count(1, 10**6)(str(note[name])) for name in ("bits", "spacing"))
+        args.their_memory = int(str(note.get("memory", 0)))         # (drafts from before had none)
         args.their_escrow = _id(str(note["escrow"]))
         confirmations = _count(1, 10**6)(str(note["confirmations"]))
         claimer = int(note["claimer"][0]), bytes.fromhex(note["claimer"][1])
         if claimer[0] not in sig.SUITES:
             raise ValueError("unknown kind of key")
+        _their_params(args)                     # (raises if there can be no such network)
     except (KeyError, ValueError, TypeError, IndexError, argparse.ArgumentTypeError):
         raise Stop(f"error: the draft's note about their escrow cannot be read. {nothing}") from None
     if not ours:
@@ -1449,7 +1549,7 @@ def _check_swap(args, tx: Tx, note: dict, ours: bool) -> None:
                        f"what they are to pay (--their-amount N, and --their-token ID if it is a token), "
                        f"and it is checked against that. {nothing}")
         claimer = _claimer(args)
-        if cli_params(args.their_network, args.their_bits, args.their_spacing).chain_id == tx.chain_id:
+        if _their_params(args).chain_id == tx.chain_id:
             raise Stop(f"error: the draft says that their escrow is on this same network. {nothing}")
         confirmations = max(confirmations, 6)
     args.confirmations = max(confirmations, args.confirmations or 0)
@@ -1477,7 +1577,7 @@ def _draft(args, outputs: tuple, action_at, swap: dict = None) -> Tx:
     m, members = parse_policy(policy)
     params, nodes = _params(args), _nodes(args)
 
-    def build(client, free, number):
+    def build(client, free, number, waiting):
         action = action_at(client.height)
         size = (len(Tx(params.chain_id, MULTI_SUITE, policy, number, 0, outputs, b"", action).body())
                 + sum(sorted(1 + sig.SUITES[suite].sig_len for suite, _ in members)[-m:]))
@@ -1489,7 +1589,8 @@ def _draft(args, outputs: tuple, action_at, swap: dict = None) -> Tx:
         elif action[:1] and action[0] in TRADES:
             last = min(last, client.height + TRADE_DAYS * 86_400 // params.block_seconds)      # or nobody signs it
         tx = Tx(params.chain_id, MULTI_SUITE, policy, number, fee, outputs, b"", action, last)
-        if wallet.coin_needed(tx, params) > free:
+        if wallet.coin_needed(tx, params) + wallet.opening_cost(nodes, client, params, address(MULTI_SUITE, policy),
+                                                                outputs, action, print, waiting) > free:
             raise Stop(f"error: insufficient balance: the account has {free} to spare. No draft was "
                        f"written.")
         return tx
@@ -1505,7 +1606,7 @@ def cmd_multisig_sign(args):
     The draft may have been written by someone else: read it before agreeing."""
     tx, policy, signatures = _read_draft(args.file)
     if tx.chain_id != _params(args).chain_id:
-        sys.exit("error: this draft is for a different network (check --network, --bits, --spacing)")
+        sys.exit("error: this draft is for a different network (check --network, --bits, --spacing, --memory)")
     suite_id, pubkey = sig.public_key(args.keyfile, _passphrase(args))
     if (suite_id, pubkey) not in policy[1]:
         sys.exit("error: this key is not one of the shared account's owners")
@@ -1582,6 +1683,35 @@ def cmd_multisig_send(args):
                 print(_next_in_swap(args, tx, note))
 
 
+CHEAP_WORK = ("NOTE: others can reach this network, and with --memory 0 its proof of work is plain SHA-256. One graphics "
+              "card makes as many tries as thousands of these nodes, and whoever makes most of the tries can undo "
+              "payments. A network started without that takes most of the advantage away. (It is part of what a "
+              "network is: this one cannot be changed.)")
+
+
+RANDOM_END = re.compile(r"-[0-9a-f]{16}\Z")
+GUESSED = ("NOTE: others can reach this network, and its name can be guessed. A chain begins at its name. So anybody can have "
+           "mined one for it in advance, for as long as they liked, and show it when yours is young: then payments of its "
+           "first hours or days are undone. For a network with others, make a name with 'network-new' and use it everywhere")
+
+
+def cmd_network_new(args):
+    """A name that nobody can have known before."""
+    name = f"{args.name}-{os.urandom(8).hex()}"
+    print(f"{name}\nGive this name to every node and wallet: --network {name}\nNobody can have prepared a chain for it. "
+          f"So start mining soon after you show it to others")
+
+
+def _reachable(args) -> bool:
+    """Whether the node has to do with other machines."""
+    def here(host) -> bool:
+        try:
+            return host == "localhost" or ipaddress.ip_address(host or "").is_loopback
+        except ValueError:
+            return False
+    return args.discover or not here(args.host) or not all(here(urlsplit(url).hostname) for url in args.peer)
+
+
 def cmd_node(args):
     if args.keep_signatures is not None and (args.keep_signatures < KEEP_LEAST or args.aggregate or not args.data):
         raise Stop(f"error: --keep-signatures takes at least {KEEP_LEAST} blocks and needs --data"
@@ -1589,7 +1719,9 @@ def cmd_node(args):
     node = Node(_params(args), args.data, args.peer, aggregate_min=args.aggregate_min,
                 audit=args.audit, prove_first=args.prove_first, discover=args.discover,
                 advertise=args.advertise, allow_private_peers=args.allow_private_peers,
-                full_check=args.full_check, keep_signatures=args.keep_signatures)
+                full_check=args.full_check, keep_signatures=args.keep_signatures,
+                mining_threads=args.mining_threads,
+                answer_secret=wallet.read_secret(args.answer_secret) if args.answer_secret else None)
     if node.unchecked:
         print(f"NOTE: {len(node.unchecked)} old blocks have no signatures here any more, so --full-check cannot check them. "
               + ("They are believed because this folder says that a node here checked them. If you are not sure of "
@@ -1615,35 +1747,44 @@ def cmd_node(args):
               f"restart; otherwise they will be fetched again from peers.", flush=True)
     # A program started in the background by a script is told to ignore
     # Ctrl-C, and SIGTERM ends a program where it stands. Either way this
-    # one is to stop as it should.
+    # one is to stop as it should, whenever it is told. (It was an exception
+    # once. In the moment before the loop below nothing caught it.)
+    told = threading.Event()
     for stop in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(stop, signal.default_int_handler)
+        signal.signal(stop, lambda *_: told.set())
     port = node.start(args.host, args.port, args.mine)
-    print(f"node on http://{args.host}:{port}  network={args.network} bits={args.bits} "
+    print(f"node on http://{args.host}:{port}  network={args.network} bits={node.params.difficulty_bits} "
           f"spacing={args.spacing}s "
           f"height={node.chain.height}" + ("  mining" if args.mine else ""), flush=True)
+    if args.memory and args.mine and node.params.difficulty_bits > 18:
+        print(f"NOTE: {node.params.difficulty_bits} bits are for --memory 0. With memory for each try the first blocks take "
+              f"hours; without --bits it starts at 12", flush=True)
+    if not args.memory and _reachable(args):
+        print(CHEAP_WORK, flush=True)
+    if not RANDOM_END.search(args.network) and _reachable(args):
+        print(GUESSED, flush=True)
     last, said = None, {}
-    try:
-        while True:
-            time.sleep(1)
-            for kind, trouble in node.troubles().items():
-                if trouble != said.get(kind):
-                    print(f"WARNING: {trouble}" if trouble else f"({kind}: over)", flush=True)
-                said[kind] = trouble
-            if node.chain.tip != last:
-                last = node.chain.tip
-                print(f"height {node.chain.height}  tip {last.hex()[:16]}  "
-                      f"pending {len(node.pool)}", flush=True)
-    except KeyboardInterrupt:
-        node.stop()
+    while not told.wait(1):
+        for kind, trouble in node.troubles().items():
+            if trouble != said.get(kind):
+                print(f"WARNING: {trouble}" if trouble else f"({kind}: over)", flush=True)
+            said[kind] = trouble
+        if node.chain.tip != last:
+            last = node.chain.tip
+            print(f"height {node.chain.height}  tip {last.hex()[:16]}  "
+                  f"pending {len(node.pool)}", flush=True)
+    node.stop()
 
 
 def main():
     parser = argparse.ArgumentParser(prog="hashchain")
     parser.add_argument("--network", default="hashchain-dev")
-    parser.add_argument("--bits", type=int, default=20,
-                        help="starting proof-of-work difficulty; all nodes must agree")
-    parser.add_argument("--spacing", type=int, default=10,
+    parser.add_argument("--bits", type=int,
+                        help="starting proof-of-work difficulty (12, or 20 with --memory 0); all nodes must agree")
+    parser.add_argument("--memory", type=int, default=MEMORY, choices=effort.SIZES, metavar="MB",
+                        help=f"MB of memory that each try at a block needs ({MEMORY}), so that graphics cards do not "
+                             f"out-mine everybody; 0 is plain SHA-256, for tests on one machine. All nodes must agree")
+    parser.add_argument("--spacing", type=_count(2, 86_400), default=10,
                         help="seconds between blocks that difficulty aims for; all nodes must agree")
     parser.add_argument("--aggregate", action="store_true",
                         help="EXPERIMENTAL network: allows leanSPHINCS keys (wallet-new --suite "
@@ -1672,12 +1813,21 @@ def main():
     p.add_argument("keyfile")
     p.set_defaults(run=cmd_address)
 
+    p = sub.add_parser("network-new", help="make a name for a new network that nobody can have guessed")
+    p.add_argument("name", type=_network_name, help="how it begins, for people to know it by")
+    p.set_defaults(run=cmd_network_new)
+
     p = sub.add_parser("node", help="run a node")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8001)
     p.add_argument("--data", help="folder for the chain; omit to keep it in memory")
     p.add_argument("--peer", action="append", default=[], help="http://host:port, repeatable")
     p.add_argument("--mine", type=_addr, help="mine, paying rewards to this address")
+    p.add_argument("--mining-threads", type=_count(1, 1024), default=max(1, (os.cpu_count() or 2) // 2), metavar="N",
+                   help="with --mine on a network with --memory: how many tries at once (half the cores)")
+    p.add_argument("--answer-secret", metavar="FILE",
+                   help="a file made by 'node-secret'. Your wallet on another machine, told of it with --node-secret, "
+                        "then knows this node's answers from anybody else's")
     p.add_argument("--full-check", action="store_true",
                    help="on start, verify every stored signature again instead of relying "
                         "on this node's own record of having checked them (slow). Blocks whose signatures "
@@ -1726,8 +1876,9 @@ def main():
         p.add_argument("--their-escrow", type=_id, required=True)
         their_nodes(p)
         p.add_argument("--their-network", required=True)
-        p.add_argument("--their-bits", type=int, default=20)
-        p.add_argument("--their-spacing", type=int, default=10)
+        p.add_argument("--their-bits", type=int, help="its --bits (12, or 20 with memory 0)")
+        p.add_argument("--their-memory", type=int, default=MEMORY, choices=effort.SIZES, metavar="MB", help="its --memory")
+        p.add_argument("--their-spacing", type=_count(2, 86_400), default=10)
         p.add_argument("--confirmations", type=_count(1, 10**6), default=6,
                        help="how deep their escrow must be before you lock")
 
@@ -1753,6 +1904,9 @@ def main():
         p.add_argument("--trust-node", action="append", metavar="URL",
                        help="a node that is YOURS. Its chain is the one to go by, whatever others "
                             "show. Say it once: it is remembered and always asked")
+        p.add_argument("--node-secret", metavar="FILE",
+                       help="with --trust-node, for a node on another machine: the file it was started with "
+                            "(--answer-secret). From then on it must prove every answer. Say it once: it is remembered")
         p.add_argument("--forget-node", action="append", metavar="URL",
                        help="this node is not yours any more: undoes --trust-node")
         p.add_argument("--allow-stale", action="store_true",
@@ -1769,6 +1923,9 @@ def main():
     p.add_argument("--since", type=_count(1, 10**12), default=None, metavar="HEIGHT", help="the first block to read")
     p.add_argument("--to", type=_count(1, 10**12), default=None, metavar="HEIGHT", help="the last block to read")
     p.add_argument("--time", type=_count(1, 10**6), default=120, metavar="SECONDS", help="how long it may take")
+    common(p)
+    p = client("explore", cmd_explore, "show the chain in a browser on this machine")
+    p.add_argument("--port", type=_count(1, 65_535), default=8600)
     common(p)
     p = client("verify-balance", cmd_verify_balance,
                "check a coin or token balance by proof, without trusting the node")
@@ -1833,6 +1990,8 @@ def main():
         p.add_argument("token", type=_id)
         p.add_argument("--shares", type=_amount, help="how many (default: all)")
         trading(p, shared)
+    client("node-secret", cmd_node_secret, "make the file by which your own node proves to your wallet that it "
+           "is the one").add_argument("file")
     client("new-secret", cmd_new_secret, "make a secret and its hash, for an escrow")
     p = signer(client("lock", cmd_lock, "put coin or a token in escrow behind a hash and a deadline"))
     p.add_argument("recipient", type=_addr)

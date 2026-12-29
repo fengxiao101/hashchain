@@ -34,9 +34,9 @@ class SharedSwap(test_wallet.SwapTool):
         mine_on(self.a, self.bob.addr)              # Bob's everyday key has a little coin there
 
     def drafted(self, escrow, *extra):
-        return run("multisig-swap", self.policy, self.draft, 7000, "--claim-key", self.bob.file,
+        return run("multisig-swap", self.policy, self.draft, 70_000, "--claim-key", self.bob.file,
                    "--their-escrow", escrow, "--trust-their-node", self.url_a, "--their-network", "wallet-test",
-                   "--their-bits", "4", "--node", self.url_b, *extra, base=self.BASE_B)
+                   "--their-bits", "4", "--their-memory", "0", "--node", self.url_b, *extra, base=self.BASE_B)
 
     def signed(self):
         for k in self.owners:
@@ -58,7 +58,7 @@ class SharedSwap(test_wallet.SwapTool):
         mine_on(self.b)
         ours = re.search(r"escrow id ([0-9a-f]{64})", out).group(1)
         found = self.b.chain.escrow(bytes.fromhex(ours))
-        self.assertEqual((found[1], found[2], found[3]), (7000, self.shared, self.alice.addr))
+        self.assertEqual((found[1], found[2], found[3]), (70_000, self.shared, self.alice.addr))
         self.assertIsNone(run("claim", self.alice.file, ours, self.SECRET.hex(), "--node", self.url_b,
                               base=self.BASE_B)[1])
         mine_on(self.b)
@@ -118,7 +118,9 @@ class SharedSwap(test_wallet.SwapTool):
         other = self.alice_locks(200, recipient=self.shared, amount=500_001)
         self.SECRET = real
         for change, answer in (({"escrow": other}, "opens with another secret"), ({"escrow": "zz"}, "cannot be read"),
-                               ({"bits": -1}, "cannot be read"), ({"claimer": []}, "cannot be read"),
+                               ({"bits": -1}, "cannot be read"), ({"bits": 10**6}, "cannot be read"),
+                               ({"spacing": 10**6}, "cannot be read"), ({"memory": 3}, "cannot be read"),
+                               ({"memory": "x"}, "cannot be read"), ({"claimer": []}, "cannot be read"),
                                ({"claimer": [77, "00"]}, "cannot be read"), ({"escrow": "ab" * 32}, "no such escrow")):
             with open(self.draft, "w") as f:
                 json.dump(dict(good, swap=dict(good["swap"], **change)), f)
@@ -179,7 +181,7 @@ class SharedSwap(test_wallet.SwapTool):
     def test_a_note_that_names_a_smaller_escrow(self):
         """4 of the sixteenth review: same hash, same person paid, and 1,000
         in place of 500,000. "Checked by proof", it said, and locked 7,000."""
-        escrow = self.alice_locks(200, recipient=self.shared, amount=1000)
+        escrow = self.alice_locks(200, recipient=self.shared, amount=40_000)
         real = self.alice_locks(200, recipient=self.shared)
         self.assertIsNone(self.drafted(real)[1])
         self.signed()

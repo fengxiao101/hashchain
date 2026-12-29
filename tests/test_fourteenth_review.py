@@ -115,7 +115,7 @@ class Lab(unittest.TestCase):
     def run_it(self, *argv, stranger=False, trust=True):
         wallet._noted[:] = [0.0] * len(wallet._noted)                 # each run is a program of its own
         out, stop = io.StringIO(), None
-        argv = ["hashchain", "--network", "lab", "--bits", "4", *map(str, argv)]
+        argv = ["hashchain", "--network", "lab", "--bits", "4", "--memory", "0", *map(str, argv)]
         argv += (["--trust-node", "http://n0"] if trust else []) + (["--node", "http://n1"] if stranger else [])
         with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out):
             try:

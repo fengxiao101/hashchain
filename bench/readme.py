@@ -65,6 +65,9 @@ def main() -> int:
                 nodes.append(subprocess.Popen([sys.executable, "-W", "ignore", "-m", "hashchain", *argv],
                                               cwd=folder, env=env, stdout=log, stderr=log))
                 time.sleep(60 if len(nodes) == 2 else 2)        # as long as it takes to read on
+                if nodes[-1].poll() is not None:                # else all that follows fails, and it looks like the guide's fault
+                    print("FAILED", line, "\n    " + open(log.name).read().strip(), "\nstopped: a node did not start")
+                    return 1
                 print("ok", line)
                 continue
             code, out = run(argv)

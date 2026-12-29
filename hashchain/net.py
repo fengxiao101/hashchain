@@ -7,14 +7,20 @@ otherwise hold us for ever); nothing is redirected; and nothing another
 program sends can raise anything but OSError or ValueError here.
 """
 
+import contextlib
+import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
+import os
+import random
+import re
 import socket
 import threading
 import time
 import urllib.parse
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 3 * 1024 * 1024        # bytes accepted in one request or response
@@ -26,6 +32,7 @@ MAX_CONNECTIONS = 64              # requests served at once; the rest are turned
 MAX_PER_ADDRESS = 12              # of those, how many one address may hold
 MAX_FROM_HERE = 48                # and how many this machine itself may
 MAX_HEADER_BYTES = 16 * 1024      # request line and headers together
+LANE_MOST = 16                    # requests that may wait for a turn in the slow lane, each holding a connection
 OUTBOX_BLOCKS = 8                 # blocks waiting for one peer
 OUTBOX_PAYMENTS = 500             # payments waiting for one peer
 OUTBOX_IDLE = 30                  # seconds without work before a peer's thread ends
@@ -69,6 +76,23 @@ class NotConnected(OSError):
     """The other side was never reached, so nothing was sent to it."""
 
 
+class Unproven(OSError):
+    """What came is not the answer of the user's own node to this question."""
+
+
+ASK, PROOF = "X-Hashchain-Ask", "X-Hashchain-Proof"
+SECRETS = {}                    # "http://HOST:PORT" -> what that node and its owner share, and nobody else
+
+
+def proof_of_answer(secret: bytes, ask: bytes, method: str, path: str, sent: bytes, status: int, answer: bytes) -> str:
+    """HMAC-SHA256 over the question and the answer, each of its own length
+    or hashed, so that no two of them read alike. `ask` is 32 random bytes of
+    whoever asks: an answer to an earlier question proves nothing."""
+    return hmac.digest(secret, b"hashchain answer" + ask + b"".join(
+        hashlib.sha256(part).digest() for part in (method.encode(), path.encode(), sent, b"%d" % status, answer)),
+        "sha256").hex()
+
+
 SMALL = 64 * 1024              # bytes of an answer that is an error, or says how a node is
 
 
@@ -82,11 +106,17 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
     raise to prevent that.
 
     The time limit is enforced by a watchdog that closes the connection.
+
+    A node that is in SECRETS must prove each answer, errors too: one that
+    does not might as well not have answered, and OSError says so. That is
+    decided here, where every question passes, and never by the answer.
     """
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
         raise ValueError("only http:// addresses are contacted")
     data = None if payload is None else json.dumps(payload).encode()
+    path, ask = parts.path or "/", os.urandom(32)
+    secret = SECRETS.get(f"http://{parts.netloc}")
     allowed = HTTP_DEADLINE if limit is None else max(0.05, min(HTTP_DEADLINE, limit))
     deadline = time.monotonic() + allowed
     connection = http.client.HTTPConnection(parts.hostname, parts.port or 80,
@@ -104,9 +134,9 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
             connected()
         # Named by address, not by whatever name led here: servers refuse names.
         address, port = connection.sock.getpeername()[:2]
-        connection.request(method, parts.path or "/", body=data, headers={
+        connection.request(method, path, body=data, headers={
             "Host": f"[{address}]:{port}" if ":" in address else f"{address}:{port}",
-            "Content-Type": "application/json", "Connection": "close"})
+            "Content-Type": "application/json", "Connection": "close", **({ASK: ask.hex()} if secret else {})})
         response = connection.getresponse()
         status, raw = response.status, _read_all(
             response, deadline, most if response.status < 400 else min(most, SMALL))
@@ -118,6 +148,11 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
         connection.close()
     if time.monotonic() > deadline:
         raise OSError("peer too slow")
+    if secret and not hmac.compare_digest(
+            proof_of_answer(secret, ask, method, path, data or b"", status, raw).encode(),
+            (response.getheader(PROOF) or "").encode(errors="replace")):
+        raise Unproven("it did not prove that it is your node. It may be busy or have been started without "
+                       "--answer-secret (or with another), or somebody between you and it changed what it said")
     if status >= 500 and not raw:
         return status, {}           # too busy even to say so (see _Server.process_request)
     obj = parse_json(raw)
@@ -143,13 +178,24 @@ class Turns:
             if not self._taken:
                 self._taken = True
                 return True
+            if sum(map(len, self._waiting.values())) >= LANE_MOST:
+                # Whoever waits holds one of the node's connections. So one of those with the most waiting gives way.
+                most = max(map(len, self._waiting.values()))
+                if len(self._waiting.get(name, ())) >= most:
+                    return False
+                other = random.choice([n for n, events in self._waiting.items() if len(events) == most])
+                gone = self._waiting[other].pop()
+                if not self._waiting[other]:
+                    del self._waiting[other]
+                gone.given_way = True
+                gone.set()
             mine = threading.Event()
             self._waiting.setdefault(name, deque()).append(mine)
         if mine.wait(wait):
-            return True
+            return not getattr(mine, "given_way", False)
         with self._lock:
             if mine.is_set():               # its turn came at the last moment
-                return True
+                return not getattr(mine, "given_way", False)
             self._waiting[name].remove(mine)
             if not self._waiting[name]:
                 del self._waiting[name]
@@ -238,39 +284,72 @@ class Outbox:
 
 # ---- requests in -----------------------------------------------------------
 
+class _Place:
+    """One connection being served."""
+
+    def __init__(self, address: str, sock):
+        self.address, self.sock = address, sock
+        self.waits_since = time.monotonic()     # since when it is the client that we wait for; None while we work
+
+
 class _Server(ThreadingHTTPServer):
     """Serves at most MAX_CONNECTIONS requests at once, MAX_PER_ADDRESS from
-    any one address, each within REQUEST_DEADLINE. Without the first and the
-    last, clients that connect and send nothing, or one header byte every
-    few seconds, would hold every thread; without the second, one machine
-    that keeps coming back could still hold them all."""
+    any one address, each within REQUEST_DEADLINE.
+
+    None of that is enough against a few machines that open connections and
+    then say one byte every few seconds: six of them held every place for as
+    long as they liked. So when all places are taken, a newcomer gets that of
+    whoever has kept us waiting longest, among those of the address with the
+    most of them. An honest request is there in a fraction of a second, and
+    whoever sends it has few; so it is not the one to go."""
     daemon_threads = True
     request_queue_size = 128        # a burst of honest connections is queued, not reset
 
     def __init__(self, *args):
         super().__init__(*args)
-        self._held, self._held_lock = {}, threading.Lock()      # address -> requests being served
+        self._places, self._places_lock = {}, threading.Lock()      # socket's id -> its place
 
     def handle_error(self, request, client_address):
         pass        # a broken connection is the client's business; nothing to print
 
-    def _take_slot(self, address: str) -> bool:
+    def _take_place(self, address: str, sock) -> bool:
         limit = MAX_FROM_HERE if address.startswith("127.") else MAX_PER_ADDRESS
-        with self._held_lock:
-            mine = self._held.get(address, 0)
-            if mine >= limit or sum(self._held.values()) >= MAX_CONNECTIONS:
+        with self._places_lock:
+            held = Counter(place.address for place in self._places.values())
+            if held[address] >= limit:
                 return False
-            self._held[address] = mine + 1
+            if len(self._places) >= MAX_CONNECTIONS:
+                # (Looked at once: it may begin to work at any moment.)
+                waits = {key: place.waits_since for key, place in self._places.items()}
+                idle = [(-held[place.address], waits[key], key) for key, place in self._places.items()
+                        if waits[key] is not None
+                        and (held[place.address] > held[address] or place.address == address)]
+                if not idle:
+                    return False
+                _cutter(self._places.pop(min(idle)[2]).sock)()          # (its thread ends by itself, at once)
+            self._places[id(sock)] = _Place(address, sock)
             return True
 
-    def _free_slot(self, address: str) -> None:
-        with self._held_lock:
-            self._held[address] -= 1
-            if not self._held[address]:
-                del self._held[address]
+    def _leave_place(self, sock) -> None:
+        with self._places_lock:
+            place = self._places.get(id(sock))
+            if place is not None and place.sock is sock:
+                del self._places[id(sock)]
+
+    @contextlib.contextmanager
+    def working(self, sock):
+        """While this lasts, the client waits for us and not we for it."""
+        place = self._places.get(id(sock))
+        if place is not None:
+            place.waits_since = None
+        try:
+            yield
+        finally:
+            if place is not None:
+                place.waits_since = time.monotonic()
 
     def process_request(self, request, client_address):
-        if not self._take_slot(client_address[0]):
+        if not self._take_place(client_address[0], request):
             try:
                 request.sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
                                 b"Content-Length: 0\r\nConnection: close\r\n\r\n")
@@ -281,7 +360,7 @@ class _Server(ThreadingHTTPServer):
         try:
             super().process_request(request, client_address)
         except BaseException:               # no thread could be started: give the place back
-            self._free_slot(client_address[0])
+            self._leave_place(request)
             raise
 
     def process_request_thread(self, request, client_address):
@@ -292,7 +371,7 @@ class _Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             watchdog.cancel()
-            self._free_slot(client_address[0])
+            self._leave_place(request)
 
 
 class _Headers:
@@ -332,12 +411,13 @@ def _names_this_machine(host: str) -> bool:
         return False
 
 
-def make_server(host: str, port: int, on_get, on_post) -> _Server:
+def make_server(host: str, port: int, on_get, on_post, secret: bytes = None) -> _Server:
     """A server answering GET with `on_get(path)` and POST with
-    `on_post(path, object, client's address)`, both returning (status, object)."""
+    `on_post(path, object, client's address)`, both returning (status, object).
+    With `secret`, whoever asks for a proof gets one with the answer."""
 
     class Handler(BaseHTTPRequestHandler):
-        timeout = HTTP_TIMEOUT
+        timeout, sent = HTTP_TIMEOUT, b""
 
         def setup(self):
             super().setup()
@@ -358,6 +438,10 @@ def make_server(host: str, port: int, on_get, on_post) -> _Server:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
+            ask = self.headers.get(ASK, "")
+            if secret and re.fullmatch("[0-9a-f]{64}", ask):
+                self.send_header(PROOF, proof_of_answer(secret, bytes.fromhex(ask), self.command, self.path, self.sent,
+                                                        status, raw))
             try:
                 self.end_headers()
                 self.wfile.write(raw)
@@ -385,7 +469,10 @@ def make_server(host: str, port: int, on_get, on_post) -> _Server:
             self._reply(status, obj)
 
         def do_GET(self):
-            self._answer(lambda: on_get(self.path))
+            def work():
+                with self.server.working(self.request):
+                    return on_get(self.path)
+            self._answer(work)
 
         def do_POST(self):
             self._answer(self._post)
@@ -403,6 +490,8 @@ def make_server(host: str, port: int, on_get, on_post) -> _Server:
                     return 408, {"error": "body too slow"}
                 parts.append(chunk)
                 got += len(chunk)
-            return on_post(self.path, parse_json(b"".join(parts)), self.client_address[0])
+            self.sent = b"".join(parts)
+            with self.server.working(self.request):
+                return on_post(self.path, parse_json(self.sent), self.client_address[0])
 
     return _Server((host, port), Handler)

@@ -2,6 +2,7 @@
 N12 of docs/stage9-plan.md, each replayed."""
 
 import errno
+import fcntl
 import http.client
 import os
 import socket
@@ -191,7 +192,6 @@ class Files(unittest.TestCase):
         self.path = os.path.join(self.tmp.name, "f")
 
     def test_the_strong_flush_is_used_where_there_is_one(self):
-        import fcntl
         calls, real = [], fcntl.fcntl
         if not hasattr(fcntl, "F_FULLFSYNC"):
             self.skipTest("this system's fsync reaches the disk")
@@ -207,6 +207,8 @@ class Files(unittest.TestCase):
         self.assertGreater(len(calls), before, "a block was stored without reaching the disk")
 
     def test_a_file_system_without_it_is_not_an_error(self):
+        if not hasattr(fcntl, "F_FULLFSYNC"):
+            self.skipTest("this system's fsync reaches the disk")
         with mock.patch.object(files.fcntl, "fcntl", side_effect=OSError(errno.ENOTSUP, "no")):
             files.replace(self.path, b"x")
         with mock.patch.object(files.fcntl, "fcntl", side_effect=OSError(errno.EIO, "bad disk")), \

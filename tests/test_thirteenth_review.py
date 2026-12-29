@@ -11,7 +11,7 @@ from unittest import mock
 from hashchain import chain as chain_module
 from hashchain import node as node_module
 from hashchain.chain import Invalid, mine
-from hashchain.pool import _Walk
+from hashchain.pool import Walk
 from tests.helpers import Clock
 from tests.test_pool import MINER, Base, addr
 
@@ -112,12 +112,12 @@ class SlowLane(Base):
         for i in range(16):
             n.submit_tx(self.pay(1, number=i, fee=2000))
         greedy = self.pay(1, number=0, fee=9000, amount=n.chain.account(addr(1))[0] - 9000)
-        real = _Walk.step
+        real = Walk.step
 
         def slowly(walk, tx):
             time.sleep(0.002)
             return real(walk, tx)
-        with mock.patch.object(_Walk, "step", slowly):
+        with mock.patch.object(Walk, "step", slowly):
             for _ in range(2):
                 n._refusals.clear()                 # as any other payment that arrives does
                 status, _ = n.handle_post("/tx", {"tx": greedy.encode().hex()}, "10.0.0.1")

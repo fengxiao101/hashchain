@@ -11,7 +11,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
-from . import exchange, sig
+from . import effort, exchange, sig
 from .encoding import H, HASH_LEN, PREFIX, U64_MAX, DecodeError, Reader, merkle_root, u8, u32, u64
 from .index import Column, Hashes, Path
 from .state import (CannotCheck, TAG_ACCOUNT, TAG_ESCROW, TAG_TOKEN, TAG_TOKEN_BALANCE,  # noqa: F401 (re-exported)
@@ -20,7 +20,7 @@ from .state import (CannotCheck, TAG_ACCOUNT, TAG_ESCROW, TAG_TOKEN, TAG_TOKEN_B
                     verify_entry_proof)
 
 TX_VERSION = 2                    # 2: a payment names the last block it may be mined in
-RULES_VERSION = 4                 # the rules a network began with; part of its id, so never changed for one
+RULES_VERSION = 5                 # the rules a network began with; part of its id, so never changed for one
 
 
 @dataclass(frozen=True)
@@ -46,12 +46,13 @@ LEAN_MAX_NONCE = 100_000          # a leanSPHINCS key is good for 130,687 signat
 AGG_MAX_SIGS = 512                # signatures a miner merges into one proof
 STATE_CACHE = 320                 # recent balance snapshots kept in memory (they share
                                   # everything unchanged, so each costs only what its block changed)
-STATE_BUDGET = 150_000            # and what they may have changed between them: about 1.5 kB for
+STATE_BUDGET = 75_000             # and what they may have changed between them: 2 to 3.2 kB for
                                   # each entry. (320 full blocks took 0.9 GB, for a third of a reward.)
-STATE_ALWAYS = 16                 # the last few are kept whatever they cost
+STATE_ALWAYS = 61                 # the last few are kept whatever they cost (260 MB at most). Wallets ask what a pool's
+                                  # price was up to 60 blocks ago, and without an answer nobody can trade
 STATE_CHECKPOINT = 256            # plus one kept every this many blocks, fewer further back
-PINNED_BUDGET = 300_000           # and what those may keep in memory that newer ones do not share:
-                                  # 0.5 to 1.5 kB for each entry
+PINNED_BUDGET = 150_000           # and what those may keep in memory that newer ones do not share:
+                                  # up to 3.2 kB for each entry
 
 
 # An account that needs several signatures. Its "public key" is a policy:
@@ -181,8 +182,10 @@ class Params:
     max_txs: int = 64
     aggregation: bool = False          # experimental: allow leanSPHINCS and one proof per block
     min_new_account: int = 0           # least coin payment that may open a new account
-    entry_cost: int = 0                # coin burned for each new token, token balance or escrow
+    entry_cost: int = 0                # coin burned for each new account, token, token balance or escrow
     genesis_time: int = 0              # timestamp of the first block; later ones must exceed it
+    memory_mb: int = 0                 # memory that each try at a block needs; 0: plain SHA-256 (see effort.py)
+    max_new: int = 0                   # accounts one payment may open, and others one gift of a token may go to; 0: any
     changes: tuple = None              # as in CHANGES. Not in the id: the network stays the same one
 
     def __post_init__(self):
@@ -194,11 +197,16 @@ class Params:
             raise ValueError("changes of the rules must rise, to editions that are known here")
         if not 4 <= self.difficulty_bits <= 240:
             raise ValueError("difficulty_bits out of range")
-        if not (1 <= self.block_seconds <= 86_400 and 2 <= self.retarget_window <= 1000
+        # (Blocks are at least a second apart. Meant to be one second apart they
+        # could never come too quickly, and the difficulty would never rise.)
+        if not (2 <= self.block_seconds <= 86_400 and 2 <= self.retarget_window <= 1000
                 and 0 <= self.reward <= 2**53 and 1 <= self.halving_interval <= 2**32
                 and 0 <= self.max_txs <= 10_000 and 0 <= self.min_new_account <= 2**53
-                and 0 <= self.entry_cost <= 2**53 and 0 <= self.genesis_time <= 2**40):
+                and 0 <= self.entry_cost <= 2**53 and 0 <= self.genesis_time <= 2**40
+                and 0 <= self.max_new <= MAX_OUTPUTS):
             raise ValueError("params out of range")
+        if self.memory_mb not in effort.SIZES:
+            raise ValueError(f"memory_mb must be one of {effort.SIZES}")
         if 2 * self.reward * self.halving_interval > U64_MAX:       # all the coin there can ever be
             raise ValueError("more coin than one balance can hold")
 
@@ -215,14 +223,26 @@ class Params:
     def chain_id(self) -> bytes:
         # The version of the rules is included: software with different rules
         # must see a different network, not disagree inside one.
-        return H(b"chain", u32(RULES_VERSION) + self.name.encode() + b"\x00" + u32(self.difficulty_bits)
+        return self._id(RULES_VERSION)
+
+    def _id(self, rules: int) -> bytes:
+        return H(b"chain", u32(rules) + self.name.encode() + b"\x00" + u32(self.difficulty_bits)
                  + u32(self.block_seconds) + u32(self.retarget_window) + u64(self.reward)
                  + u64(self.halving_interval) + u32(self.max_txs)
                  + (b"\x01aggregation" if self.aggregation else b"")
                  + (b"\x02min-new-account" + u64(self.min_new_account)
                     if self.min_new_account else b"")
                  + (b"\x03entry-cost" + u64(self.entry_cost) if self.entry_cost else b"")
-                 + (b"\x04genesis-time" + u64(self.genesis_time) if self.genesis_time else b""))
+                 + (b"\x04genesis-time" + u64(self.genesis_time) if self.genesis_time else b"")
+                 + (b"\x05memory-mb" + u64(self.memory_mb) if self.memory_mb else b"")
+                 + (b"\x06max-new" + u64(self.max_new) if self.max_new else b""))
+
+    def older_ids(self) -> set:
+        """What earlier versions of this program called the network of this
+        name: 20 bits and no memory if nothing was asked for, and no limit on
+        new entries. Only to tell their folders from those of others."""
+        return {replace(self, memory_mb=0, max_new=0, difficulty_bits=bits)._id(rules)
+                for bits in (self.difficulty_bits, 20) for rules in range(1, RULES_VERSION)}
 
     @property
     def initial_target(self) -> int:
@@ -708,9 +728,20 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
         raise Invalid("insufficient balance")
     if balance + income > U64_MAX:
         raise Invalid("recipient balance would overflow")
-    if sender not in state and income - coin_out < params.min_new_account:
+    if sender not in state and income - coin_out < params.min_new_account + params.entry_cost:
         raise Invalid("payment too small to open a new account")
     changed[sender] = (balance + income - coin_out, nonce + 1)
+
+    # Nor is storage without end, whatever is paid: every node holds it for
+    # ever. So one payment opens few accounts, and one gift of tokens goes to few
+    # others (all other kinds add at most two entries). This asks nothing that
+    # somebody else could change: accounts never vanish, but whoever is to get
+    # tokens can empty their entry, and a limit on new entries would let them
+    # spoil the gift. (A limit for each block could be used up to keep all out.)
+    if params.max_new and kind in (None, TRANSFER):
+        others = {to for to, _ in tx.outputs if to != sender and (kind or to not in state)}
+        if len(others) > params.max_new:
+            raise Invalid("to more new accounts, or with a token to more others, than one payment may go")
 
     if kind is None:
         for to, amount in tx.outputs:
@@ -740,10 +771,10 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
             raise Invalid("escrow deadline must be a later block")
         if asset != ZERO_HASH:
             move_token(asset, sender, -amount)
-        elif amount < params.min_new_account and recipient not in state:
+        elif amount < params.min_new_account + params.entry_cost and recipient not in state:
             # Claiming would open the recipient's account with less than a
-            # payment may. Checked here, not at claim time, so that no
-            # escrow can be made that is then unclaimable.
+            # payment may, or could not pay for that account. Checked here, not
+            # at claim time, so that no escrow can be made that is then unclaimable.
             raise Invalid("payment too small to open a new account")
         changed[escrow_key(H(b"escrow", tx.txid))] = (asset, amount, sender, recipient,
                                                       hashlock, deadline)
@@ -808,15 +839,13 @@ def apply_tx(state: dict, tx: Tx, params: Params, check_sig: bool = True,
             credit_coin(payee, amount)
         changed[escrow_key(tx.action[1])] = None
 
-    # Storage is not free: each new entry other than a coin account burns
-    # coin. It goes to nobody, so a miner cannot fill the state for free.
-    if params.entry_cost:
-        created = sum(1 for key, value in changed.items()
-                      if len(key) != HASH_LEN and value is not None and key not in state)
-        held, count = changed[sender]
-        if created * params.entry_cost > held:
-            raise Invalid("insufficient balance for the storage cost")
-        changed[sender] = (held - created * params.entry_cost, count)
+    # Storage is not free: each new entry burns coin. It goes to nobody, so a
+    # miner cannot fill the state for free either.
+    created = sum(1 for key, value in changed.items() if value is not None and key not in state)
+    held, count = changed[sender]
+    if created * params.entry_cost > held:
+        raise Invalid("insufficient balance for the storage cost")
+    changed[sender] = (held - created * params.entry_cost, count)
 
     claim = None
     if check_sig:
@@ -922,9 +951,18 @@ def _credit_miner(state: dict, miner: bytes, amount: int) -> None:
     state[miner] = (balance + amount, nonce)
 
 
-def mine(block: Block, start: int = 0, tries: int = 100_000):
-    """Search `tries` nonces from `start`. Returns the solved block or None."""
+def mine(block: Block, start: int = 0, tries: int = 100_000, memory_mb: int = 0, threads: int = 1):
+    """Search `tries` nonces from `start`. Returns the solved block or None.
+    `memory_mb` as the network's rules say; only then do `threads` help."""
     encoded = block.header.encode()
+    if memory_mb:
+        nonce = effort.search(encoded[:-8], lambda whole: H(b"block", whole), block.header.target, start,
+                            min(tries, U64_MAX + 1 - start), memory_mb, threads)
+        if nonce is None:
+            return None
+        solved = replace(block, header=replace(block.header, nonce=nonce))
+        effort.remember(solved.hash, memory_mb)
+        return solved
     base = hashlib.sha256(PREFIX + b"block\x00" + encoded[:-8])
     target = block.header.target
     for nonce in range(start, min(start + tries, U64_MAX + 1)):
@@ -957,8 +995,13 @@ def compute_next_target(params: Params, parent: Header, get_header) -> int:
     return max(1, min(params.easiest_target, (total // window) * damped // expected))
 
 
-def check_header(params: Params, header: Header, get_header, now: int) -> None:
+NO_WORK = "not enough proof-of-work"
+
+
+def check_header(params: Params, header: Header, get_header, now: int, work_done: bool = False) -> None:
     """Every rule a header must meet on its own and against its ancestors.
+    With `work_done` the caller vouches for its work, if that needs memory
+    (some milliseconds for each header; all else is done before it).
 
     Raises Invalid, or Orphan if the parent is unknown. Used by full nodes
     and by light clients, so both judge headers identically. Newer comes
@@ -966,9 +1009,8 @@ def check_header(params: Params, header: Header, get_header, now: int) -> None:
     """
     if header.chain_id != params.chain_id:
         raise Invalid("block is for another chain")
-    if (not 0 < header.target <= MAX_TARGET
-            or int.from_bytes(header.hash, "big") > header.target):
-        raise Invalid("not enough proof-of-work")
+    if not 0 < header.target <= MAX_TARGET or not params.memory_mb and not effort.enough(header, 0):
+        raise Invalid(NO_WORK)
     parent = get_header(header.prev)
     if parent is None:
         raise Orphan("unknown parent")
@@ -978,12 +1020,40 @@ def check_header(params: Params, header: Header, get_header, now: int) -> None:
         raise Invalid("wrong difficulty target")
     if header.timestamp <= parent.timestamp:
         raise Invalid("timestamp not after parent")
+    if params.memory_mb and not work_done and not effort.enough(header, params.memory_mb):
+        raise Invalid(NO_WORK)
     if header.timestamp > now + params.max_future_seconds:
         raise TooEarly("timestamp too far in the future")
     if header.edition != params.edition_at(header.height):
         if header.edition > params.edition_at(header.height + 2**63):       # than the last one known for this network
             raise Newer("block follows later rules than this software knows")
         raise Invalid("block does not follow the rules of its height")
+
+
+def in_a_row(headers: list, last: bytes) -> list:
+    """Those at the front that follow one another, the first of them `last`."""
+    for i, header in enumerate(headers):
+        if header.prev != last:
+            return headers[:i]
+        last = header.hash
+    return headers
+
+
+def sound_but_for_work(params: Params, lookup):
+    """For `effort.ahead`: asks of headers that follow one another whether
+    each keeps all the rules except that its work is done."""
+    before = {}
+
+    def sound(header) -> bool:
+        try:
+            check_header(params, header, lambda h: before.get(h) or lookup(h), 2**64, work_done=True)
+        except Newer:
+            pass                                    # what can be judged of it is as it should be
+        except (Invalid, Orphan):
+            return False
+        before[header.hash] = header
+        return True
+    return sound
 
 
 def aggregate_block(block: Block, cache=None) -> Block:
@@ -1195,7 +1265,8 @@ class Chain:
 
         `signatures_checked` is for a block this node itself validated in
         full before and stored under its seal (see store.DiskBlocks). Every
-        rule is applied again except the signature and proof checks; the
+        rule is applied again except the signature and proof checks (and its
+        work, if that needs memory: a year of it takes an hour); the
         roots still tie the stored signatures to the header.
         """
         p, h = self.params, block.header
@@ -1210,7 +1281,7 @@ class Chain:
             raise Invalid("block format does not match this network")
         if len(block.sig_root) != (HASH_LEN if block.proof else 0):
             raise Invalid("block format does not match this network")
-        check_header(p, h, self._header, int(self._clock()))
+        check_header(p, h, self._header, int(self._clock()), work_done=signatures_checked)
         if block.forgotten:             # only as our own seal vouches for it
             if not signatures_checked or len(block.forgotten) != len(block.txs) or any(t.sig for t in block.txs):
                 raise Invalid("a block without its signatures")

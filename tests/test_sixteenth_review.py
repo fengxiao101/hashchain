@@ -84,7 +84,7 @@ class Claims(Lab):
         """2 again: that node follows far behind, and shows a chain that looks
         whole. The secret went out five blocks after the deadline. (With
         blocks of one second that was still so after the first repair.)"""
-        for seconds in (10, 3, 1):
+        for seconds in (10, 3, 2):
             for pause in (0, 100):          # without it, the wallet's clock hides some of what the node has
                 with self.subTest((seconds, pause)):
                     self.shown.clear()
@@ -463,7 +463,7 @@ class Claims(Lab):
         """The seventeenth review, 1: one miner who dates blocks as late as
         the rules allow made a right clock look slow, and three claims in four
         were refused until it was too late."""
-        for seconds in (1, 3, 10):
+        for seconds in (2, 3, 10):
             self.P = cli_params("lab", 4, seconds)
             self.nodes = [Node(self.P, clock=self.clock) for _ in range(2)]
             for many in (1, 3, 12):

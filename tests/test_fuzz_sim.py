@@ -176,14 +176,19 @@ class NetworkSimulation(unittest.TestCase):
             coin = sum(v[0] for k, v in state.items() if len(k) == 32)
             escrows = [v for k, v in state.items() if k[0] == 3 and len(k) == 33]
             coin += sum(e[1] for e in escrows if e[0] == ZERO_HASH)
-            burned = SIM.entry_cost * sum(self.burns[t] for t in seen)
+            others = burned = SIM.entry_cost * sum(self.burns[t] for t in seen)
+            there = set()
+            for h in node.main[1:]:             # and each account that a payment opened
+                new = {to for tx in node.blocks[h].txs if not tx.action for to, _ in tx.outputs} - there
+                burned += SIM.entry_cost * len(new)
+                there |= new | {node.headers[h].miner}
             self.assertEqual(coin + burned, minted, f"seed {seed}: coins created or lost")
             if len(seen) == len(self.payments):
                 gold = sum(v for k, v in state.items()
                            if len(k) == 65 and k[0] == 2 and k[1:33] == self.token)
                 gold += sum(e[1] for e in escrows if e[0] == self.token)
                 self.assertEqual(gold, 1000, f"seed {seed}: token supply changed")
-                self.assertEqual(burned, 5 * SIM.entry_cost)
+                self.assertEqual(others, 5 * SIM.entry_cost)
                 complete[0] += 1
             self.assertEqual(state_root(node.state()), node.blocks[node.tip].header.state_root)
             # Each payment appears at most once on the final chain.
