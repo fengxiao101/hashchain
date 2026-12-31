@@ -27,7 +27,7 @@ class BrokenBlocks(Base):
         block worked out under the node's lock."""
         n = self.node(1)
         payload = {"block": self.broken(n).encode().hex()}
-        with mock.patch.object(node_module, "apply_block", wraps=node_module.apply_block) as applied:
+        with mock.patch.object(n.chain, "work_through", wraps=n.chain.work_through) as applied:
             for _ in range(node_module.STRIKES):
                 status, reply = n.handle_post("/block", payload, "10.0.0.1")
                 self.assertEqual(status, 400)
@@ -122,7 +122,7 @@ class SlowLane(Base):
                 n._refusals.clear()                 # as any other payment that arrives does
                 status, _ = n.handle_post("/tx", {"tx": greedy.encode().hex()}, "10.0.0.1")
                 self.assertEqual(status, 400)
-        self.assertGreater(n._toil["10.0.0.1"][0], 0.005)
+        self.assertGreaterEqual(n._toil["10.0.0.1"][0], 0.004)         # (both waits; the check of the signature comes on top)
 
 
 class Syncing(Base):

@@ -482,7 +482,7 @@ class MultiSigWallet(unittest.TestCase):
             tx = Tx(PARAMS.chain_id, MULTI_SUITE, bytes.fromhex(self.policy), 0, 900, ((MINER, 1000),))
             record.entries = [wallet.Entry(tx, "settled", 0, (), (5, b""), 5)]
             for height, kept in ((1000, 1), (5 + wallet.DRAFT_EXPIRES_IN, 1), (3000, 0)):
-                record.settle(mock.Mock(height=height, base=0), 1, None)
+                record.settle(mock.Mock(height=height, base=0, params=mock.Mock(notaries=None)), 1, None)
                 self.assertEqual(len(record.entries), kept, height)
 
     def test_a_co_signer_who_signed_the_same_before_is_stopped(self):

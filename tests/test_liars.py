@@ -131,6 +131,7 @@ class Liars(unittest.TestCase):
                 mock.patch.object(node_module, "SYNC_RETRIES", ()), \
                 mock.patch.object(wallet, "_save_view", lambda *a: None), \
                 mock.patch.object(light, "KEEP", rng.choice((5000, 10))), \
+                mock.patch.object(wallet, "steady", lambda: now[0]), \
                 mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0])):
             for step in range(4):
                 for _ in range(rng.randrange(3)):

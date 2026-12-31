@@ -104,10 +104,14 @@ def _library():
     """OpenSSL as a library, or None: then the program does everything."""
     path = openssl()
     if path not in _libraries:
-        out = subprocess.run([path, "version"], capture_output=True, timeout=_TIMEOUT_SECONDS, text=True)
-        version = out.stdout.split(" (Library:")[0].strip()
-        _libraries[path] = library.beside(path, version) if out.returncode == 0 else None
+        version = openssl_version(path)
+        _libraries[path] = library.beside(path, version) if version else None
     return _libraries[path]
+
+
+def openssl_version(path: str) -> str:
+    out = subprocess.run([path, "version"], capture_output=True, timeout=_TIMEOUT_SECONDS, text=True)
+    return out.stdout.split(" (Library:")[0].strip() if out.returncode == 0 else ""
 
 
 class CannotCheck(SignatureError):

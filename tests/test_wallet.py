@@ -324,7 +324,7 @@ class WalletTests(unittest.TestCase):
         wallet was shown 32, saw nine blocks left before 41, and sent it."""
         escrow = self.lock(14)
         later = types.SimpleNamespace(time=lambda: time.time() + 14 * 10, sleep=time.sleep)
-        with mock.patch.object(wallet, "time", later):
+        with mock.patch.object(wallet, "time", later), mock.patch.object(wallet, "steady", later.time):
             out, stop = self.claim(escrow, "--force")
         self.assertSecretKept(stop)
         self.assertIn("would only give the secret away", stop)
@@ -459,7 +459,7 @@ class WalletTests(unittest.TestCase):
         at no cost. The wallet must not call that checked."""
         address = cli.format_address(self.alice.addr)
         later = types.SimpleNamespace(time=lambda: time.time() + 3600, sleep=time.sleep)
-        with mock.patch.object(wallet, "time", later):
+        with mock.patch.object(wallet, "time", later), mock.patch.object(wallet, "steady", later.time):
             out, stop = self.cmd("verify-balance", address, "--confirmations", "0")
             self.assertIn("seconds old", stop)
             self.assertNotIn("balance:", out)
@@ -912,7 +912,7 @@ class SwapTool(unittest.TestCase):
         escrow = self.alice_locks(140)
         frozen = self.a.chain.tip
         later = types.SimpleNamespace(time=lambda: time.time() + 29 * 10, sleep=time.sleep)
-        with mock.patch.object(wallet, "time", later):
+        with mock.patch.object(wallet, "time", later), mock.patch.object(wallet, "steady", later.time):
             out, stop = self.respond(escrow, "--allow-stale", "--their-allow-stale")
         self.assertEqual(self.a.chain.tip, frozen)
         self.assertIsNone(stop, out)
@@ -1588,7 +1588,8 @@ class Sending(unittest.TestCase):
             late[0] += 40
             return real(nodes, client, *args)
         with mock.patch.object(wallet.Nodes, "entry", slow), \
-                mock.patch.object(wallet.time, "time", lambda: clock() + late[0]):
+                mock.patch.object(wallet.time, "time", lambda: clock() + late[0]), \
+                mock.patch.object(wallet, "steady", lambda: clock() + late[0]):
             out, stop = self.claim(escrow)
         self.assertIn("The secret was NOT sent", stop)
         nodes = wallet.Nodes([self.url_b, self.url_a], [self.url_a])
@@ -1815,6 +1816,7 @@ class Sending(unittest.TestCase):
             raise OSError("too slow")
         tx = self.alice.pay(self.bob.addr, 1, 0, params=PARAMS)
         with mock.patch.object(nodes, "_http", http), \
+                mock.patch.object(wallet, "steady", lambda: clock[0]), \
                 mock.patch.object(wallet, "time", mock.Mock(time=lambda: clock[0])):
             for _ in range(9):
                 self.assertEqual(nodes.offer(tx)[0], "taken")

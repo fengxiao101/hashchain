@@ -31,6 +31,7 @@ import fcntl
 import hashlib
 import os
 import random
+import threading
 import time
 from collections import OrderedDict
 
@@ -43,12 +44,13 @@ MAX_HEADERS_PER_REPLY = 500
 MANY = 10**9                    # more than can be counted here
 KEEP = 5000                 # newest headers kept; a fork older than these is refused, loudly
 OUTDATED = ("from block {} on others follow later rules than this software knows, and there is more work in their "
-            "chain than in the one seen here. Get the newer release. Until then do not count on any payment you see")
+            "chain than in the one seen here, or your notaries went with them. Get the newer release. Until then do not count on any payment you see")
 NEWER_BY = 3                # blocks' work by which others must be ahead before their rules are the ones that count
 STOP_BY = 100               # and by which before a miner stops. (Whoever gets ahead by a few for a moment, by luck,
                             # could end a chain for good if everybody stopped at that: nobody would outgrow them)
 COUNT_SECONDS = 60          # longest spent on the work of a branch that follows later rules
 MAGIC = b"HCVIEW3\n"
+MAGIC_HELD = b"HCVIEWN\n"        # of whoever goes by notaries: with the final block that this chain is known to have
 AT_ONCE = 10_000            # blocks of the user's own node whose memory-hard work is all checked, if no more are new
 RECENT = 2000               # if more are: the newest that are checked
 DRAWN = 500                 # and older ones, drawn by lot
@@ -68,8 +70,79 @@ class Disagreement(Invalid):
     can only be compared whole: from the first block on."""
 
 
+class Way:
+    """The hashes of the blocks that lead to the one named with --anchor,
+    learnt from that one downwards.
+
+    A header names the one before it by its hash. So whoever knows the last
+    can tell of each before it whether it is the right one, whoever shows it
+    and without a look at its work. What is learnt is right for good, and one
+    neighbour can go on where another stopped. (Upwards it took a look at the
+    work of every header, again for every few thousand blocks fetched.)"""
+
+    def __init__(self, anchor: tuple, before: "Way" = None):
+        """`before`: a way to an earlier block. What was learnt of it counts
+        here from where the two meet."""
+        self.goal, self._before = anchor, before
+        older = before and before._before
+        if older and older.low > older.top:     # nothing was learnt of it, and there may be thousands of those
+            before._before = older._before      # (`before` itself may be read at this moment)
+        self.top, self.next = anchor        # `next`: the hash of the block below `low`
+        self.low = self.top + 1             # the lowest block that is known
+        self._hashes, self._lock = bytearray(), threading.Lock()
+
+    def add(self, headers: list) -> None:
+        """Take those that lead here. Whoever asks sees by `low` whether any did."""
+        with self._lock:
+            for header in reversed(headers):
+                if header.height >= self.low:       # (known by now: another neighbour was quicker)
+                    continue
+                block_hash = header.hash
+                if block_hash != self.next or header.height != self.low - 1:
+                    return
+                self._hashes += block_hash
+                self.next, self.low = header.prev, header.height
+                self._join()
+
+    def _join(self) -> None:
+        way = self._before
+        while way is not None:
+            with way._lock:
+                if way.low < self.low <= way.top + 1 and way.at(self.low - 1) == self.next:
+                    self._hashes += way._hashes[(way.top - self.low + 1) * HASH_LEN:]
+                    self.next, self.low, self._before = way.next, way.low, way._before
+            way = way._before
+
+    def begin(self, held) -> int:
+        """The first height on the way that is not `held` yet, once all of it
+        is known. (Whoever has a block has all before it.)"""
+        low, high = self.low, self.top
+        while low < high:
+            middle = (low + high) // 2
+            low, high = (middle + 1, high) if self.at(middle) in held else (low, middle)
+        return low
+
+    def at(self, height: int) -> bytes:
+        at = (self.top - height) * HASH_LEN
+        return bytes(self._hashes[at:at + HASH_LEN])
+
+    def has(self, header: Header) -> bool:
+        """For one that is not above the block named."""
+        return self.at(header.height) == header.hash
+
+
 def now() -> float:
     return time.time()
+
+
+_read, _which = getattr(time, "clock_gettime", None), getattr(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None))
+
+
+def steady() -> float:
+    """For how long something takes, and how long ago it was. Nobody can set this clock. (`now` jumps when it is put right: a wait of
+    five seconds became one of a day, and a guard that saw nothing kept still.) It counts the time in which the machine slept, which
+    `monotonic` does not on a Mac or on Linux: after a night with the lid closed, a node had heard from others "a second ago"."""
+    return _read(_which) if _read else time.monotonic()
 
 
 class Drawn:
@@ -243,7 +316,7 @@ class LightClient:
             self.beyond = max(self.beyond or (0, 0, 0), other.beyond)
 
     def __init__(self, params: Params, clock=now):
-        self.params = params
+        self.params, self.held = params, None
         self._clock = clock
         genesis = Chain(params).genesis.header
         self._set([genesis], 0)
@@ -256,6 +329,21 @@ class LightClient:
         self.base_work = base_work
         self.total_work = base_work + sum(work_of(h.target) for h in headers[1:])
         self._by_hash = dict(zip(self.hashes, headers))
+        self._see()
+
+    def _see(self) -> None:
+        """Note whether this chain has the newest final block, while that can
+        be seen: it will be older than what is kept some day."""
+        signed = self.params.signed
+        if signed and self.base <= signed[0] <= self.height:
+            self.held = signed if self.hash_at(signed[0]) == signed[1] else None
+
+    @property
+    def untold(self) -> bool:
+        """Whether nobody can say if it has the newest final block: that one
+        is older than all that is kept, and was not seen to be there."""
+        signed = self.params.signed
+        return bool(signed) and signed[0] < self.base and self.held != signed
 
     # ---- looking at the chain --------------------------------------------
 
@@ -272,6 +360,30 @@ class LightClient:
     def height(self) -> int:
         return self.headers[-1].height
 
+    @property
+    def anchored(self) -> bool:
+        """Whether this chain has the block that was named with --anchor, if
+        one was."""
+        return self.lacks is None
+
+    @property
+    def lacks(self):
+        """(height, hash) of a block that must be in this chain and is not:
+        the one named with --anchor, or the newest that enough notaries
+        signed. (An anchor below `base` was there when the chain went past
+        it: a view is kept for each anchor by itself.)"""
+        if self.untold:
+            return self.params.signed
+        for named in (self.params.anchor, self.params.signed):
+            if named and (self.height < named[0] or named[0] >= self.base and self.hash_at(named[0]) != named[1]):
+                return named
+        return None
+
+    @property
+    def standing(self) -> tuple:
+        """What to weigh it by against others."""
+        return self.anchored, self.total_work
+
     def at(self, height: int) -> Header:
         if not self.base <= height <= self.height:
             raise Invalid("no such block in this view of the chain")
@@ -281,11 +393,19 @@ class LightClient:
         self.at(height)
         return self.hashes[height - self.base]
 
+    @property
+    def final(self) -> int:
+        """Up to this height nothing can be undone any more: enough of the
+        user's notaries signed that block, and it is in this chain. (0: none.)"""
+        signed = self.params.signed
+        return signed[0] if signed and self.anchored else 0
+
     def confirmed(self, confirmations: int) -> Header:
-        """The header `confirmations` blocks below the tip."""
-        if confirmations < 0 or self.height - confirmations < 0:
+        """The header `confirmations` blocks below the tip, or the newest
+        that is final: no number of blocks says more than that."""
+        if confirmations < 0 or self.height - confirmations < 0 and not self.final:
             raise Invalid("chain is shorter than the confirmations asked for")
-        return self.at(self.height - confirmations)
+        return self.at(max(self.height - confirmations, self.final))
 
     def balance(self, addr: bytes, proof: dict, confirmations: int = 6) -> tuple:
         """(balance, nonce) of `addr` as of `confirmations` blocks ago, or Invalid."""
@@ -332,6 +452,8 @@ class LightClient:
         `fetch(height)` returns encoded headers of the node's best chain
         from `height` on (none if there are none). Hostile.
         """
+        self._see()
+        signed, passed = self.params.signed, None
         start, batch = self._find_join(fetch)
         if not batch:
             if whatever_its_work and self.height > start - 1:
@@ -371,6 +493,10 @@ class LightClient:
                         self.marks.add(name)
             if start <= self.watch:
                 self.watched = watched
+            if self.held and start <= self.held[0]:
+                self.held = None                # that part is replaced, whether or not it is known today what is final
+            if signed and start <= signed[0] < height:
+                self.held = passed
             if cut_work is not None:
                 self._set(fresh, cut_work)
             else:
@@ -404,7 +530,9 @@ class LightClient:
                         unseen, more, newer = count_unseen(self.params, after, len(batch), lookup,
                                                            lambda height: self._twice(fetch, height),
                                                            max(self.against, self.to_outweigh) - work)
-                        if whatever_its_work or work + more > self.total_work:
+                        # (A chain that goes past the block named with --anchor without it says nothing about ours.)
+                        known = all(named is None or height > named[0] for named in (self.params.anchor, self.params.signed))
+                        if known and (whatever_its_work or work + more > self.total_work):
                             self.beyond = max(self.beyond or (0, 0, 0), (work + more, height - 1 + unseen, newer))
                         return adopt()
                     fresh.append(header)
@@ -418,6 +546,8 @@ class LightClient:
                             ends.append(header_hash)
                 if height == self.watch:
                     watched = header_hash
+                if signed and (height, header_hash) == signed:
+                    passed = signed
                 work += work_of(header.target)
                 prev, height = header_hash, height + 1
             if len(fresh) > 2 * KEEP:                   # a long first sync: let the oldest go
@@ -488,14 +618,17 @@ class LightClient:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
             stored = LightClient.load(self.params, path, self._clock)
-            if stored is not None and stored.total_work > self.total_work and not whatever_its_work and not stored.sampled:
+            if stored is not None and stored.standing > self.standing and not whatever_its_work and not stored.sampled:
                 return
             files.replace(path, self._bytes())
         finally:
             os.close(lock)
 
     def _bytes(self) -> bytes:
-        body = (MAGIC + self.params.chain_id + bytes([self.sampled]) + self.base_work.to_bytes(40, "big")
+        self._see()
+        height, block_hash = self.held or (0, bytes(HASH_LEN))
+        body = ((MAGIC_HELD if self.params.notaries else MAGIC) + self.params.chain_id + bytes([self.sampled])
+                + self.base_work.to_bytes(40, "big") + (height.to_bytes(8, "big") + block_hash if self.params.notaries else b"")
                 + b"".join(h.encode() for h in self.headers))
         return body + hashlib.sha256(body).digest()
 
@@ -540,14 +673,15 @@ class LightClient:
     def _from_bytes(params: Params, raw: bytes, clock):
         body, digest = raw[:-32], raw[-32:]
         head = len(MAGIC) + HASH_LEN
-        if hashlib.sha256(body).digest() != digest or body[:head] != MAGIC + params.chain_id:
+        if hashlib.sha256(body).digest() != digest or body[:head] != (MAGIC_HELD if params.notaries else MAGIC) + params.chain_id:
             return None
         client = LightClient(params, clock)
         size = len(client.headers[0].encode())
         try:
             r = Reader(body[head:])
             sampled, base_work = r.take(1) != b"\0", int.from_bytes(r.take(40), "big")
-            rest = body[head + 41:]
+            final = (int.from_bytes(r.take(8), "big"), r.take(HASH_LEN)) if params.notaries else (0, b"")
+            rest = body[head + 41 + (8 + HASH_LEN if params.notaries else 0):]
             headers = [decode_header(rest[i:i + size]) for i in range(0, len(rest), size)]
         except DecodeError:
             return None
@@ -567,6 +701,7 @@ class LightClient:
         for before, header in zip(headers, headers[1:]):
             if header.prev != before.hash or not params.memory_mb and not effort.enough(header, 0):
                 return None
+        client.held = final if final[0] else None
         client._set(headers, base_work)
         client.sampled = sampled
         return client

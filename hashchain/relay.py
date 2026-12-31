@@ -208,7 +208,7 @@ class Courier(net.Outbox):
         return time.monotonic() < self._plain_until
 
     def _take(self) -> tuple:
-        if self._blocks or self._plain():
+        if self._blocks or self._votes or self._plain():
             return super()._take()
         some = [self._payments.popleft()[1] for _ in range(min(OFFER_MAX, len(self._payments)))]
         return "/have", some, len(some)

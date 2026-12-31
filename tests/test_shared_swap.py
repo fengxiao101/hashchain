@@ -32,6 +32,7 @@ class SharedSwap(test_wallet.SwapTool):
         self.draft = os.path.join(folder.name, "swap.json")
         mine_on(self.b, self.shared)
         mine_on(self.a, self.bob.addr)              # Bob's everyday key has a little coin there
+        self.assertIsNone(run("network-keep", base=test_wallet.BASE)[1])        # (he asked somebody on it for its name and number)
 
     def drafted(self, escrow, *extra):
         return run("multisig-swap", self.policy, self.draft, 70_000, "--claim-key", self.bob.file,
@@ -170,6 +171,38 @@ class SharedSwap(test_wallet.SwapTool):
             out, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000)
             self.assertIn("does not pay the shared account or the claim key", stop)
         self.assertIn("Nothing was sent", stop)
+        self.assertEqual(self.b.pool.keys(), [])
+
+    def test_a_note_that_names_a_network_with_easier_work(self):
+        """The right name, and settings by which whoever changed the note made a chain alone."""
+        self.assertIsNone(self.drafted(self.alice_locks(200, recipient=self.shared))[1])
+        self.signed()
+        self.forget()
+        good = open(self.draft).read()
+        for change in ({"bits": 5}, {"memory": 2}, {"spacing": 11}, {"rules": 3}):
+            open(self.draft, "w").write(good)
+            self.altered(**change)
+            _, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
+            (key_, value), = change.items()
+            self.assertIn(f"the draft says --their-{key_} {value}", stop)
+        for name in ("theirs\r\x1b[2J", "caf\u00e9"):                       # (it could wipe the true number away)
+            open(self.draft, "w").write(good)
+            self.altered(network=name)
+            _, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
+            self.assertIn("cannot be read", stop)
+            self.assertTrue(stop.isprintable() and stop.isascii(), stop)
+        open(self.draft, "w").write(good)
+        note = json.loads(good)["swap"]
+        tx = mock.Mock(txid=b"x", action=(0,) * 6)
+        args = mock.Mock(network="here", bits=4, spacing=10, memory=0, rules=4, aggregate=False)
+        self.assertNotIn("--bits 4 --spacing 10 --memory 0 --rules 4)", cli._next_in_swap(args, tx, note))      # its name is enough
+        self.assertIsNone(run("network-forget", base=test_wallet.BASE[:2])[1])
+        self.assertIn("--bits 4 --spacing 10 --memory 0 --rules 4)", cli._next_in_swap(args, tx, note))
+        for change in ({}, {"bits": 5}):
+            self.altered(**change)
+            _, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
+            self.assertIn("only somebody's word", stop)
+            self.assertIn("network-keep", stop)
         self.assertEqual(self.b.pool.keys(), [])
 
     def test_a_note_that_names_the_thiefs_key(self):

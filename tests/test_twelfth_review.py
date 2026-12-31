@@ -300,6 +300,18 @@ class DamagedDisk(Base):
 
 
 class Stopping(unittest.TestCase):
+    def test_a_signal_at_any_moment_of_the_wait(self):
+        """Once in some 1,600 tests a node did not stop: the signal came while the wait held the lock that it needed."""
+        code = ("import random, signal, time\nfrom hashchain.__main__ import Told\nend = time.time() + 4\n"
+                "while time.time() < end:\n"
+                "    told = Told()\n    signal.signal(signal.SIGALRM, told.now)\n"
+                "    signal.setitimer(signal.ITIMER_REAL, random.uniform(1e-6, 6e-5))\n"
+                "    while not told.wait(0.00002): pass\n"
+                "print('all')")
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stdout, "all\n", done.stderr)
+        self.assertNotIn("Event", "".join(cli.cmd_node.__code__.co_names))      # (and the node goes by that)
+
     def test_a_node_started_by_a_script_stops_when_told(self):
         """Found by the soak: started with `&`, a node ignored Ctrl-C."""
         for number in (signal.SIGINT, signal.SIGTERM):

@@ -126,6 +126,7 @@ class ClocksAlways(Lab):
             if self.deadline <= true.chain.height:
                 return "too late to ask"
         with mock.patch.object(wallet, "http_json", http), \
+                mock.patch.object(wallet, "steady", lambda: self.now[0]), mock.patch.object(cli, "steady", lambda: self.now[0]), \
                 mock.patch.object(wallet, "time", mock.Mock(time=lambda: self.now[0] + wallet_off, sleep=self.nap)), \
                 mock.patch.object(cli, "time", mock.Mock(time=lambda: self.now[0] + wallet_off, sleep=self.nap)), \
                 mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(self.folder, f"home{seed}")}), \

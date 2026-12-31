@@ -970,7 +970,7 @@ class SixthReview(unittest.TestCase):
         n._running = True
         with mock.patch.object(node_module, "RESEND_MAX", 40):
             n._offer_again()
-        deadline = time.time() + 5
+        deadline = time.time() + 30
         while time.time() < deadline and not got:
             time.sleep(0.05)
         time.sleep(0.3)

@@ -440,6 +440,9 @@ class LongLooks(Base):
             clock = mock.patch.object(module.time, "time", lambda: self.now)
             clock.start()
             self.addCleanup(clock.stop)
+        clock = mock.patch.object(wallet, "steady", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.far, self.slow, self.few, self.gone, self.made, self.began = {}, {}, {}, {}, {}, self.now
         served = mock.patch.object(wallet, "http_json", self.http)
         served.start()

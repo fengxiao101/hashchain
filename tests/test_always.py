@@ -389,8 +389,8 @@ class WalletAlways(unittest.TestCase):
                 mock.patch.object(files, "to_disk", lambda fd: None), \
                 mock.patch.object(files, "folder_to_disk", lambda path: None), \
                 mock.patch.dict(os.environ, {"HASHCHAIN_HOME": home}), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), \
-                mock.patch.object(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), \
+                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(wallet, "steady", lambda: now[0]), \
+                mock.patch.object(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(cli, "steady", lambda: now[0]), \
                 mock.patch.object(light, "KEEP", 45):
             told = set()                                    # amounts the wallet has said are finished
 
@@ -808,8 +808,8 @@ class WatchingAlways(unittest.TestCase):
                 mock.patch.object(files, "folder_to_disk", lambda path: None), \
                 mock.patch.object(files, "replace", replace_file), \
                 mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(folder.name, "home")}), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), \
-                mock.patch.object(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), \
+                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(wallet, "steady", lambda: now[0]), \
+                mock.patch.object(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(cli, "steady", lambda: now[0]), \
                 mock.patch.object(light, "time", mock.Mock(time=lambda: now[0])):
             for i in range(rng.choice((0, 1, 1, 2))):
                 command("send", key, cli.format_address(shop), 5000 + i, "--expires-in", rng.choice((12, 14, 40)))
@@ -978,6 +978,7 @@ class SharedAlways(unittest.TestCase):
                 mock.patch.object(wallet, "LOOK_BACK", 3), \
                 mock.patch.object(files, "to_disk", lambda fd: None), \
                 mock.patch.object(files, "folder_to_disk", lambda path: None), \
+                mock.patch.object(wallet, "steady", lambda: now[0]), \
                 mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=lambda s: None)):
             out, _ = do(0, "multisig-new", 2, *(f"1:{sig.public_key(path)[1].hex()}" for path, _ in owners))
             policy, account = out.split("policy:")[1].split()[0], out.split("address:")[1].split()[0]

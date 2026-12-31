@@ -377,3 +377,73 @@ sender's coin.
 Last, `floor(reward / 2^floor(height / halving_interval))` (0 from 64 halvings
 on) and all fees are added to the account of the miner's address, which is made
 if it is not there, even with nothing.
+
+## 11. Notaries
+
+This is not a rule for blocks: no block is valid or invalid by it. It says what the votes of
+some notaries mean for whoever goes by them.
+
+A user names `N` notaries by address, 1 to 16 of them, all different, and the number `M` that is
+enough: `N < 2 * M` and `M <= N`. If they name no number, `M = floor(2 * N / 3) + 1`.
+
+    circle = H("notaries", u8(M) || the N addresses, sorted as bytes)
+
+Only blocks whose height can be divided by 5 are voted on, block 0 among them. A vote goes from
+one, the source, to a higher one, the target.
+
+    link   = u64(source height) || source block's hash || u64(target height) || target block's hash
+    vote   = u8(1) || u8(suite) || public key || circle || u8(rules) || link || signature
+    signed = "hashchain/v1/notary" || 0x00 || chain_id || circle || u8(rules) || link
+
+`rules` is the edition of the rules by which the target is made (the first byte of its header). The suite is 1, 2 or 3 (section 3), and the length of the key and of the signature is that
+suite's. Nothing may follow. A vote **counts** if
+
+- it can be read so,
+- its circle is that of the notaries and the number gone by,
+- its `rules` are those of the network (if they change at some height: those that hold at the target's height),
+- `address(suite, public key)` is one of the notaries,
+- both heights can be divided by 5, the source is lower than the target, and the target is below 2^63, and
+- its signature is good for `signed` under its key.
+
+The same notary voting for the same link twice counts once. The order in which votes come, and
+how often, makes no difference to what follows. Nothing here asks whether a block exists or whether the target
+comes after the source: whoever has the blocks sees that. So a source of height 0 with another hash than
+that of block 0 is another source. (The address of a policy, suite 5, can be named, and can never vote.)
+
+- A block is **agreed** if votes for one link to it, by `M` or more different notaries, count. (Votes for links
+  from different sources are not added up. It is not asked whether the source is agreed: some honest notary
+  among the `M` saw to that.)
+- A block is **final** if its height is above 0 and votes of `M` or more different notaries for one link from it to a block
+  exactly 5 higher count. (It is not asked whether it is agreed: again, some honest one saw to that.)
+- Whoever goes by them goes by the highest agreed and the highest final block. If there is none, by neither. (Two of the same height can only
+  be there if `2 * M - N` or more notaries are false. Then nothing is said here.)
+- Two votes of one notary that count **contradict** each other if they are for different links and
+  have the same target height, or if one has both a lower source height and a higher target height
+  than the other. Its votes count all the same. Only votes among the same notaries, with the same `M` and `rules` that count here are held against each other.
+
+If `M` or more notaries have cast votes that would count but for `rules` that are higher than those of the network, whoever sees
+that should get newer software: the others went on by later rules.
+
+An **honest notary** votes from the highest block that it knows to be agreed, block 0 if there is none, and only
+to a block that comes after that one in the chain it follows. Each of its votes goes to a greater height than all before, and
+never from a lower one than any before. "Before" means here: among those of its votes that count under the rules it goes by now,
+and those cast under the same `rules` as the new one. While it has voted from a higher block than it knows to be agreed, it is
+silent, and sends again its votes for the blocks that later votes (its own and others') start from. The same vote again is no second one.
+
+**Questions and answers.** A notary that starts may have been put back from an old copy, and then does
+not know what it signed since. So it asks the others:
+
+    word   = u8(1) || u8(suite) || public key || circle || to || u64(count) || nonce
+             || u64(agreed) || u32(length of vote) || vote || signature
+    signed = "hashchain/v1/notaries' word" || 0x00 || chain_id || circle || to || u64(count) || nonce
+             || u64(agreed) || u32(length of vote) || vote
+
+- A **question** has the author's own address as `to`, 32 bytes drawn by lot as `nonce`, `agreed = 0` and no vote. Of two
+  questions of one notary the one with the higher `count` holds (milliseconds since 1970, or more than its last one).
+- An **answer** has the address of the one who asked as `to`, and the same `count` and `nonce`. `agreed` is the height of the highest block
+  that its author knows to be agreed. `vote` is the vote of the one who asked, among these notaries, with the highest target that the
+  author still has (a vote below the last final block need not be kept), or empty.
+
+If its own record is certain to be its last one, it votes only when `M - 1` others have answered this question; else when all `N - 1` have
+(a vote that made nothing final may be known to one of them only). It waits until what each of them says is agreed is so for it too (else their
+votes may be older than what they have thrown away). The votes in the answers count as its own.

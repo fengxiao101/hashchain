@@ -135,7 +135,7 @@ class Names(unittest.TestCase):
     def said(self, *argv):
         said = []
         with mock.patch.object(sys, "argv", ["hashchain", *argv]), mock.patch("builtins.print", lambda *a, **k: said.append(a[0])), \
-                mock.patch.object(Node, "start", lambda *a: 1), mock.patch.object(cli.threading.Event, "wait", lambda *a: True), \
+                mock.patch.object(Node, "start", lambda *a: 1), mock.patch.object(cli.Told, "wait", lambda *a: True), \
                 mock.patch.object(cli.signal, "signal"):
             cli.main()
         return "\n".join(said)

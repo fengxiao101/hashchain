@@ -30,6 +30,7 @@ from .chain import (CLAIM, DEPOSIT, ISSUE, LOCK, ON_VAULTS, ORDER, PAY, REFUND, 
                     Invalid)
 from .encoding import H
 from .state import escrow_key, pool_key, token_balance_key, token_key, vault_key
+from .light import steady
 from .wallet import Stop, show_address
 
 LATEST = 20                 # blocks on the first page
@@ -116,10 +117,13 @@ class Explorer:
     def client(self):
         with self._lock:
             if time.monotonic() - self._looked > FRESH_SECONDS:
-                self._client = self._view(self._client, time.time() + PATIENCE, self._hear)
+                self._client = self._view(self._client, steady() + PATIENCE, self._hear)
                 self._looked = time.monotonic()
                 if not self._client.short_of:       # it has caught up
                     for name in [n for n in self._warned if n.startswith("NOTE: this chain has")]:
+                        del self._warned[name]
+                if self._client.anchored and not getattr(self._client, "unsure", False):
+                    for name in [n for n in self._warned if n.startswith(("NOTE: the chain shown has", "NOTE: your own node has not got"))]:
                         del self._warned[name]
             return self._client
 
@@ -250,6 +254,9 @@ class Explorer:
                 ("Time", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(header.timestamp))),
                 ("Mined by", self.address(header.miner) if height else "nobody"),
                 ("State root", tag("code", header.state_root.hex())), ("Target", tag("code", f"{header.target:064x}"))]
+        if client.params.notaries:
+            rows.insert(2, ("Final", "yes: enough of your notaries signed it, or a later one" if height <= client.final else
+                            f"NOT YET: your notaries have signed up to block {number(client.final)}"))
         page = [tag("h1", f"Block {number(height)}"), tag("p", around), table(("", ""), rows)]
         if height and block is None:
             return [*page, tag("p", "No node shows what is in it.")]
@@ -281,6 +288,8 @@ class Explorer:
                 if e.what not in ("claim?", "vault?") or e.other == addr]
         unsure = sum(e.what in ("claim?", "vault?") and e.other != addr for e in events)
         return [tag("h1", "Address"), tag("p", tag("code", show_address(addr))),
+                tag("p", "Before you pay an address, get it from the person, not from here: thieves make some that look like another and send a "
+                         "little coin from them, to be copied by mistake."),        # (no names here: others on this machine could read them)
                 table(("#Coin", "#Payments made"), [(number(balance), number(count))]),
                 tag("h2", f"In the newest {client.height - low + 1} blocks"),
                 table(("Block", "What", "#Amount", "With"), rows) if rows else tag("p", "Nothing."),

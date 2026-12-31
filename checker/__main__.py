@@ -10,8 +10,9 @@ from .openssl_verify import OpenSSL
 from .rules import Bad, Checker, Network, number
 
 
-def arguments(argv):
-    p = argparse.ArgumentParser(prog="python3 -m checker", description=__doc__)
+def options(prog, description):
+    """A parser for FILE and the options that say which network it is."""
+    p = argparse.ArgumentParser(prog=prog, description=description)
     p.add_argument("file")
     # TEXT: section 2 gives no default for the name, so it has to be given.
     p.add_argument("--name", "--network", required=True)
@@ -27,17 +28,25 @@ def arguments(argv):
     p.add_argument("--memory-mb", "--memory", type=int, default=2)
     p.add_argument("--max-new", type=int, default=4)
     p.add_argument("--rules", type=int, default=4, help="3 or 4")
-    a = p.parse_args(argv)
+    return p
+
+
+def network_of(p, a):
+    """The Network that the arguments `a`, read by `p`, describe."""
     if a.difficulty_bits is None:
         a.difficulty_bits = 12 if a.memory_mb else 20
     if a.halving_interval is None:
         a.halving_interval = max(1, 126_230_400 // max(1, a.block_seconds))
-    fields = dict(vars(a))
-    del fields["file"]
     try:
-        return a.file, Network(**fields)
+        return Network(name=a.name, **{field: getattr(a, field) for field in Network.RANGES})
     except ValueError as error:
         p.error(str(error))
+
+
+def arguments(argv):
+    p = options("python3 -m checker", __doc__)
+    a = p.parse_args(argv)
+    return a.file, network_of(p, a)
 
 
 def blocks_of(file):

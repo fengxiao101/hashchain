@@ -34,6 +34,15 @@ class TooEarly(Invalid):
     but in a while it may not be: nothing before it is any worse for it."""
 
 
+class StateDamaged(OSError):
+    """What is on the disk about balances is not what was put there. The
+    blocks still say what the balances are: see `chain.Chain.state`."""
+
+
+class Gone(StateDamaged):
+    """That part was let go: only a snapshot that nobody keeps still names it."""
+
+
 class CannotCheck(Invalid):
     """Refused because this machine cannot check signatures just now. (An
     Invalid, so that whatever does not know the difference refuses it.)"""
@@ -202,7 +211,24 @@ class _Branch:
         self.left, self.right, self.hashes = left, right, hashes
 
 
+class Far:
+    """A part of the tree that is on the disk (see shelf.py): where, and the
+    hash that it must have. An empty part is never far."""
+    __slots__ = ("file", "place", "hash")
+
+    def __init__(self, file, place: int, node_hash: bytes):
+        self.file, self.place, self.hash = file, place, node_hash
+
+
+def _near(node, depth: int):
+    """That part itself, from the disk if need be. It is left out of the tree
+    it was asked for in: else reading would fill the memory again."""
+    return node.file.shelf.fetch(node, depth) if isinstance(node, Far) else node
+
+
 def _hash(node, depth: int) -> bytes:
+    if isinstance(node, Far):
+        return node.hash
     if not isinstance(node, _Branch):
         return EMPTY if node is None else _tree_hash(_by_path(_unpack(node)), depth)
     left, right = node.hashes
@@ -221,6 +247,7 @@ def _split(placed: list, depth: int):
 
 def _insert(node, entry: bytes, key: bytes, path: int, depth: int):
     """The tree with `entry` added or replaced at `path`. Returns (tree, added)."""
+    node = _near(node, depth)
     if isinstance(node, _Branch):
         if _bit(path, depth):
             right, added = _insert(node.right, entry, key, path, depth + 1)
@@ -236,15 +263,18 @@ def _insert(node, entry: bytes, key: bytes, path: int, depth: int):
 
 def _delete(node, key: bytes, path: int, depth: int):
     """The tree without the entry `key`, which is in it."""
+    node = _near(node, depth)
     if not isinstance(node, _Branch):
         return _pack([e for e in _unpack(node) if not e.startswith(key)])
     left, right, (left_hash, right_hash) = node.left, node.right, node.hashes
     if _bit(path, depth):
         right, right_hash = _delete(right, key, path, depth + 1), None
+        changed, other = right, left
     else:
         left, left_hash = _delete(left, key, path, depth + 1), None
-    if not isinstance(left, _Branch) and not isinstance(right, _Branch):
-        few = _unpack(left or b"") + _unpack(right or b"")
+        changed, other = left, right
+    if not isinstance(changed, _Branch) and not isinstance(other := _near(other, depth + 1), _Branch):
+        few = _unpack(changed or b"") + _unpack(other or b"")
         if len(few) <= PACK // 2:               # (half, so that one that comes and goes does not split it each time)
             return _pack(few)
     return _Branch(left, right, (left_hash, right_hash))
@@ -272,10 +302,11 @@ class State:
 
     def _find(self, key: bytes):
         key = _full(key)
-        path, node, depth = _path(key), self._tree, 0
+        path, node, depth = _path(key), _near(self._tree, 0), 0
         while isinstance(node, _Branch):
             node = node.right if _bit(path, depth) else node.left
             depth += 1
+            node = _near(node, depth)
         return next((e for e in _unpack(node or b"") if e.startswith(key)), None)
 
     def get(self, key: bytes, default=None):
@@ -314,12 +345,13 @@ class State:
 
     def items(self):
         """Every (key, value), accounts under their bare address. Order is by path."""
-        stack = [self._tree]
+        stack = [(self._tree, 0)]
         while stack:
-            node = stack.pop()
+            node, depth = stack.pop()
+            node = _near(node, depth)
             if isinstance(node, _Branch):
-                stack.append(node.right)
-                stack.append(node.left)
+                stack.append((node.right, depth + 1))
+                stack.append((node.left, depth + 1))
             elif node is not None:
                 for _, entry in sorted(_by_path(_unpack(node))):
                     yield _short(_key(entry)), _value(entry)
@@ -347,13 +379,15 @@ class State:
     def prove(self, key: bytes) -> dict:
         """Evidence, checkable against root() alone, of one entry's value or
         of its absence. `key` is a full tagged key."""
-        path, node, siblings, depth = _path(key), self._tree, [], 0
-        tree_root = _hash(node, 0)                      # (after this every branch knows its hashes)
+        path, siblings, depth = _path(key), [], 0
+        tree_root = _hash(self._tree, 0)                # (after this every branch knows its hashes)
+        node = _near(self._tree, 0)
         while isinstance(node, _Branch):
             side = _bit(path, depth)
             siblings.append(node.hashes[1 - side])
             node = node.right if side else node.left
             depth += 1
+            node = _near(node, depth)
         placed = _by_path(_unpack(node or b""))
         while len(placed) > 1:
             sides, side = _halves(placed, depth), _bit(path, depth)

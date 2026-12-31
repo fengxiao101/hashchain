@@ -40,7 +40,7 @@ def folder_to_disk(path: str) -> None:
     """Make a file's creation or renaming permanent, not just its contents."""
     fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
     try:
-        os.fsync(fd)
+        to_disk(fd)                         # (on a Mac, fsync alone leaves it to the drive when)
     except OSError:
         pass                                # not every file system allows it; the data itself is safe
     finally:

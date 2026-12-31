@@ -14,8 +14,9 @@ from typing import NamedTuple
 from . import effort, exchange, sig
 from .encoding import H, HASH_LEN, PREFIX, U64_MAX, DecodeError, Reader, merkle_root, u8, u32, u64
 from .index import Column, Hashes, Path
+from .shelf import Kept
 from .state import (CannotCheck, TAG_ACCOUNT, TAG_ESCROW, TAG_TOKEN, TAG_TOKEN_BALANCE,  # noqa: F401 (re-exported)
-                    Invalid, Newer, State, TooEarly, account_key, account_proof, decode_value, entry_proof,
+                    Invalid, Newer, State, StateDamaged, TooEarly, account_key, account_proof, decode_value, entry_proof,
                     escrow_key, pool_key, share_key, state_root, token_balance_key, token_key, vault_key,
                     verify_account_proof, verify_entry_proof)
 
@@ -53,6 +54,10 @@ STATE_BUDGET = 75_000             # and what they may have changed between them:
                                   # each entry. (320 full blocks took 0.9 GB, for a third of a reward.)
 STATE_ALWAYS = 61                 # the last few are kept whatever they cost (260 MB at most). Wallets ask what a pool's
                                   # price was up to 60 blocks ago, and without an answer nobody can trade
+AWAY_AFTER = 2_000                # entries written after which balances go from memory to the disk, if there is one
+KEEP_AFTER = 50_000               # and after which, or after so many blocks, all of it is made sure of there: what
+MOST_LEFT_OUT = 10_000            # stored blocks that did not hold, beyond which there is no quick start
+KEEP_BLOCKS = 1_000               # came since is worked out again at the next start
 STATE_CHECKPOINT = 256            # plus one kept every this many blocks, fewer further back
 PINNED_BUDGET = 150_000           # and what those may keep in memory that newer ones do not share:
                                   # up to 3.2 kB for each entry
@@ -191,6 +196,10 @@ class Params:
     max_new: int = 0                   # accounts one payment may open, and others one gift of a token may go to; 0: any
     rules: int = FIRST_EDITION         # the edition that the network began with
     changes: tuple = None              # as in CHANGES. Not in the id: the network stays the same one
+    anchor: tuple = None               # (height, hash) of a block that its user knows to be right: no chain without it is
+                                       # followed past that height, whatever its work. Not in the id either
+    notaries: tuple = None             # (their addresses, how many of them are needed): whom its user goes by. Nor this
+    signed: tuple = None               # for a wallet: (height, hash) of the newest block that enough of them signed
 
     def __post_init__(self):
         if self.changes is None:
@@ -209,6 +218,8 @@ class Params:
                 and 0 <= self.entry_cost <= 2**53 and 0 <= self.genesis_time <= 2**40
                 and 0 <= self.max_new <= MAX_OUTPUTS):
             raise ValueError("params out of range")
+        if self.anchor is not None and not (0 < self.anchor[0] < 2**63 and len(self.anchor[1]) == HASH_LEN):
+            raise ValueError("an anchor is a height above 0 and a hash")
         if self.memory_mb not in effort.SIZES:
             raise ValueError(f"memory_mb must be one of {effort.SIZES}")
         if 2 * self.reward * self.halving_interval > U64_MAX:       # all the coin there can ever be
@@ -1111,6 +1122,10 @@ def check_header(params: Params, header: Header, get_header, now: int, work_done
         raise Orphan("unknown parent")
     if header.height != parent.height + 1:
         raise Invalid("wrong height")
+    if params.anchor and header.height == params.anchor[0] and header.hash != params.anchor[1]:
+        raise Invalid("this chain is not the one that was named with --anchor")
+    if params.signed and header.height == params.signed[0] and header.hash != params.signed[1]:
+        raise Invalid("this chain is not the one that your notaries signed")
     if header.target != compute_next_target(params, parent, get_header):
         raise Invalid("wrong difficulty target")
     if header.timestamp <= parent.timestamp:
@@ -1182,9 +1197,10 @@ class Chain:
     seen stays.
     """
 
-    def __init__(self, params: Params, clock=time.time, blocks=None):
+    def __init__(self, params: Params, clock=time.time, blocks=None, shelf=None):
         """`blocks` is where block bodies are kept: a dictionary by default,
-        or anything that behaves like one (see store.DiskBlocks)."""
+        or anything that behaves like one (see store.DiskBlocks). `shelf`:
+        where balances go that need not be in memory (shelf.Shelf)."""
         self.params = params
         self._clock = clock
         if params.aggregation and not sig.lean_available():
@@ -1216,6 +1232,21 @@ class Chain:
         self.tip = genesis.hash
         self.main = Path(hashes, [genesis.hash])              # main[height] = block hash on the best chain
         self.dropped = []                       # what the last change of tip took off it
+        self.shelf, self.shelf_error = shelf, None
+        self._to_put_away = self._to_keep = 0   # entries written since then
+        self._kept_at = 0                       # how many blocks there were at the last checkpoint
+        # The trees of the last checkpoint, until its newest block has come
+        # by: blocks before it that this node has sealed are not worked
+        # through again.
+        self._resume = shelf.open() if shelf else None
+        # Blocks in the store that did not hold when it was last read (or have
+        # not so far). They may carry our seal, from before a change of the
+        # rules, and must not come in at the next start as if they had been
+        # looked at.
+        self.signed = None                  # (height, hash) of the newest block that is final by the user's notaries, if any
+        self.agreed = None                  # and of the newest one that they agreed on. That can still move to another branch
+        self.left_out = set()
+        self.after_those = {}               # those that follow one of them, by which: none can come in before it
 
     @property
     def height(self) -> int:
@@ -1225,6 +1256,62 @@ class Chain:
     def total_work(self) -> int:
         return self.work[self.tip]
 
+    @property
+    def anchored(self) -> bool:
+        """Whether the best chain has the block that was named with --anchor
+        (or none was). Until then it says nothing about any balance."""
+        return self.params.anchor is None or self.height >= self.params.anchor[0]
+
+    @property
+    def settled(self) -> int:
+        """The height below which this chain is never left again."""
+        if not self.anchored:
+            return 0
+        return max(self.params.anchor[0] if self.params.anchor else 0, self.signed[0] if self.has(self.signed) else 0)
+
+    @property
+    def firm(self) -> int:
+        """The height below which no work makes us leave this chain."""
+        return max(self.settled, self.agreed[0] if self.anchored and self.has(self.agreed) else 0)
+
+    def has(self, named) -> bool:
+        """Whether that block (height, hash) is in the best chain."""
+        return bool(named) and named[0] <= self.height and self.main[named[0]] == named[1]
+
+    def settle(self, height: int, block_hash: bytes, final: bool = True) -> bool:
+        """No work makes us go back behind this block, which we hold: enough
+        notaries signed it. False if it is on a branch that leaves ours below
+        what is settled already: then nothing changes. (Not `final`: they may
+        yet agree on a later one of another branch.)"""
+        self.dropped = []
+        if not 0 < height or self.headers[block_hash].height != height:
+            return False
+        fork, _ = self._path_from_main(block_hash)
+        if fork < min(self.settled, height):
+            return False
+        if fork < height:                   # on to the best chain that has it, whatever the work of ours
+            after, best, least = {block_hash: True}, block_hash, self.work[block_hash]
+            for tip in sorted((h for h, work in self.work.items() if work > least), key=self.work.get, reverse=True):
+                path, cursor = [], tip
+                while cursor not in after:
+                    if self.headers[cursor].height <= height:       # (another block of that height, or below it)
+                        after[cursor] = False
+                        break
+                    path.append(cursor)
+                    cursor = self.headers[cursor].prev
+                after.update(dict.fromkeys(path, after[cursor]))
+                if after[tip]:
+                    best = tip
+                    break
+            self.state(best)                # if one of its blocks cannot be read, nothing has changed yet
+            fork, branch = self._path_from_main(best)
+            self._set_tip(best, fork, branch)
+        if final:
+            self.signed = height, block_hash
+        else:
+            self.agreed = height, block_hash
+        return True
+
     # ---- balances ------------------------------------------------------
 
     def state(self, block_hash: bytes = None) -> State:
@@ -1233,6 +1320,8 @@ class Chain:
         The result is shared: take `.copy()` (which is free) before changing it.
         """
         block_hash = block_hash or self.tip
+        if self.shelf and self.shelf.damaged:
+            self._start_over()
         path, cursor = [], block_hash
         while True:
             found = self._pinned.get(cursor)
@@ -1254,7 +1343,86 @@ class Chain:
             # Remember every step, not just the last: a request for the
             # block before this one must not replay the same blocks again.
             self._remember(h, block.header.height, state)
+            self._make_room(state)
         return state.copy()
+
+    # ---- balances on the disk --------------------------------------------
+
+    @property
+    def resuming(self) -> bool:
+        """Whether the newest block of the checkpoint has not come by yet."""
+        return self._resume is not None
+
+    def _start_over(self) -> None:
+        """What is on the disk about balances is damaged. The blocks say what
+        they are: every one is worked through again."""
+        first = self.main[0]
+        self._pinned, self._pinned_at, self._pinned_when = {first: State()}, {first: 0}, {first: 0}
+        self._recent.clear()
+        self._writes.clear()
+        self._written = self._written_ever = self._to_put_away = self._to_keep = 0
+        try:
+            self.shelf.renew()
+        except OSError as error:        # (a disk that lets nothing be removed): then all in memory
+            self.shelf, self.shelf_error = None, error
+
+    def _make_room(self, state: State) -> None:
+        """Let go in memory of what the disk can hold. Whatever goes wrong
+        there, the balances in memory stay as they are."""
+        self._to_put_away += state.writes
+        self._to_keep += state.writes
+        if self.shelf is None or self.shelf.damaged or self._to_put_away < AWAY_AFTER:
+            return
+        self._to_put_away = 0           # (after a failure too: a full disk is not asked at every block)
+        try:
+            self.shelf.tidy([*self._pinned.values(), *self._recent.values()], self.shelf.put_away([state]))
+            self.shelf_error = None
+        except OSError as error:
+            self.shelf_error = error
+
+    def keep_balances(self, always: bool = False) -> None:
+        """Make sure of the balances on the disk, if it is time for that. Only
+        for the next start: nothing is lost without."""
+        if self.shelf is None or self._resume or self.shelf.damaged or not self.height or len(self.left_out) > MOST_LEFT_OUT or not (
+                always or self._to_keep >= KEEP_AFTER or len(self.blocks) - self._kept_at >= KEEP_BLOCKS):
+            return
+        try:
+            self._to_keep, self._kept_at = 0, len(self.blocks)
+            if hasattr(self.blocks, "settle"):
+                self.blocks.settle()    # (without its newest block the checkpoint would be of no use)
+            tip = self.state()
+            kept = [Kept(h, self._pinned_at[h], self._pinned_when[h], state)
+                    for h, state in self._pinned.items() if h != self.tip]
+            # And the last few of the best chain, for which wallets ask.
+            first = max(1, self.height - STATE_ALWAYS + 1)
+            kept += [Kept(h, first + i, 0, self._recent[h]) for i, h in enumerate(self.main[first:-1])
+                     if h in self._recent and h not in self._pinned]
+            self.shelf.keep(kept + [Kept(self.tip, self.height, self._written_ever, tip)], self._written_ever,
+                            self.left_out.union(h for h, prev in self.after_those.items() if prev in self.headers))
+            self.shelf_error = None
+        except OSError as error:
+            self.shelf_error = error
+
+    def _take_up(self) -> None:
+        """The newest block of the checkpoint is here: go on from it. Its
+        trees must be those that the headers name."""
+        # (Every record in the store is read at every start, so `left_out` is
+        # made anew on the way here.)
+        (kept, self._written_ever, _), self._resume = self._resume, None
+        # (Of a branch, the block may lie after this one in the store.)
+        kept = [k for k in kept if k.block_hash in self.headers]
+        for k in kept:
+            header = self._header(k.block_hash)
+            if header.height != k.height or header.state_root != k.state.root():
+                raise StateDamaged("the balances on disk are not those of the blocks")
+        for k in kept:
+            if self._worth_pinning(k.height):
+                self._pinned[k.block_hash], self._pinned_at[k.block_hash] = k.state, k.height
+                self._pinned_when[k.block_hash] = k.when
+        for k in sorted(kept, key=lambda k: k.height):
+            if k.height > self.height - STATE_ALWAYS:
+                self._recent[k.block_hash], self._writes[k.block_hash] = k.state, 0
+        self._kept_at = len(self.blocks)
 
     def held(self, block_hash: bytes):
         """The balances after a block if they are in memory, else None. For
@@ -1384,10 +1552,14 @@ class Chain:
             raise Invalid("block too large")
         if h.tx_root != tx_root(block.txs) or h.wit_root != witness_commitment(block):
             raise Invalid("transaction or signature root mismatch")
-        state = self.state(h.prev).copy()
-        claims = _apply_block(state, block, p, check_sig=not signatures_checked)
-        if h.state_root != state.root():
-            raise Invalid("state root mismatch")
+        state = claims = None
+        if self._resume:
+            # There are no balances yet. What was held at the checkpoint had
+            # this done before; all else waits until they are there.
+            if not signatures_checked or block_hash in self._resume[2]:
+                raise Orphan("its turn comes after the checkpoint")
+        else:
+            state, claims = self.work_through(block, check_sig=not signatures_checked)
         # Transactions that came without signatures count only if the block's
         # proof covers exactly them. A proof with nothing to cover is refused,
         # so every block has one valid form of witness data.
@@ -1402,15 +1574,42 @@ class Chain:
         # before the first change. A block stored without the tip moving is
         # "already known" when it comes again, and the node would stay there.
         work = self.work[h.prev] + work_of(h.target)
-        fork, branch = self._path_from_main(h.prev) if work > self.total_work else (None, None)
+        fork, branch = self._path_from_main(h.prev) if work > self.total_work or not self.anchored else (None, None)
+        # Whatever its work, no chain without what is settled; and one with the anchor comes before any without.
+        if branch is not None and (fork < self.firm or
+                                   not self.anchored and block_hash != p.anchor[1] and work <= self.total_work):
+            fork, branch = None, None
         self.blocks[block_hash] = block
+        self.left_out.discard(block_hash)
+        self.after_those.pop(block_hash, None)
         self.headers[block_hash] = h
         self.work[block_hash] = work
-        self._remember(block_hash, h.height, state)
+        if state is not None:
+            self._remember(block_hash, h.height, state)
         self.dropped = []
         if branch is not None:
             self._set_tip(block_hash, fork, branch + [block_hash])
+        if self._resume and block_hash == self._resume[0][-1].block_hash:
+            self._take_up()
+        if state is not None:
+            self._make_room(state)
+        self.keep_balances()
         return True
+
+    def work_through(self, block: Block, check_sig: bool) -> tuple:
+        """(balances after this block, claims) if it keeps every rule about
+        them, and nothing changed. Else Invalid."""
+        for again in (True, False):
+            try:
+                state = self.state(block.header.prev).copy()
+                claims = _apply_block(state, block, self.params, check_sig)
+                if block.header.state_root != state.root():
+                    raise Invalid("state root mismatch")
+                return state, claims
+            except StateDamaged:            # that says nothing about the block: they are made again, and then it is looked at
+                if not again or self.shelf is None:
+                    raise
+                self.shelf.damaged = True
 
     def _path_from_main(self, block_hash: bytes) -> tuple:
         """Where the best chain is left to reach this block, and the blocks

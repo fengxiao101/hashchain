@@ -21,7 +21,7 @@ and is designed around the much larger signatures that come with it.
   empty blocks.
 - **A fair on-chain exchange:** all trades of a token in a block get the same
   price, so miners gain nothing by reordering them.
-- **Tested by attack:** more than 400 weaknesses found and fixed, each with a test
+- **Tested by attack:** more than 500 weaknesses found and fixed, each with a test
   that carries out the attack.
 
 [The hard parts](#the-hard-parts) explains how these work.
@@ -102,6 +102,7 @@ cryptography.
 | **Escrow and swaps** | Lock funds that the other person claims with a secret, or that return to you after a deadline. This also allows swaps between two networks. |
 | **Shared accounts** | Require, say, 2 of 3 people to approve a payment. |
 | **Vaults** | A stolen key can only ask for the coins and must wait. A second key, kept offline, takes them all back at once. |
+| **Notaries** | Name a few people you trust. Once enough of them have signed a block, no amount of mining power makes your node or wallet go back behind it. They cannot take coins or stop a payment. |
 | **Balance proofs** | Check a balance against the block headers, instead of trusting the number a node gives you. |
 
 ## How it works
@@ -328,7 +329,7 @@ with 200,000 accounts. The tree recalculates only the parts that changed, which 
 
 ## How it is tested
 
-- **1,173 automated tests** cover forged signatures, double spends, lying nodes, crashes
+- **1,679 automated tests** cover forged signatures, double spends, lying nodes, crashes
   and damaged files. NIST's official test cases for checking signatures also pass.
 - **More than 20 rounds of attack reviews** were done by AI agents, not by human
   security experts. A weakness counts as fixed only when a test carries out the attack
@@ -340,7 +341,7 @@ with 200,000 accounts. The tree recalculates only the parts that changed, which 
   first swap between live nodes failed. Two miners that started together had each
   stayed on their own chain.
 
-Run the tests yourself (about 20 minutes):
+Run the tests yourself (about 40 minutes):
 
 ```bash
 python3 -m unittest discover -s tests -t .
@@ -349,8 +350,13 @@ python3 -m unittest discover -s tests -t .
 ## Main limits
 
 - **A small network is easy to attack.** Whoever has most of the mining power can
-  undo recent payments, and on a small network that takes little computing power.
-- **Nothing is private.** Every balance and payment is public.
+  undo recent payments, and on a small network that takes little computing power. If you know a few
+  people you trust, name them as [notaries](docs/guide.md): once enough of them have signed a
+  block, your node and wallet never go back behind it.
+- **Nothing is private.** Every balance and payment is public. Your wallet, your node and your friends' nodes
+  can talk over [encrypted links](docs/guide.md), which hide what you ask and send, not what ends up on the chain.
+  Those links are the one place that uses more than hash functions: TLS 1.3, with the ChaCha20 cipher and
+  a key exchange that joins ML-KEM and an elliptic curve. No coins depend on it.
 - **It can need a lot of disk.** If every block were full, a node would store
   about 3 TB a year. It can delete old signatures to cut that to about 63 GB, but
   some nodes must keep them so that new nodes can check the whole chain.

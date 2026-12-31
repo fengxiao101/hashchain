@@ -64,8 +64,14 @@ class Line:
 
 
 class Answers(unittest.TestCase):
+    """On a machine that cannot close a line, and a user who said that others
+    may read. (Where it can: test_line.)"""
+
     def setUp(self):
         fresh_wallet()
+        unable = mock.patch.object(net.line, "available", lambda: False)
+        unable.start()
+        self.addCleanup(unable.stop)
         self.node = Node(PARAMS, answer_secret=SECRET)
         self.addCleanup(self.node.stop)
         self.line = Line(self.node.start())
@@ -76,7 +82,8 @@ class Answers(unittest.TestCase):
         self.addCleanup(net.SECRETS.clear)
 
     def ask(self, path="/status", method="GET", payload=None):
-        net.SECRETS = wallet.node_secrets()
+        net.SECRETS, net.OPEN_LINE = wallet.node_secrets(), True
+        self.addCleanup(setattr, net, "OPEN_LINE", False)
         return net.http_json(method, self.line.url + path, payload, limit=5)
 
     def test_whatever_is_done_to_an_answer(self):
@@ -165,17 +172,17 @@ class Answers(unittest.TestCase):
             self.line.to = other.start()
             with self.assertRaises(net.Unproven):
                 self.ask()
-            out, stop = run("send", self.alice.file, cli.format_address(MINER), 5000, "--trust-node", self.line.url)
+            out, stop = run("send", self.alice.file, cli.format_address(MINER), 5000, "--trust-node", self.line.url, "--open-line")
             self.assertIn("did not prove that it is your node", stop)
             self.assertEqual(other.pool.payments(), [])
 
     def test_all_that_a_wallet_does_goes_through_it(self):
         """With the line in between: balance, payment, wait, history."""
-        out, stop = run("send", self.alice.file, cli.format_address(MINER), 5000, "--trust-node", self.line.url)
+        out, stop = run("send", self.alice.file, cli.format_address(MINER), 5000, "--trust-node", self.line.url, "--open-line")
         self.assertIsNone(stop, out)
         self.assertEqual(len(self.node.pool.payments()), 1)
         mine_on(self.node, MINER)
-        self.assertIn("5000", run("history", cli.format_address(self.alice.addr))[0])
+        self.assertIn("5000", run("history", cli.format_address(self.alice.addr), "--open-line")[0])
         asked = [question for question, _ in self.line.passed]
         self.assertTrue(asked and all(net.ASK.encode() in question for question in asked))
         self.assertTrue(all(net.PROOF.encode() in said for _, said in self.line.passed))
@@ -187,7 +194,7 @@ class Answers(unittest.TestCase):
         self.addCleanup(false.stop)
         mine_on(false, MINER, count=9)
         self.line.to = false.start()
-        balance = ("verify-balance", cli.format_address(MINER), "--trust-node", self.line.url)
+        balance = ("verify-balance", cli.format_address(MINER), "--trust-node", self.line.url, "--open-line")
         self.assertIn("did not prove", run(*balance)[1])
         wallet.remember_secrets([self.line.url], None)
         self.assertIsNone(run(*balance)[1])

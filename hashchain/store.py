@@ -52,7 +52,7 @@ from . import files
 from .chain import tx_root, witness_commitment
 from .index import Column, Hashes
 from .encoding import DecodeError, H
-from .state import CannotCheck
+from .state import CannotCheck, StateDamaged
 
 MAX_RECORD = 3 * 1024 * 1024
 FILE_TAG = b"HCBLOCKS3\n"        # starts the file, followed by this file's own marker
@@ -470,6 +470,8 @@ class DiskBlocks:
             return None if outcome is None else bool(outcome)
         except CannotCheck as error:    # says nothing about the block: do not go on without it
             raise RuntimeError(f"{error}. Nothing was changed; start again when that is mended") from None
+        except StateDamaged:            # nor does this: the balances are to be worked out again
+            raise
         except Exception:               # hostile bytes: any failure is a refusal
             return False
         finally:

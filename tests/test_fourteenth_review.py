@@ -43,6 +43,7 @@ class Lab(unittest.TestCase):
         for target, name, what in (
                 (wallet, "http_json", self.http), (files, "to_disk", lambda fd: None),
                 (files, "folder_to_disk", lambda path: None),
+                (wallet, "steady", lambda: self.now[0]), (cli, "steady", lambda: self.now[0]),
                 (wallet, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
                 (cli, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
                 (light, "time", mock.Mock(time=lambda: self.now[0]))):

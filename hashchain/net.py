@@ -23,6 +23,8 @@ import urllib.parse
 from collections import Counter, OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import line
+
 MAX_BODY = 3 * 1024 * 1024        # bytes accepted in one request or response
 HTTP_TIMEOUT = 5                  # seconds between bytes
 HTTP_DEADLINE = 20                # seconds for one whole exchange with a peer, however it drips
@@ -80,8 +82,13 @@ class Unproven(OSError):
     """What came is not the answer of the user's own node to this question."""
 
 
+class NoLine(Unproven, NotConnected):
+    """It could not be shown that this is the node that was meant, before anything was said to it."""
+
+
 ASK, PROOF = "X-Hashchain-Ask", "X-Hashchain-Proof"
 SECRETS = {}                    # "http://HOST:PORT" -> what that node and its owner share, and nobody else
+PEER_SECRETS = {}               # the same for the nodes of friends, as this program's node was told
 
 
 def proof_of_answer(secret: bytes, ask: bytes, method: str, path: str, sent: bytes, status: int, answer: bytes) -> str:
@@ -91,6 +98,55 @@ def proof_of_answer(secret: bytes, ask: bytes, method: str, path: str, sent: byt
     return hmac.digest(secret, b"hashchain answer" + ask + b"".join(
         hashlib.sha256(part).digest() for part in (method.encode(), path.encode(), sent, b"%d" % status, answer)),
         "sha256").hex()
+
+
+OPEN_LINE = False               # whether the user said that others may read, where this machine cannot close a line
+
+_sides, _sides_lock = OrderedDict(), threading.Lock()       # (secret, use) -> our end of the lines to whoever shares it
+_proven = {}                    # (address, port, link) -> name of the node that has shown its secret there
+
+
+def _side(held: tuple) -> line.Side:
+    with _sides_lock:
+        if held not in _sides:
+            _sides[held] = line.Side(False, lambda: [held])
+        return _sides[held]
+
+
+def name_of(url: str) -> str:
+    """One spelling for one node: http://HOST:PORT. ValueError if it is no node's address."""
+    parts = urllib.parse.urlsplit(url if "//" in url else "http://" + url)
+    host, port = (parts.hostname or "").lower().rstrip("."), 80 if parts.port is None else parts.port
+    if parts.scheme != "http" or not host or not port or parts.username is not None or not host.isprintable() or " " in host:
+        raise ValueError("not a node's address (http://HOST:PORT)")
+    with contextlib.suppress(ValueError):
+        host = str(ipaddress.ip_address(host))
+    host = "127.0.0.1" if host == "localhost" else host
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
+
+
+def _held(name: str) -> tuple:
+    """(secret, use) for the node of that name, or None."""
+    if name in SECRETS:
+        return SECRETS[name], line.WALLET
+    return (PEER_SECRETS[name], line.FRIEND) if name in PEER_SECRETS else None
+
+
+def _plain(place: tuple) -> tuple:
+    """An address in one spelling (IPv4 may come as IPv6; a link-local one means something on one link only)."""
+    address = ipaddress.ip_address(place[0].partition("%")[0])
+    link = place[3] if len(place) > 3 and address.is_link_local else 0
+    return str(getattr(address, "ipv4_mapped", None) or address), place[1], link
+
+
+def _proved(name: str, place: tuple) -> None:
+    """That node was met there, and showed its secret. (One place of each
+    kind for each name: where it was before may be anybody by now.)"""
+    place = _plain(place)
+    with _sides_lock:
+        for old in [p for p, n in _proven.items() if n == name and (":" in p[0]) == (":" in place[0])]:
+            del _proven[old]
+        _proven[place] = name
 
 
 SMALL = 64 * 1024              # bytes of an answer that is an error, or says how a node is
@@ -107,16 +163,23 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
 
     The time limit is enforced by a watchdog that closes the connection.
 
-    A node that is in SECRETS must prove each answer, errors too: one that
-    does not might as well not have answered, and OSError says so. That is
-    decided here, where every question passes, and never by the answer.
+    To a node that is in SECRETS nothing is said but on a closed line (see
+    line.py), and nothing is taken from it otherwise. That is decided here,
+    where every question passes, by the node's name in one spelling, or else
+    because such a node has shown its secret at the address that was reached
+    (it may be met there under another name). Not by looking names up: whoever answers that
+    could make anybody pass for it. And never by what the other side does: there is no going
+    back to a plain connection, for somebody on the way could bring that
+    about. If this machine's own OpenSSL cannot do it, nothing is asked,
+    unless the user said that others may read (OPEN_LINE). Then each answer
+    must be proven, errors too.
     """
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
         raise ValueError("only http:// addresses are contacted")
     data = None if payload is None else json.dumps(payload).encode()
     path, ask = parts.path or "/", os.urandom(32)
-    secret = SECRETS.get(f"http://{parts.netloc}")
+    name = name_of(f"http://{parts.netloc}")
     allowed = HTTP_DEADLINE if limit is None else max(0.05, min(HTTP_DEADLINE, limit))
     deadline = time.monotonic() + allowed
     connection = http.client.HTTPConnection(parts.hostname, parts.port or 80,
@@ -125,18 +188,35 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
     try:
         try:
             connection.connect()
+            place = connection.sock.getpeername()
         except OSError as error:
             raise NotConnected(*error.args) from None
         watchdog = threading.Timer(allowed, _cutter(connection.sock))
         watchdog.daemon = True
         watchdog.start()
+        held = _held(name)
+        if not held:
+            name = _proven.get(_plain(place), "")
+            held = _held(name)
+        secret, use = held or (None, None)
+        closed = held is not None and (not OPEN_LINE or use != line.WALLET or line.available())
+        if closed:
+            try:
+                connection.sock = line.Closed(connection.sock, _side(held))
+            except OSError as error:
+                if not line.available():
+                    raise NoLine(f"this machine cannot close a line now, so nothing was asked ({error}). If OpenSSL's library (libssl) is "
+                                 f"missing here for good, --open-line asks all the same: others can read then, but not change")  from None
+                raise NoLine(f"it did not prove that it is your node, so nothing was asked. It may be busy, of an older release, or "
+                             f"started without --answer-secret (or with another), or somebody is between you and it ({error})") from None
+            _proved(name, place)
         if connected is not None:
             connected()
         # Named by address, not by whatever name led here: servers refuse names.
-        address, port = connection.sock.getpeername()[:2]
+        address, port = place[:2]
         connection.request(method, path, body=data, headers={
             "Host": f"[{address}]:{port}" if ":" in address else f"{address}:{port}",
-            "Content-Type": "application/json", "Connection": "close", **({ASK: ask.hex()} if secret else {})})
+            "Content-Type": "application/json", "Connection": "close", **({ASK: ask.hex()} if secret and not closed else {})})
         response = connection.getresponse()
         status, raw = response.status, _read_all(
             response, deadline, most if response.status < 400 else min(most, SMALL))
@@ -148,7 +228,7 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
         connection.close()
     if time.monotonic() > deadline:
         raise OSError("peer too slow")
-    if secret and not hmac.compare_digest(
+    if secret and not closed and not hmac.compare_digest(
             proof_of_answer(secret, ask, method, path, data or b"", status, raw).encode(),
             (response.getheader(PROOF) or "").encode(errors="replace")):
         raise Unproven("it did not prove that it is your node. It may be busy or have been started without "
@@ -229,6 +309,7 @@ class Outbox:
         self.url, self._apart = url, apart
         self._blocks = deque(maxlen=OUTBOX_BLOCKS)
         self._payments = deque(maxlen=OUTBOX_PAYMENTS)
+        self._votes = deque(maxlen=OUTBOX_BLOCKS)       # of notaries: they must not push a block out
         self._changed = threading.Condition()
         self._running = False
         self._closed = False
@@ -238,7 +319,7 @@ class Outbox:
         with self._changed:
             if self._closed:
                 return
-            (self._blocks if path == "/block" else self._payments).append((path, payload))
+            {"/tx": self._payments, "/block": self._blocks}.get(path, self._votes).append((path, payload))
             if not self._running:
                 threading.Thread(target=self._work, daemon=True).start()
                 self._running = True        # only once it really runs: a failed start may be retried
@@ -247,18 +328,19 @@ class Outbox:
     def waiting(self) -> int:
         """How much is still to be sent, the message being sent included."""
         with self._changed:
-            return len(self._blocks) + len(self._payments) + self._sending
+            return len(self._blocks) + len(self._votes) + len(self._payments) + self._sending
 
     def close(self) -> None:
         with self._changed:
             self._closed = True
             self._blocks.clear()
+            self._votes.clear()
             self._payments.clear()
             self._changed.notify()
 
     def _take(self) -> tuple:
         """(path, message, how many it counts for) of what is sent next."""
-        return *(self._blocks or self._payments).popleft(), 1
+        return *(self._blocks or self._votes or self._payments).popleft(), 1
 
     def _give(self, path: str, payload) -> None:
         status, _ = http_json("POST", self.url + path, payload)
@@ -268,9 +350,9 @@ class Outbox:
     def _work(self) -> None:
         while True:
             with self._changed:
-                if not (self._blocks or self._payments or self._closed):
+                if not (self._blocks or self._votes or self._payments or self._closed):
                     self._changed.wait(OUTBOX_IDLE)
-                if not (self._blocks or self._payments):
+                if not (self._blocks or self._votes or self._payments):
                     self._running = False       # decided under the lock: no message can slip between
                     return
                 path, payload, self._sending = self._take()
@@ -305,8 +387,9 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128        # a burst of honest connections is queued, not reset
 
-    def __init__(self, *args):
+    def __init__(self, *args, side: line.Side = None):
         super().__init__(*args)
+        self._side = side
         self._places, self._places_lock = {}, threading.Lock()      # socket's id -> its place
 
     def handle_error(self, request, client_address):
@@ -339,7 +422,7 @@ class _Server(ThreadingHTTPServer):
     @contextlib.contextmanager
     def working(self, sock):
         """While this lasts, the client waits for us and not we for it."""
-        place = self._places.get(id(sock))
+        place = self._places.get(id(getattr(sock, "under", sock)))
         if place is not None:
             place.waits_since = None
         try:
@@ -362,6 +445,19 @@ class _Server(ThreadingHTTPServer):
         except BaseException:               # no thread could be started: give the place back
             self._leave_place(request)
             raise
+
+    def finish_request(self, request, client_address):
+        """Plain or on a closed line: the first byte tells."""
+        request.settimeout(HTTP_TIMEOUT)
+        if request.recv(1, socket.MSG_PEEK) != bytes([line.HELLO]):
+            return super().finish_request(request, client_address)
+        if self._side is None:
+            return
+        closed = line.Closed(request, self._side)
+        try:
+            super().finish_request(closed, client_address)
+        finally:
+            closed.drop()
 
     def process_request_thread(self, request, client_address):
         watchdog = threading.Timer(REQUEST_DEADLINE, _cutter(request))
@@ -411,10 +507,11 @@ def _names_this_machine(host: str) -> bool:
         return False
 
 
-def make_server(host: str, port: int, on_get, on_post, secret: bytes = None) -> _Server:
+def make_server(host: str, port: int, on_get, on_post, secret: bytes = None, others=()) -> _Server:
     """A server answering GET with `on_get(path)` and POST with
     `on_post(path, object, client's address)`, both returning (status, object).
-    With `secret`, whoever asks for a proof gets one with the answer."""
+    With `secret`, or one of `others`, whoever has it too can speak on a closed
+    line, and whoever asks for a proof by `secret` gets one with the answer."""
 
     class Handler(BaseHTTPRequestHandler):
         timeout, sent = HTTP_TIMEOUT, b""
@@ -494,4 +591,5 @@ def make_server(host: str, port: int, on_get, on_post, secret: bytes = None) -> 
             with self.server.working(self.request):
                 return on_post(self.path, parse_json(self.sent), self.client_address[0])
 
-    return _Server((host, port), Handler)
+    held = [(s, line.WALLET) for s in (secret,) if s] + [(s, line.FRIEND) for s in others]
+    return _Server((host, port), Handler, side=line.Side(True, lambda: held) if held and line.available() else None)

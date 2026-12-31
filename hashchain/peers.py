@@ -24,7 +24,8 @@ This module is pure: no network, the clock and randomness are passed in.
 import ipaddress
 import random
 import re
-import time
+
+from .light import steady
 
 MAX_KNOWN = 1000            # addresses remembered in all
 MAX_PER_SOURCE = 16         # of those, how many one informant may have supplied
@@ -79,7 +80,7 @@ class _Entry:
 
 
 class AddressBook:
-    def __init__(self, anchors=(), allow_private: bool = False, rng=None, clock=time.time):
+    def __init__(self, anchors=(), allow_private: bool = False, rng=None, clock=steady):
         """`anchors` are the operator's own peers. They are trusted to be
         worth trying, never dropped, and exempt from the address rules (an
         operator may name a host)."""

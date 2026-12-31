@@ -4,8 +4,9 @@ For a short introduction, start with the [README](../README.md). Run every
 command here from the top folder of the project.
 
 A small working blockchain whose only cryptographic assumption is that
-SHA-256 is hard to invert and hard to find collisions in. It uses no
-elliptic curves and no lattices.
+SHA-256 is hard to invert and hard to find collisions in. The chain uses no
+elliptic curves and no lattices. (The [encrypted links](#your-node-on-another-machine) between your own machines and
+those of friends also use a cipher and a key exchange with both. No coins depend on those.)
 
 **This is for learning and testing. Do not put anything of value on it.**
 It has not been reviewed by anyone else.
@@ -27,7 +28,8 @@ It has not been reviewed by anyone else.
 | Balance proofs | Each header commits to every balance, token and escrow in one sparse Merkle tree | A wallet holding only headers can check any of them, present or absent, without trusting a node. Changing one entry re-hashes about 20 nodes instead of the whole state, so a block costs the same at 10 thousand accounts as at 200 thousand (`bench/state_scale.py`). |
 | Storage cost | Each new account, token, token balance or escrow burns 10,000 units; a new account must receive at least 1,000 | Filling every node's state costs real coin, and a miner cannot do it for free either. |
 | Blocks on disk | An append-only file with a marker before each block; only an index stays in memory | A crash mid-write is trimmed on restart, damage costs one block instead of everything after it, and nothing is ever deleted for failing a check. |
-| Restart | Each stored block carries a seal under a key only this node holds; on start every rule is re-applied except signatures already verified. `--full-check` verifies everything, and leaves out what has no signatures left | Start-up no longer slows as the chain grows (0.34 s against 3.3 s in `bench/restart_time.py`), and a block file from elsewhere still gets the full check. |
+| Balances on disk | Parts of the balance tree lie in files (`state.dat`, `state.dat.1`, ...); every part is checked against its hash each time it is read, up to the hash in a block header | Memory no longer grows with the number of accounts. The files are only a copy: damaged, lost or old, they are worked out again from the blocks, and no balance is ever wrong. |
+| Restart | Each stored block carries a seal under a key only this node holds; on start every rule is re-applied except signatures already verified, and balances up to the last checkpoint of `state.dat`. `--full-check` verifies everything, and leaves out what has no signatures left | Start-up slows much less as the chain grows (0.34 s against 3.3 s in `bench/restart_time.py`), and a block file from elsewhere still gets the full check. |
 | Key files | Encrypted by OpenSSL under a passphrase (AES-256, key stretched by a million rounds of PBKDF2-HMAC-SHA512) | A copy of the file alone does not give away the coins. |
 | Addresses | Shown with a 4-byte check on the end (72 hex characters) | A mistyped address is refused instead of burning the payment. |
 | Shared accounts | An account can require m of up to 8 keys. Its address is the hash of that rule | One stolen key no longer means stolen coins, and nobody can loosen the rule after the address exists. Each extra signature costs 7,856 bytes. |
@@ -129,6 +131,45 @@ It reads whole blocks and checks each against its header, so no node can
 leave a payment out or make one up. It says so when a block was not to be
 had, and marks what is less than 6 blocks deep. Hand over goods only for what
 is deep enough for its worth.
+
+### Names for addresses
+
+Thieves make addresses that begin and end like one you pay, send you a little coin from them, and wait for you to copy the wrong one. So give
+the people you pay a name, once, with the address as they gave it to you:
+
+```bash
+python3 -m hashchain name-add bob BOB_ADDRESS
+```
+
+From then on `@bob` will do wherever an address goes (`send alice.pem @bob 5000`). `names` shows them, `name-forget bob` forgets one. In histories,
+drafts and vaults a known address has its name behind it.
+
+The wallet also remembers whom you paid without a name (the last 20,000). An address that begins and ends much like one you named or paid, and is another, is not paid:
+the command stops and shows both. Then ask the person themselves. If the address is right after all, give it a name
+(`--compared name-add bob ADDRESS`), and you are not asked again. If both were paid, neither is taken for the right one until one has a name. By chance
+two are alike about once in 100,000: with 300 people that you pay, one new one in 300 or so. Whoever pays more people than that is stopped only for
+addresses that are more alike, and one new one in some hundreds may still have to be named. A node and a vault's guard say it and go on; the
+guard then calls out for that address too.
+
+At the first payment to an address without a name, the wallet shows all of it in groups of eight and asks whether you compared it (a script,
+which nobody can ask, only gets the note; one that runs in a window of yours needs `--compared`). The list stays in your own folder; nobody is told whom you pay, and whoever pays *you* does not get into
+it. `names --all` shows who is known. If the wallet finds other keys beside yours, or where you are, it reads whom they paid, but trusts nobody
+for that: it can only warn, and then names the file. Two limits: a wallet that starts anew, with a key from paper, knows nobody yet; and a thief who spends more can make an address that is
+less alike and still fools a glance. A name, taken once from the person, is the answer to both.
+
+### Is everything in place?
+
+```
+python3 -m hashchain check mykey.pem
+```
+
+This looks at each protection that this guide speaks of, and says `good`, `LOOK` or `BAD`, and what to do: whether signatures work on
+this machine, who can read your key files and whether they have a passphrase, whether the network is kept, whom you go by (notaries, an
+anchor), whether your own node answers, proves itself, has neighbours and a new block, and whether what you told the wallet was
+copied for another machine since it changed last (`keep-copy`). It sends no payment, asks for no
+passphrase, and changes nothing of yours. (If others could write in the wallet's folder, that is closed to them, as by every command, and you are told.)
+It goes by the same limits as the wallet, and ends with what no program can see, such as whether your paper sheet is any good. The exit
+code is 1 if anything is `BAD`.
 
 ### Look at the chain in a browser
 
@@ -314,7 +355,8 @@ then a quarter, then half. **So be early.**
   than the one that asks: whoever stole that one can have the coin sent to it too.
 - A vault keeps one request. A new one takes its place, and the wait begins again.
 - After a theft, what the everyday key's own address holds is not protected. Only what is in
-  the vault is.
+  the vault is. Rescue the other vaults of that key as well, then empty the address:
+  `send stolen.pem NEW_ADDRESS all`.
 
 ### Shared accounts
 
@@ -454,8 +496,146 @@ node goes over to it, and the payments made until then are undone. Five minutes 
 computer were enough against a chain of nine blocks. A node that others can reach says
 so if its name has no such end.
 
+**Joining from two computers.** The first friend mines, and lets others in (the port must be
+open in their firewall, and passed on by their router if you are not in one house):
+
+    python3 -m hashchain --network shop-5f0c1d9a77e2b346 node --data mychain --host 0.0.0.0 --mine ADDRESS
+
+Every other friend names the first one's computer by its IP address, and theirs is then
+found by the rest:
+
+    python3 -m hashchain --network shop-5f0c1d9a77e2b346 node --data mychain --host 0.0.0.0 --peer http://192.168.1.20:8001
+
+`--network` belongs to **every** command of every one of you, wallets too, and so do `--bits`,
+`--spacing` and `--memory` if you changed them. Leave one out and you speak of another
+network, on which you have named no anchor, notary or node of yours. So say it once on each machine:
+
+    python3 -m hashchain --network shop-5f0c1d9a77e2b346 network-use
+
+(with `--bits` and the others before `network-use`, if you changed them, and `--rules` if it began with an earlier release). From then on a command that names no network
+speaks of this one, and says so. `network-use` also shows a number: all of you must see the same name and the same number. If you type a setting that
+differs from what is kept, the command stops, and does nothing. `networks` shows what is kept, `--network NAME network-use` changes over to
+another, `network-keep` keeps one without going over to it (for the other side of a swap), and `--network NAME network-forget` ends it. The examples below name the network all the same.
+
 A young chain is still a weak one: whoever has more computers than all of you can
 undo it from the start. In the first days wait for more blocks than 6.
+
+**Tell whoever joins which chain is yours.** A new node knows nothing but the work it
+sees, so it follows whoever has done the most. Somebody who is on your chain already can
+name a block of it:
+
+    python3 -m hashchain --network shop-5f0c1d9a77e2b346 anchor --trust-node http://127.0.0.1:8001
+
+That prints something like `--anchor 5120:00003f...`, a block 100 deep. Give it to the
+newcomer by a way on which nobody can change it. They say it **once**, before the name
+of a command, and from then on their node and wallet follow no chain without that block,
+however much work is in it. Until their node has got that far it says so, and does not
+mine. A node that is running must be started again to know of it. `--anchor none` ends
+it, and is needed before another block can be named. An anchor says nothing about later
+blocks: for those, wait as ever.
+
+**Notaries: people who settle blocks for good.** Work alone never makes a payment final:
+whoever has more computers than all of you can undo it. If you know a few people whom
+you trust to run a node each, they can close that. Everybody agrees on who they are and on how many are
+enough, and says so once, before the name of a command (four people here, three are enough):
+
+    python3 -m hashchain --network shop-5f0c1d9a77e2b346 --notary ADDRESS1 --notary ADDRESS2 \
+        --notary ADDRESS3 --notary ADDRESS4 --notaries-needed 3 node --data mychain
+
+It answers with the **mark** of that set, 16 letters and digits. Read them to each other: if one of
+you has another mark, somebody made a slip, and you could end up on different histories.
+
+From then on your node and wallet never go back behind a block that three of them have
+signed, whatever work somebody shows. With a wallet, a payment in or before that block is
+called *final*. That takes some 16 to 26 blocks. Each notary makes a key (`wallet-new`; it needs no coin, so take another than the one your coin is on), names
+all four in the same way, and leaves this running beside their node:
+
+    python3 -m hashchain --network shop-5f0c1d9a77e2b346 notary mykey.pem --trust-node http://127.0.0.1:8001 --first-time
+
+Before it signs anything it asks the other notaries what they know that this key has signed, and
+waits until enough of them have answered (two others here). So start them on the same evening. It
+says whom it still waits for.
+`--first-time` is for the first time only. What the key has signed is kept in
+`mykey.pem.notary`. **Never use one key in two places, and never put back an old copy of
+that file**: a notary who signs two histories breaks the promise, and everybody can prove it.
+
+- If a notary's files were put back from a backup, or moved to another computer, just start it: it notices,
+  and signs nothing before *all* the others have told it what it had signed since. If one of them is gone for
+  good, `--alone` goes on without, at a risk that it names. (It cannot notice if the whole disk or a virtual
+  machine was put back. Then see to it that all the others are there before you start it.)
+- If the same key is started in a second place, the first one falls silent.
+- They cannot take coin, make coin or stop a payment. If they are away, all goes on as
+  without them, and the node says so.
+- With three of four, one may be false and one may be away. With two of three none may be false.
+  The program says how many when you name them.
+- **All must name the same people and the same number.** Two users who name others may end up on
+  different histories. The mark tells.
+- `notaries` shows who of them signs, who is away, and what is final. Look now and then: if too
+  many are away, nothing becomes final any more.
+- **If you are paid, look at `history` with your address before you hand over goods.** It marks each payment
+  `(final)` or `NOT FINAL`. `verify-balance` and `explore` say it too. Whoever pays can wait
+  for the same with `--wait 600 --final`.
+- Your node hears them only from neighbours that name the same ones.
+- When the rules change (see below), notaries get the newer release first. What they sign by the old rules after the
+  change counts for nobody who has the newer one, and their program stops as soon as it hears of it.
+
+**Another in a notary's place.** Agree on the day. Then everybody, notary or not:
+
+1. stops their `notary` and their node;
+2. starts the node once with the new set. `--notary none` in front says that it takes the place of the old one:
+
+       python3 -m hashchain --network shop-5f0c1d9a77e2b346 --notary none --notary ADDRESS1 --notary ADDRESS2 \
+           --notary ADDRESS3 --notary ADDRESS5 --notaries-needed 3 node --data mychain
+
+3. compares the mark;
+4. if they are a notary, starts `notary` again with `--first-time`, **the old ones too**: it is a new set, and
+   nobody has signed in it yet.
+
+The last block that the old ones made final stays so: it becomes your anchor. Whoever was not told goes on with the
+old set, and sees all of them as away.
+
+**What to keep a copy of**, on another disk or a stick, and again whenever something changes:
+
+| What | Why |
+|---|---|
+| your key files, or their sheets from `backup` | without them the coin is gone |
+| the network's name, and its settings (`networks` shows them) | without them you cannot get to it. They are not on the sheet: write them there |
+| `KEY.pem.sent`, beside each key | what it has paid. Without it the wallet does not notice when you pay the same twice |
+| `KEY.pem.notary`, if it is a notary's | what it has signed. An old copy is noticed when it is started |
+| the ids of your vaults, and of escrows that are open | `history` finds them again, but that takes time |
+| the folder `.hashchain` in your home folder | your networks, the names you gave to addresses, your anchor, your notaries, your own nodes, and what this wallet has seen. Without it you go by work alone, until you name them again. `keep-copy` writes most of that to one file (below) |
+| in that folder, each file `shared-....sent` | what a shared account has paid, as far as you had a part in it. Not in the file that `keep-copy` writes: copy these as they are |
+
+The chain itself (`--data`) need not be copied: other nodes have it.
+
+**When this machine is gone.** The sheet brings back the key. What you told the wallet comes back from one more file. Make it
+now, on another disk, and again whenever your networks, notaries or names change:
+
+```bash
+python3 -m hashchain keep-copy /Volumes/STICK/wallet-2026-12-29 alice.pem
+```
+
+On the new machine, after `restore`:
+
+```bash
+python3 -m hashchain take-copy /Volumes/STICK/wallet-2026-12-29 alice.pem
+```
+
+This shows what is in it, and changes nothing. Look at the date: if the notaries were replaced since then, or you have a newer
+copy, do not take this one. The same command with `--take` takes it.
+
+- Your key signs the file. If somebody changed it, or put another one in its place, it says `NOT YOURS`. An *older* one of
+  yours it cannot tell from the newest: that is what the date is for.
+- What is on the new machine already stays. If the two differ, it says where, and takes nothing. (Two different anchors for one
+  network differ, whatever their heights: a thief may have given you one of them.)
+- It is not encrypted. It holds no key and no secret, but whoever finds it can read whom you know and whom you paid.
+- Whoever has the key that signs it could make a false one. So take the key that you keep most safely, not the one for every day.
+- Your own nodes are not in it, since at the same address on another machine somebody else may answer. Name them again with
+  `--trust-node`.
+- What a key has paid is in the `.sent` file beside it, and what a shared account has paid in `shared-....sent` in the folder `.hashchain`.
+  Those are separate files to copy, into the same places. Without them the wallet does not notice when the same is paid twice.
+- Did you pay somebody on the new machine before you took the copy? If that address only looks like one that you knew, it says so
+  now. If you even gave it a name, nothing is taken until you have compared the two.
 
 Two groups that use the same name and settings are on the same chain, and a payment
 signed on one is valid on the other.
@@ -476,7 +656,7 @@ network.
 
 The wallet believes your own node. If that is on another machine, whoever is on the
 line between can speak in its place: show another chain, or hide what was undone. So
-let the node prove itself. Make a file that it shares with your wallet, one for each node:
+let the two speak on a closed line. Make a file that they share, one for each node:
 
 ```
 python3 -m hashchain node-secret line.secret
@@ -489,11 +669,28 @@ Bring a copy to the wallet's machine by a safe way (a USB stick, `scp`), and say
 python3 -m hashchain status --trust-node http://192.168.1.20:8001 --node-secret line.secret
 ```
 
-From then on every answer of that node, errors too, must carry an HMAC-SHA256 over the
-question, a number drawn for it, and the answer. One without it counts as no answer.
-`--forget-node` ends that. For a swap, do the same once with `--network` and the other
-settings of theirs. What this does not do: hide which addresses you ask about, or keep
-the line from being cut.
+From then on the wallet speaks to that node on a closed line only: nobody between can read what
+you ask or pay, or change a word of it. It is TLS 1.3, made by the same OpenSSL that signs. Both sides are proven by that
+file and nothing else; there are no certificates. If the node does not show that it has the file, nothing is asked at all, and
+never in plain instead. `--forget-node` ends that. For a swap, do the same once with `--network` and
+the other settings of theirs.
+
+What this does not do: hide **that** you talk to that machine, when and how much, or keep the line from being cut.
+Each file also has a name that is sent openly, so whoever listens can tell that it is the same two again.
+And both ends need this release or a later one. (If OpenSSL's library is missing on the wallet's machine, it asks
+nothing, and says so. With `--open-line` it asks in plain and takes only answers that carry a proof made with that
+file. Then others can read, but not change.)
+
+**Between friends' nodes** it works as well. Make one file for each two of you, and each names the other's node. (If you run two nodes yourself, make a
+file for each of them: a node cannot see that another of yours has the same one.)
+
+```
+python3 -m hashchain node --data data1 --host 0.0.0.0 --peer-secret http://192.168.1.20:8001 ours.secret
+```
+
+Nodes of strangers are spoken to in plain, as before. What they say proves itself, but anybody on the way can read it.
+So a node with `--discover` hides little: it finds strangers, and passes your payments on to them too. And name a friend's
+node by the address that it gives to others (`--advertise`), or it may be met a second time under the other one, in plain.
 
 ### What the work of a block is
 
@@ -555,7 +752,78 @@ proofs are as before, and nothing about the rules changes. What to know:
   chain is fetched again. Do not copy it from somebody else's machine.
 - Stop the node before you copy its folder: files come and go in it.
 
+### Is it the program that was published?
+
+A wallet that was changed on its way to you can show the right words and send your key away. A publisher can sign each
+release, with a key of the same hash-based kind, kept away from the place of the download. (**This project's releases are
+not signed yet.** Until they are, what you have is the word of GitHub.)
+
+Users know the publisher by one line of some 70 letters and digits. It has to come to you from the publisher or somebody you
+trust, and never from the download or the page where you found it: a thief writes there too.
+
+**Do not unpack what you downloaded, and do not go into its folder.** An archive can write beside itself, also over the copy of the
+program that you trust, and some prompts run `git` with the settings of any folder that you enter.
+
+**You have a release already.** It judges the new one. Name the archive as you downloaded it (`.zip` or `.tar.gz`), or a folder that you
+cloned with git:
+
+```bash
+python3 -m hashchain release-check ~/Downloads/hashchain-main.zip --by PUBLISHER_KEY
+```
+
+The key is asked for once, and remembered. Nothing of the download is run or unpacked. If that key signed the list in it, the files
+that are listed are read out, compared and written to a new folder (`hashchain-NUMBER` in your home folder, or the one you name with
+`--into`). It then says GENUINE: use that folder and delete the download. What else was in there stays behind. A release older than one you have is
+refused.
+
+**This is your first one.** Then no program of this project can be asked. Unpack the download into a new, empty folder, stay outside, and paste this
+with the publisher's key and the folder that has the file `RELEASE` in it (all of its path, from the first `/` on; if there is a `'` in it,
+rename the folder first):
+
+```bash
+(set -e; from='FOLDER'; new=; key=$(mktemp)
+trap 'rm -rf "$new" "$key"; echo "NOT GENUINE, or not checked. Run nothing of it."' EXIT; trap 'exit 1' INT TERM HUP
+new=$(mktemp -d "$HOME/hashchain-XXXXXX")
+printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' 'PUBLISHER_KEY' > "$key"
+cp "$from/RELEASE" "$from/RELEASE.sig" "$new"
+openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$new/RELEASE" -sigfile "$new/RELEASE.sig" > /dev/null
+tail -n +2 "$new/RELEASE" | cut -c67- | tar -chf - -C "$from" -T - 2> /dev/null | tar -xf - -C "$new" 2> /dev/null
+(cd "$new"; shasum -a 256 -c --status RELEASE 2> /dev/null)
+trap 'rm -f "$key"' EXIT
+head -1 "$new/RELEASE"; printf 'ALL GOOD. Use only this folder: %s\n' "$new")
+```
+
+It does the same with the tools of your system: a new folder with a name that nobody can know before, the list and its signature, the files that are
+listed and no others, and a look at each. **Without the words `ALL GOOD` at the end, run nothing of it.** With them, go to the folder that is named
+there, and delete the download. The line before shows which release it is: an old one is genuine too, so ask which is the newest. `openssl` has to
+be 3.5 or later (`openssl version`); an older one stops with an error about the public key, which says nothing about the release. On
+Linux, write `sha256sum` for `shasum -a 256`.
+
+**To sign your own:** make a key for this alone (`wallet-new release.pem`) on a machine that is not online. In your copy of the project, where
+all is committed, have git write out what others would get, and nothing else:
+
+```bash
+git archive --prefix=hashchain-1/ -o ../hashchain-1.tar HEAD
+```
+
+Carry that file to the machine with the key, **do not unpack it there**, and sign:
+
+```bash
+python3 -m hashchain release-sign release.pem ../hashchain-1.tar --number 1 --words "the first one"
+```
+
+It writes `RELEASE` and `RELEASE.sig` into a new folder `release-1` beside the key. Carry those two back, put them into the project, commit and publish.
+It also shows the line that users need. Say that line in several places: a thief of one has that alone.
+
+The key signs what is carried to it. If a thief has the machine that you write on, you sign the thief's work, so look at what changed since
+the last release before you carry it over. After you have restored the key from paper, look up the last number that you published: the machine does not
+know it any more. If the key is lost or stolen, tell your users by another way: nothing in the program can.
+
 ### If you ran an earlier version
+
+**From stage 28** (published December 28, 2026): nothing to do. Networks, folders, keys and the wallet's files go on as they
+are, old and new nodes follow each other, and you can go back (`bench/upgrade.py` plays all of that with the real earlier
+release). What was added since, such as notaries and encrypted links, needs the new release on every machine that is to use it.
 
 **From stage 27** (published December 28, 2026): everything goes on as it was if you say `--rules 3`,
 before the name of the command, on every node and wallet. New networks have vaults, and are others.
@@ -689,7 +957,7 @@ Other limits of the experiment:
 python3 -m unittest discover -s tests -t .
 ```
 
-1065 tests, about twenty minutes; 35 of them cover the experimental network and
+1,679 tests, about forty minutes; 35 of them cover the experimental network and
 are skipped unless run with `.venv/bin/python`. They play the attacker:
 
 - **Signatures:** forged, truncated and swapped signatures; and OpenSSL is
@@ -784,6 +1052,25 @@ are skipped unless run with `.venv/bin/python`. They play the attacker:
 - **Payments that were undone (`test_undone.py`):** the same coin paid twice by
   a longer chain, at once or later, coin taken away from under a customer, a
   payment out of time; and an ordinary race, which says nothing.
+- **Anchors (`test_anchor.py`):** rivals with more work, whose chains are longer,
+  shorter, end just below the named block or change between two answers; a node
+  that had been deceived for long; a slip of the finger in the anchor.
+- **Notaries (`test_notary.py`):** thousands of small networks in which an evil one
+  decides what each notary gets to see, and the false ones say yes to both sides; the same with
+  each part of the rule taken away, which must fail; nodes and wallets shown a rival with
+  more work; votes from strangers, for other people, old, forged, far ahead; a
+  record that is lost, damaged, old or cannot be written.
+- **Closed lines (`test_line.py`):** somebody between two programs who records, changes,
+  cuts, says again, or answers with a certificate in place of the secret; and 4,000 bent
+  greetings for the C code to read.
+- **The parts together (`test_together.py`):** notaries who sleep through a change of the
+  rules; payments and claims on a branch that notaries never signed; a vault's guard whose
+  node was stopped; a bad block on the way to another branch; and the slips of somebody
+  who has only this guide.
+- **Balances on disk (`test_shelf.py`):** the power goes at every write; bits
+  flip, files are lost, old, swapped or forged; the disk is full or lets nothing
+  be removed; a node lives through random forks, crashes and damage and is
+  compared with one that never stopped; the rules change between two starts.
 - **Work that needs memory (`test_effort.py`):** each header costs once, junk
   costs no more than its first header and never holds the lock, a restart does
   none of it again, and a machine without the memory blames nobody.
@@ -855,7 +1142,9 @@ The full list, with what has been fixed and how each fix is tested, is in
   one in eight. Prices are in [gaps.md](gaps.md) (O1).
   A node names payments that were undone and replaced (`history_error` and
   `undone` in `/status`, and in its terminal), after the fact. Whether a
-  certain one is among them, it says at `/undone/ID`.
+  certain one is among them, it says at `/undone/ID`. Nothing before a block
+  that you named with `--anchor` can be undone for you, and nothing up to the last
+  block that enough of your notaries made final.
 - **The wallet cannot know what a token is worth,** so it cannot tell how
   much a token claim should pay. It names the price of keeping one out.
 - **A block may be dated at most twelve block intervals ahead** (two
@@ -873,7 +1162,7 @@ The full list, with what has been fixed and how each fix is tested, is in
   yours, let the firewall in front of it limit new connections for each address.
 - **A vault helps only whoever looks.** If nobody notices the request within the waiting time, the
   thief is paid.
-- **Links between nodes are plain HTTP**, bound to this machine by
+- **Links between strangers' nodes are plain HTTP**, bound to this machine by
   default, with no encryption. Peer discovery is optional and off: it
   failed four reviews before passing one.
 - **The wallet keeps a record beside each key file** (`KEY.sent`), and what
@@ -884,6 +1173,12 @@ The full list, with what has been fixed and how each fix is tested, is in
   a block takes it. Add `--wait 60` to any sending command: the wallet then
   looks for that exact payment in blocks it has checked against their
   headers, two deep by default, and fails loudly otherwise.
+- **Balances are worked out again from the first block** when `state.dat` or a
+  file beside it is damaged or missing, after `--full-check`, and once after an
+  update that touches the rules. That takes as long as a start used to: some
+  minutes for a year of nearly empty blocks, much longer for full ones. A node
+  that finds the damage while it runs does the same, and answers nobody until
+  it is done. The files can be deleted whenever the node is not running.
 - **An index of every block is kept in memory**, about 0.1 KB each: 0.3 GB
   for a year of ten-second blocks. Headers and bodies stay on disk.
 - **Disk space.** Whoever pays the least fee for full blocks, 0.2% of what a
@@ -924,26 +1219,39 @@ hashchain/vaults.py     vaults as their owner deals with them, and the guard
 hashchain/explore.py    pages about the chain, for a browser on this machine
 hashchain/index.py      what is kept in memory for every block, in little room
 hashchain/state.py      the state tree: entries, root, proofs of presence and absence
+hashchain/shelf.py      balances on disk: parts of the tree, checkpoints, tidying
 hashchain/store.py      blocks on disk, crash and damage recovery
 hashchain/chain.py      transactions, blocks, rules, difficulty, fork choice
 hashchain/light.py      headers-only client that checks balances by proof
 hashchain/wallet.py     whom the wallet believes, what it has sent, fees, waiting
 hashchain/pool.py       rules for payments waiting to be mined
 hashchain/net.py        HTTP client and server with limits, one ordered queue per peer
+hashchain/line.py       encrypted links with a shared file: TLS 1.3 through OpenSSL
+hashchain/notary.py     notaries: what they sign, and when a block is final
+hashchain/networks.py   which network a command speaks of
+hashchain/keep.py       what the wallet was told, in one signed file for another machine
+hashchain/people.py     names for addresses, and those that only look like a known one
+hashchain/release.py    signed releases, and whether a folder is one
+hashchain/checkup.py    `check`: which protections are in place
 hashchain/relay.py      what nodes send each other: only what the other lacks
 hashchain/files.py      the only place files are written: to the disk itself, never through links
 hashchain/witness.py    replaced signatures kept on disk (experimental network)
 hashchain/peers.py      which peers a node knows and talks to, and the limits on strangers' claims
 hashchain/node.py       brings these together: sync, mining, relay
+bench/peers_attack.py   how much of a node's attention an attacker can buy with addresses
 bench/forget.py         measures the room saved by --keep-signatures
 bench/two_judges.py     asks the program and checker/ about the same random blocks
 bench/join.py           measures how long a new node takes to catch up
 bench/full_block.py     measures a full block with signatures and with one proof
 bench/state_scale.py    measures block cost against the number of accounts
+bench/shelf.py          measures memory and block time with balances on disk
 bench/restart_time.py   measures start-up time with and without --full-check
+bench/upgrade.py        an earlier release and this one on one network, with one wallet
 bench/readme.py         follows this guide: runs its commands against real nodes
 bench/lines.py          five nodes on slow, narrow and broken lines, and cut in two
 bench/soak.py           real nodes killed and restarted at random; checks agreement and supply
+bench/stall.py          how long false notaries who also mine can hold up what becomes final
+bench/storm.py          real nodes, notaries and wallets through power cuts, full disks and clocks that jump
 requirements-experimental.txt   the pinned leanVM package
 vendor/nist-acvp/       NIST's SLH-DSA verification test vectors (data only)
 hashchain/__main__.py   command line
@@ -952,6 +1260,7 @@ docs/stage4-plan.md     how to get signatures off the chain
 docs/stage5-plan.md     tokens, escrow and swaps: design and reasons
 docs/stage6-plan.md     surviving growth, crashes and strangers; the independent review
 docs/stage7-plan.md     shared accounts, peer discovery, the swap tool, two more reviews
+docs/stage11-plan.md    the node over time, and keys that stay offline
 docs/stage12-plan.md    the thirteenth review, and what most people run
 docs/stage13-plan.md    the fourteenth review
 docs/stage14-plan.md    live swaps, the fifteenth and sixteenth reviews, what comes next
@@ -969,6 +1278,25 @@ docs/stage20-plan.md    joining in hours, not weeks
 docs/stage19-plan.md    room for years: letting go of old signatures
 docs/stage18-plan.md    bad lines: send peers only what they lack; and liars with a limit
 docs/stage8-plan.md     fast restart, the fourth review, and what comes next
+docs/stage30-plan.md    anchors: a block that you know to be right
+docs/stage31-plan.md    a longer endurance run
+docs/stage32-plan.md    notaries: people who make blocks final
+docs/stage33-plan.md    living with notaries
+docs/stage34-plan.md    a second program for the votes
+docs/stage35-plan.md    notaries ask each other before they sign
+docs/stage38-plan.md    the parts together, and the guide alone
+docs/stage39-plan.md    links that nobody on the way can read
+docs/stage40-plan.md    a network is said once
+docs/stage45-plan.md    money with a deadline, in the storm
+docs/stage46-plan.md    a swap across two networks, in the storm
+docs/stage47-plan.md    a new machine that protects like the old one (and stage 48: whether there is a copy)
+docs/stage44-plan.md    the storm: real programs in bad weather
+docs/stage43-plan.md    the address that looks right
+docs/stage42-plan.md    is this the program that was published?
+docs/stage41-plan.md    is everything in place? (`check`)
+docs/stage27-plan.md    what happens to the people who were here before
+docs/stage28-plan.md    vaults: a stolen key should not mean lost coin
+docs/stage29-plan.md    balances on disk, checked at every read
 docs/stage10-plan.md    what lasts: long absences, long chains, undone blocks
 docs/stage9-plan.md     what attacks cost, the causes behind earlier rounds, and what changed
 docs/gaps.md            every known weakness, open and closed
