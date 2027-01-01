@@ -21,6 +21,8 @@ and is designed around the much larger signatures that come with it.
   empty blocks.
 - **A fair on-chain exchange:** all trades of a token in a block get the same
   price, so miners gain nothing by reordering them.
+- **Four commands for everyday use:** `start`, `receive`, `pay` and `money`. The paper
+  backup is checked by having you type it back.
 - **Tested by attack:** more than 500 weaknesses found and fixed, each with a test
   that carries out the attack.
 
@@ -103,6 +105,9 @@ cryptography.
 | **Shared accounts** | Require, say, 2 of 3 people to approve a payment. |
 | **Vaults** | A stolen key can only ask for the coins and must wait. A second key, kept offline, takes them all back at once. |
 | **Notaries** | Name a few people you trust. Once enough of them have signed a block, no amount of mining power makes your node or wallet go back behind it. They cannot take coins or stop a payment. |
+| **Names** | Save an address under a name and pay `bob`. The wallet warns you about an address that only looks like one you know. |
+| **Moving to a new computer** | Your key comes back from paper. A copy signed with your key brings back your networks, notaries and saved names. |
+| **Checking downloads** | A publisher can sign a release, and users can check it. This project's own releases are not signed yet. |
 | **Balance proofs** | Check a balance against the block headers, instead of trusting the number a node gives you. |
 
 ## How it works
@@ -220,46 +225,54 @@ cd hashchain
 If you get an error about OpenSSL, set `HASHCHAIN_OPENSSL` to the full path of the
 `openssl` program you want to use.
 
-**1. Make two wallets.** Each command asks for a new passphrase and prints an
-address.
+**1. Make your key.** This asks for a new passphrase and then offers to show the key,
+so you can copy it onto paper. If you are only trying things out, type `later`. Your
+address is printed at the end.
 
 ```bash
-python3 -m hashchain wallet-new alice.pem
+python3 -m hashchain start
 ```
+
+**2. Start a node** that mines coins for you. Put your address in place of
+`YOUR_ADDRESS`, and leave it running.
+
+```bash
+python3 -m hashchain node --data data1 --mine YOUR_ADDRESS
+```
+
+**3. See your coins** from a second terminal in the same folder, once a few blocks have
+been mined. `--trust-node` tells the wallet that this node is yours. You only need to
+say it once.
+
+```bash
+python3 -m hashchain money --trust-node http://127.0.0.1:8001
+```
+
+**4. Pay somebody.** Make a second key to play the other person, and use its address in
+place of `BOB_ADDRESS`. The first time you pay an address, the wallet asks you to compare
+it. Then `pay` shows who gets the coins, the fee and what you have left, and sends only
+if you type `yes`. It waits until the payment is in a block.
 
 ```bash
 python3 -m hashchain wallet-new bob.pem
 ```
 
-**2. Start a node** that mines coins for Alice. Use her address in place of
-`ALICE_ADDRESS`, and leave it running.
-
 ```bash
-python3 -m hashchain node --data data1 --mine ALICE_ADDRESS
+python3 -m hashchain pay BOB_ADDRESS 1234
 ```
 
-**3. Pay Bob** from a second terminal in the same folder, once a few blocks have
-been mined. Use his address in place of `BOB_ADDRESS`. `--trust-node` tells the
-wallet that this node is yours, and `--wait 60` waits up to 60 seconds for the
-payment to be mined.
-
-```bash
-python3 -m hashchain send alice.pem BOB_ADDRESS 1234 --trust-node http://127.0.0.1:8001 --wait 60
-```
-
-**4. See the payment arrive.** Look for `RECEIVED  1234 coin`.
+**5. See the payment arrive.** Look for `RECEIVED  1234 coin`.
 
 ```bash
 python3 -m hashchain history BOB_ADDRESS
 ```
 
-**For everyday use there are four short commands** for one key that the wallet keeps
-itself: `start` makes it and checks your paper backup, `receive` shows your address,
-`pay` pays, and `money` shows what you have. [How they
-work](docs/guide.md#for-everyday-use-four-commands).
+To be paid yourself, `receive` shows your address. Your key is in the folder `.hashchain`
+in your home folder, so do not delete that folder. Before the key holds anything you want
+to keep, run `start` again and finish the paper copy: it is the only backup.
 
 The [full guide](docs/guide.md) covers running several nodes, tokens, trading,
-swaps, shared accounts and offline keys.
+swaps, shared accounts, offline keys, and the longer commands for using several keys.
 
 ## The hard parts
 
@@ -342,11 +355,14 @@ with 200,000 accounts. The tree recalculates only the parts that changed, which 
 - **Thousands of simulated networks** combine lying nodes, wrong clocks and lost
   messages. One simulation showed that a miner with 1% of the power could cut the
   block rate to less than half with false block times, so the rule was changed.
+- **Real programs in bad weather.** Nodes, notaries and wallets run through power cuts,
+  full disks, frozen programs and clocks that jump. Afterwards they must all agree, and
+  nobody may have been paid twice.
 - **Real nodes still found more.** After 14 reviews and 10,000 random simulations, the
   first swap between live nodes failed. Two miners that started together had each
   stayed on their own chain.
 
-Run the tests yourself (about 40 minutes):
+Run the tests yourself (up to an hour):
 
 ```bash
 python3 -m unittest discover -s tests -t .
@@ -357,10 +373,10 @@ python3 -m unittest discover -s checker -t .
 
 - **A small network is easy to attack.** Whoever has most of the mining power can
   undo recent payments, and on a small network that takes little computing power. If you know a few
-  people you trust, name them as [notaries](docs/guide.md): once enough of them have signed a
+  people you trust, name them as [notaries](docs/guide.md#a-network-with-other-people): once enough of them have signed a
   block, your node and wallet never go back behind it.
 - **Nothing is private.** Every balance and payment is public. Your wallet, your node and your friends' nodes
-  can talk over [encrypted links](docs/guide.md), which hide what you ask and send, not what ends up on the chain.
+  can talk over [encrypted links](docs/guide.md#your-node-on-another-machine), which hide what you ask and send, not what ends up on the chain.
   Those links are the one place that uses more than hash functions: TLS 1.3, with the ChaCha20 cipher and
   a key exchange that joins ML-KEM and an elliptic curve. No coins depend on it.
 - **It can need a lot of disk.** If every block were full, a node would store

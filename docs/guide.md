@@ -1001,7 +1001,7 @@ python3 -m unittest discover -s tests -t .
 python3 -m unittest discover -s checker -t .
 ```
 
-1,712 tests in all (142 of them for the second judge of blocks, in `checker/`), about forty minutes; 35 of them cover the experimental network and
+1,712 tests in all (142 of them for the second judge of blocks, in `checker/`), up to an hour; 35 of them cover the experimental network and
 are skipped unless run with `.venv/bin/python`. They play the attacker:
 
 - **Signatures:** forged, truncated and swapped signatures; and OpenSSL is
