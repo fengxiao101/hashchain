@@ -21,7 +21,8 @@ import time
 from . import files, keep, line, net, networks, notary, sig, wallet
 from .chain import address
 from .light import decode_header
-from .wallet import Record, Stop, safe
+from .notary import MOST_FILE
+from .wallet import Record, Stop, safe, told
 
 GOOD, LOOK, BAD = "good", "LOOK", "BAD"
 CLOUDS = ("dropbox", "onedrive", "google drive", "googledrive", "icloud", "cloudstorage", "mobile documents", "creative cloud")
@@ -193,15 +194,30 @@ def keyfile(path: str):
         if not os.path.lexists(beside + ".notary"):
             continue
         try:
-            if not isinstance(json.loads(files.read(beside + ".notary", wallet.MOST_FILE)), dict):
+            if not isinstance(json.loads(files.read(beside + ".notary", MOST_FILE)), dict):
                 raise ValueError("not a record")
         except (OSError, ValueError, RecursionError):
             yield BAD, f"the record of what {name} signed as a notary cannot be read", "do not start it as a notary: see the guide on notaries"
 
 
+def own_key():
+    """The one that `start` made, if there is one."""
+    try:
+        mine = wallet.kept_of_mine()
+    except Stop as stop:
+        yield BAD, str(stop), ""
+        return
+    if os.path.lexists(wallet.mine_path()) and not (mine and mine[2]):
+        yield BAD, "the wallet's own key is not on paper: if this machine breaks, what was paid to it is lost", "'start' goes on where it stopped"
+    elif mine and not os.path.lexists(wallet.mine_path()):
+        yield BAD, f"the file of the wallet's own key, {_short(wallet.mine_path())}, is gone", "'start --from-paper' writes it again"
+    elif mine:
+        yield GOOD, "the wallet's own key was typed back from its paper", "look now and then whether that paper is still where you put it"
+
+
 def folder():
-    if wallet.found_open:
-        yield BAD, wallet.found_open, "if anybody else uses this machine: compare 'networks', and your nodes, notaries and anchor, with what you named"
+    if told.found_open:
+        yield BAD, told.found_open, "if anybody else uses this machine: compare 'networks', and your nodes, notaries and anchor, with what you named"
 
 
 def kept(params, guessed: bool):
@@ -332,6 +348,7 @@ def everything(params_of, guessed, keyfiles):
 def _everything(params_of, guessed, keyfiles):
     yield from _guarded("OpenSSL", openssl())
     yield from folder()
+    yield from _guarded("the wallet's own key", own_key())
     for path in keyfiles:
         yield from _guarded(_short(path), keyfile(path))
 

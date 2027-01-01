@@ -191,7 +191,7 @@ class CheckTests(unittest.TestCase):
             self.assertIn(f"/{last}/locked.pem looks complete", out)
 
     def test_a_folder_that_others_could_write_in(self):
-        self.addCleanup(setattr, wallet, "found_open", "")
+        self.addCleanup(setattr, wallet.told, "found_open", "")
         os.mkdir(wallet._home())
         os.chmod(wallet._home(), 0o777)
         self.assertEqual(self.line_with("could write in", self.check().split("WARNING", 1)[1].split("\n", 1)[1]), "BAD")

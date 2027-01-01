@@ -14,7 +14,8 @@ import unittest
 from unittest import mock
 
 from hashchain import sig
-from hashchain.__main__ import cli_params, format_address
+from hashchain.networks import cli_params
+from hashchain.wallet import show_address as format_address
 from hashchain.chain import address
 from hashchain.node import Node
 

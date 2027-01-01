@@ -5,10 +5,10 @@ import os
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import sig
 from hashchain.chain import DEPOSIT, ISSUE, TRANSFER
 from hashchain.encoding import H
+from .helpers import cli
 from tests.test_fourteenth_review import Lab
 
 

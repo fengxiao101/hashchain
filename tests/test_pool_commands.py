@@ -7,10 +7,10 @@ import re
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import wallet
 from hashchain.chain import DEPOSIT, ORDER, TRANSFER
 from hashchain.state import pool_key, share_key, token_balance_key
+from .helpers import cli
 from tests.test_fourteenth_review import Lab
 
 

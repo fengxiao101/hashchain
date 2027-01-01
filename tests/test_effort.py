@@ -18,6 +18,7 @@ from hashchain import node as node_module
 from hashchain.chain import Chain, Header, Invalid, NO_WORK, Orphan, Params, compute_next_target, mine, work_of
 from hashchain.encoding import H
 from hashchain.node import Node
+from .helpers import patched
 from tests import test_forget
 from tests.helpers import Clock
 
@@ -436,15 +437,15 @@ class LongLooks(Base):
         patch.start()
         self.addCleanup(patch.stop)
         self.now = time.time()
-        for module in (wallet, light):
+        for module in (wallet.view, light):
             clock = mock.patch.object(module.time, "time", lambda: self.now)
             clock.start()
             self.addCleanup(clock.stop)
-        clock = mock.patch.object(wallet, "steady", lambda: self.now)
+        clock = patched(wallet, "steady", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
         self.far, self.slow, self.few, self.gone, self.made, self.began = {}, {}, {}, {}, {}, self.now
-        served = mock.patch.object(wallet, "http_json", self.http)
+        served = patched(wallet, "http_json", self.http)
         served.start()
         self.addCleanup(served.stop)
 
@@ -641,7 +642,7 @@ class LongLooks(Base):
     def test_but_not_for_ever(self):
         self.far["http://a"] = self.chain(300)
         done = self.dear()
-        with mock.patch.object(wallet, "OWN_LOOK_SECONDS", 100), mock.patch.object(wallet, "LOOK_SECONDS", 50):
+        with patched(wallet, "OWN_LOOK_SECONDS", 100), patched(wallet, "LOOK_SECONDS", 50):
             answers = [self.look("http://a", own=["http://a"])[0] for _ in range(6)]
         self.assertIn("run the command again", answers[0])
         self.assertEqual(answers[-1], 300)

@@ -253,6 +253,11 @@ python3 -m hashchain send alice.pem BOB_ADDRESS 1234 --trust-node http://127.0.0
 python3 -m hashchain history BOB_ADDRESS
 ```
 
+**For everyday use there are four short commands** for one key that the wallet keeps
+itself: `start` makes it and checks your paper backup, `receive` shows your address,
+`pay` pays, and `money` shows what you have. [How they
+work](docs/guide.md#for-everyday-use-four-commands).
+
 The [full guide](docs/guide.md) covers running several nodes, tokens, trading,
 swaps, shared accounts and offline keys.
 
@@ -329,7 +334,7 @@ with 200,000 accounts. The tree recalculates only the parts that changed, which 
 
 ## How it is tested
 
-- **1,679 automated tests** cover forged signatures, double spends, lying nodes, crashes
+- **1,712 automated tests** cover forged signatures, double spends, lying nodes, crashes
   and damaged files. NIST's official test cases for checking signatures also pass.
 - **More than 20 rounds of attack reviews** were done by AI agents, not by human
   security experts. A weakness counts as fixed only when a test carries out the attack
@@ -345,6 +350,7 @@ Run the tests yourself (about 40 minutes):
 
 ```bash
 python3 -m unittest discover -s tests -t .
+python3 -m unittest discover -s checker -t .
 ```
 
 ## Main limits

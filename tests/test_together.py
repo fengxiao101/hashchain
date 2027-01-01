@@ -14,7 +14,6 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import wallet
 from hashchain.chain import ASK, LOCK, REFUND, VAULT, ZERO_HASH, Chain, Edition, escrow_key, mine
@@ -22,6 +21,7 @@ from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.notary import EVERY, VOTES_KEPT, Book, Notaries, TooLate, circle_of
 from hashchain.state import vault_key
+from .helpers import cli, patched
 from tests.helpers import PARAMS, extend, forge, fresh_wallet, key
 from tests.test_anchor import Steady, build
 from tests.test_notary import HONEST, THIEF, WALLET, addresses, says
@@ -52,7 +52,7 @@ def votes(chain, source, target, names="abc") -> list:
 class Case(unittest.TestCase):
     def setUp(self):
         fresh_wallet()
-        catch_up = mock.patch.object(cli, "CATCH_UP", 0)
+        catch_up = patched(cli, "CATCH_UP", 0)
         catch_up.start()
         self.addCleanup(catch_up.stop)
 
@@ -295,7 +295,7 @@ class RulesTests(Case):
             if len(asked) == 1:
                 raise cli.Stop("error: notaries.json cannot be read")
             return real(params)
-        with mock.patch.object(wallet, "notaries_of", sometimes):
+        with patched(wallet, "notaries_of", sometimes):
             out = self.command("notary", key("a").file, "--depth", 3, "--time", 8, "--trust-node", n.url, "--alone", "--first-time")
         self.assertGreater(len(asked), 1)
         self.assertIn("signed block", out)
@@ -694,7 +694,7 @@ class PeopleTests(Case):
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, "notary.dat"), "w") as f:
                 json.dump({"statements": [votes(self.chain, 10, 15)[0].encode().hex()], "final": [10, self.chain.main[10].hex(), 4]}, f)
-            with mock.patch.object(cli, "Node", side_effect=cli.Stop("started")):
+            with patched(cli, "Node", side_effect=cli.Stop("started")):
                 out, code = run("node", "--data", folder, trust=False)
         self.assertIn("goes by none now", out)
         self.assertEqual(wallet.anchor_of(WALLET), (10, self.chain.main[10]))

@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import networks, wallet
 from hashchain.node import Node
 
 from .test_wallet import run
+from .helpers import cli, patched
 
 SHOP = ["--network", "shop-5f0c1d9a77e2b346", "--bits", "4", "--spacing", "2", "--memory", "0"]
 
@@ -31,7 +31,7 @@ class NetworksTests(unittest.TestCase):
     def params(self, *base, command=("status",)):
         """What a command with these words takes the network to be."""
         seen = []
-        with mock.patch.object(cli, "cmd_status", lambda args: seen.append(cli._params(args))):
+        with patched(cli, "cmd_status", lambda args: seen.append(cli._params(args))):
             out, stop = run(*command, base=list(base), trust=False)
         return (seen[0] if seen else None), out, stop
 
@@ -234,7 +234,7 @@ class NetworksTests(unittest.TestCase):
         self.say(*SHOP)
         seen = []
         words = ["swap-respond", "k.pem", "5", "--their-escrow", "ab" * 32, "--their-node", "http://127.0.0.1:1"]
-        with mock.patch.object(cli, "cmd_swap_respond", lambda args: seen.append(cli._their_params(args))):
+        with patched(cli, "cmd_swap_respond", lambda args: seen.append(cli._their_params(args))):
             self.assertIsNone(run(*words, "--their-network", "theirs", base=[], trust=False)[1])
             self.assertIn("you typed --their-bits 7", run(*words, "--their-network", "theirs", "--their-bits", "7", base=[], trust=False)[1])
             self.assertIn("no swaps", run(*words, "--their-network", "odd", base=[], trust=False)[1])

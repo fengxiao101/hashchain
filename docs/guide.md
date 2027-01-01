@@ -43,9 +43,52 @@ Python 3.10 or later and an OpenSSL that supports SLH-DSA (3.5 or later).
 On this Mac it is found at `/opt/homebrew/opt/openssl@3.6/bin/openssl`.
 Set `HASHCHAIN_OPENSSL` to use another one. Nothing else is installed.
 
+## For everyday use: four commands
+
+One key, which the wallet keeps in its own folder. Nothing to name, nothing to copy but the paper.
+
+```bash
+python3 -m hashchain start
+```
+
+This asks for a passphrase, makes the key, and shows it as a few short lines to write on paper. Then it takes them from the screen and has you
+type them back from the paper: a copy that nobody tried is no copy. If you cannot do that now, type `later`. Until it is done, every command
+here says so. You can stop anywhere, and say `start` again. Do it in a window of its own, not inside `screen`, and close that window afterwards:
+some programs keep what was on it.
+
+It also says what is still missing. That is a node that you trust: one that you run ([Try it](#try-it) shows how), or that somebody runs whom you would
+believe about your money. Name it once with `start --trust-node URL`. For a network of your own, say its name and settings once too, with
+[`network-use`](#a-network-with-other-people).
+
+```bash
+python3 -m hashchain receive
+```
+
+```bash
+python3 -m hashchain pay bob 1234
+```
+
+```bash
+python3 -m hashchain money
+```
+
+- `receive` shows your address, and what network it is on.
+- `pay` takes an address, or a [name](#names-for-addresses) that you gave to one. It says who gets it, how much, the fee and what you have left,
+  and sends only if you then type `yes`. It waits until the payment is in a block. `pay bob all` sends everything.
+- `money` shows what you have, what is still on its way, and what came and went in the newest 360 blocks.
+
+`pay` makes every check that `send` makes: whether the chain is the real one, whether an address only looks like one that you know, whether the
+fee makes sense. If any of these stops it, nothing was sent.
+
+**The key lies in the folder `.hashchain` in your home folder**, as `mine.pem`. So do not delete that folder to start afresh. If it is lost, or on a new
+machine, `start --from-paper` brings the key back from the paper. `keep-copy` does not contain it: the paper is the only copy.
+
+Whoever has several keys, or writes scripts, uses the longer commands from here on. They name a key file each time, and never touch this one
+unless you name it.
+
 ## Try it
 
-Make two wallets. Each asks for a passphrase, typed at a prompt and never
+The long way, with key files that you name yourself. Make two wallets. Each asks for a passphrase, typed at a prompt and never
 given on the command line; add `--no-passphrase` for a throwaway key:
 
 ```bash
@@ -598,12 +641,12 @@ old set, and sees all of them as away.
 
 | What | Why |
 |---|---|
-| your key files, or their sheets from `backup` | without them the coin is gone |
+| your key files, or their sheets from `backup` | without them the coin is gone. The key that `start` made is `mine.pem` in the folder `.hashchain` |
 | the network's name, and its settings (`networks` shows them) | without them you cannot get to it. They are not on the sheet: write them there |
 | `KEY.pem.sent`, beside each key | what it has paid. Without it the wallet does not notice when you pay the same twice |
 | `KEY.pem.notary`, if it is a notary's | what it has signed. An old copy is noticed when it is started |
 | the ids of your vaults, and of escrows that are open | `history` finds them again, but that takes time |
-| the folder `.hashchain` in your home folder | your networks, the names you gave to addresses, your anchor, your notaries, your own nodes, and what this wallet has seen. Without it you go by work alone, until you name them again. `keep-copy` writes most of that to one file (below) |
+| the folder `.hashchain` in your home folder | your networks, the names you gave to addresses, your anchor, your notaries, your own nodes, and what this wallet has seen. Without it you go by work alone, until you name them again. If you used `start`, your key is in it too. `keep-copy` writes most of that to one file (below) |
 | in that folder, each file `shared-....sent` | what a shared account has paid, as far as you had a part in it. Not in the file that `keep-copy` writes: copy these as they are |
 
 The chain itself (`--data`) need not be copied: other nodes have it.
@@ -955,9 +998,10 @@ Other limits of the experiment:
 
 ```bash
 python3 -m unittest discover -s tests -t .
+python3 -m unittest discover -s checker -t .
 ```
 
-1,679 tests, about forty minutes; 35 of them cover the experimental network and
+1,712 tests in all (142 of them for the second judge of blocks, in `checker/`), about forty minutes; 35 of them cover the experimental network and
 are skipped unless run with `.venv/bin/python`. They play the attacker:
 
 - **Signatures:** forged, truncated and swapped signatures; and OpenSSL is
@@ -1223,7 +1267,17 @@ hashchain/shelf.py      balances on disk: parts of the tree, checkpoints, tidyin
 hashchain/store.py      blocks on disk, crash and damage recovery
 hashchain/chain.py      transactions, blocks, rules, difficulty, fork choice
 hashchain/light.py      headers-only client that checks balances by proof
-hashchain/wallet.py     whom the wallet believes, what it has sent, fees, waiting
+hashchain/wallet/       the wallet. Each part needs only those above it:
+  words.py              how it stops, and how it shows and reads addresses
+  told.py               what the user told it: notaries, anchors, nodes of theirs
+  nodes.py              asking nodes, none of which is believed
+  view.py               which chain to go by, and who vouches for it
+  record.py             what an account has sent, and what became of it
+  fees.py               what a payment costs
+  account.py            an account, whoever holds it
+  sender.py             how a key sends
+  shared.py             how an account sends that needs several signatures
+  waiting.py            until something is mined, and how much time is left
 hashchain/pool.py       rules for payments waiting to be mined
 hashchain/net.py        HTTP client and server with limits, one ordered queue per peer
 hashchain/line.py       encrypted links with a shared file: TLS 1.3 through OpenSSL
@@ -1254,7 +1308,21 @@ bench/stall.py          how long false notaries who also mine can hold up what b
 bench/storm.py          real nodes, notaries and wallets through power cuts, full disks and clocks that jump
 requirements-experimental.txt   the pinned leanVM package
 vendor/nist-acvp/       NIST's SLH-DSA verification test vectors (data only)
-hashchain/__main__.py   command line
+hashchain/__main__.py   which words each command takes
+hashchain/commands/     the commands, by what they are about. Each part needs only those above it:
+  common.py             which network, nodes and key a command goes by, and whom it is about to pay
+  drafts.py             a payment from a shared account, as a file
+  keys.py               key files, and their sheets of paper
+  settings.py           networks, names, releases, copies, `check`
+  look.py               commands that only look
+  trades.py             the exchange pool
+  swaps.py              escrows, and swaps across two networks
+  safes.py              vaults
+  payments.py           paying, and what is still on its way
+  everyday.py           the short path: start, receive, pay, money
+  shared.py             accounts that need several signatures
+  signing.py            a notary at work
+  running.py            a node at work
 tests/                  attacker tests for each layer
 docs/stage4-plan.md     how to get signatures off the chain
 docs/stage5-plan.md     tokens, escrow and swaps: design and reasons
@@ -1297,6 +1365,7 @@ docs/stage41-plan.md    is everything in place? (`check`)
 docs/stage27-plan.md    what happens to the people who were here before
 docs/stage28-plan.md    vaults: a stolen key should not mean lost coin
 docs/stage29-plan.md    balances on disk, checked at every read
+docs/stage49-plan.md    a wallet in parts that can be read, and four commands for every day
 docs/stage10-plan.md    what lasts: long absences, long chains, undone blocks
 docs/stage9-plan.md     what attacks cost, the causes behind earlier rounds, and what changed
 docs/gaps.md            every known weakness, open and closed

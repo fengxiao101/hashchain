@@ -9,9 +9,9 @@ import socket
 import tempfile
 from unittest import main, mock
 
-from hashchain import __main__ as cli
-from hashchain import sig, wallet
+from hashchain import net, sig, wallet
 from hashchain.chain import MULTI_SUITE, address
+from .helpers import cli, patched
 from tests import test_wallet
 from tests.helpers import key
 from tests.test_wallet import mine_on, run
@@ -233,7 +233,7 @@ class SharedSwap(test_wallet.SwapTool):
         to watch. Sent again with a damaged note: "error: 'escrow'"."""
         self.assertIsNone(self.drafted(self.alice_locks(200, recipient=self.shared))[1])
         self.signed()
-        real, gone = wallet.http_json, []
+        real, gone = net.http_json, []
 
         def http(method, url, *args, **kwargs):
             if url.startswith(self.url_b) and gone:
@@ -243,7 +243,7 @@ class SharedSwap(test_wallet.SwapTool):
                 gone.append(True)
                 raise OSError("no answer")
             return reply
-        with mock.patch.object(wallet, "http_json", http):
+        with patched(wallet, "http_json", http):
             out, stop = self.sent()
         self.assertIn("UNCERTAIN", stop)
         self.assertIn("find-secret", out)

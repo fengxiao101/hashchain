@@ -11,11 +11,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import files, keep, networks, people, release, sig, wallet
 from hashchain.wallet import show_address
 
-from .helpers import key
+from .helpers import cli, key, patched
 from .test_people import lookalike
 from .test_wallet import run
 
@@ -107,7 +106,7 @@ class KeepTests(unittest.TestCase):
         self.at("new")
         self.say("take-copy", self.file, self.key, "--take")
         seen = []
-        with mock.patch.object(cli, "cmd_status", lambda args: seen.append(cli._params(args))):
+        with patched(cli, "cmd_status", lambda args: seen.append(cli._params(args))):
             out, good = self.say("status")
         self.assertTrue(good, out)
         self.assertEqual((seen[0].chain_id, seen[0].notaries, seen[0].anchor), (self.params.chain_id, self.notaries, (77, bytes(range(32)))))

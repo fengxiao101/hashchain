@@ -3,6 +3,7 @@ or by somebody who can. What is measured with it is wrong from then on. Found
 while following up a storm (bench/storm.py)."""
 
 import ast
+import glob
 import contextlib
 import io
 import json
@@ -18,33 +19,35 @@ import unittest
 import urllib.request
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import light, sig, vaults, wallet
-from hashchain.__main__ import format_address
+from hashchain.wallet import show_address as format_address
 from hashchain.chain import address
+from .helpers import cli, patched
 
-FOLDER = os.path.dirname(os.path.abspath(wallet.__file__))
+FOLDER = os.path.dirname(os.path.abspath(light.__file__))
 # Where the clock on the wall is right: what is compared is the date of a block, or shown to people.
-BY_THE_WALL = {("light", "now"), ("wallet", "open_view"), ("wallet", "since"), ("__main__", "meet"),
-               ("__main__", "cmd_multisig_sign"), ("chain", "__init__"), ("node", "__init__"), ("keep", "make"),
+BY_THE_WALL = {("light", "now"), ("wallet.view", "open_view"), ("wallet.view", "since"), ("commands.signing", "meet"),
+               ("commands.shared", "cmd_multisig_sign"), ("chain", "__init__"), ("node", "__init__"), ("keep", "make"),
                ("checkup", None), ("explore", None)}
 
 
 class Steady(unittest.TestCase):
     def test_nothing_is_measured_by_the_clock_on_the_wall(self):
-        found = set()
-        for name in sorted(os.listdir(FOLDER)):
-            if name.endswith(".py"):
-                with open(os.path.join(FOLDER, name)) as f:
-                    tree = ast.parse(f.read())
-                inner = {}                                          # each node: the innermost function around it
-                for around in ast.walk(tree):
-                    if isinstance(around, (ast.FunctionDef, ast.Lambda)):
-                        for part in ast.walk(around):
-                            inner[part] = getattr(around, "name", "lambda")
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.Attribute) and ast.unparse(node) == "time.time":       # (also as a default, or handed on)
-                        found.add((name[:-3], inner.get(node)))
+        found, seen = set(), set()
+        for path in sorted(glob.glob(os.path.join(FOLDER, "**", "*.py"), recursive=True)):
+            name = os.path.relpath(path, FOLDER)[:-3].replace(os.sep, ".")
+            seen.add(name)
+            with open(path) as f:
+                tree = ast.parse(f.read())
+            inner = {}                                          # each node: the innermost function around it
+            for around in ast.walk(tree):
+                if isinstance(around, (ast.FunctionDef, ast.Lambda)):
+                    for part in ast.walk(around):
+                        inner[part] = getattr(around, "name", "lambda")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and ast.unparse(node) == "time.time":       # (also as a default, or handed on)
+                    found.add((name, inner.get(node)))
+        self.assertLessEqual({"node", "chain", "light", "wallet.view", "commands.running", "__main__"}, seen)      # (it looks at all of it)
         known = {(m, f) for m, f in found if (m, f) in BY_THE_WALL or (m, None) in BY_THE_WALL}
         self.assertEqual(found - known, set(), "is that for how long, or how long ago? Then light.steady()")
 
@@ -147,8 +150,8 @@ class NobodyReadsIt(unittest.TestCase):
             def write(self, text):
                 raise OSError(27, "File too large")
         tries = [wallet.Stop("error: the node is away"), wallet.Stop("error: the node is busy"), OSError("away"), wallet.Done("claimed already")]
-        with mock.patch.object(cli, "_claim_once", side_effect=tries) as claims, mock.patch.object(wallet.Sender, "has_shown", return_value=True), \
-                mock.patch.object(wallet.time, "sleep"), mock.patch.object(sys, "stdout", Full()), mock.patch.object(sys, "stderr", Full()), \
+        with patched(cli, "_claim_once", side_effect=tries) as claims, mock.patch.object(wallet.Sender, "has_shown", return_value=True), \
+                mock.patch.object(time, "sleep"), mock.patch.object(sys, "stdout", Full()), mock.patch.object(sys, "stderr", Full()), \
                 mock.patch.dict(os.environ, HASHCHAIN_HOME=os.path.join(self.folder, "home")), \
                 mock.patch.object(sys, "argv", ["hashchain", "--network", "unread-0123456789abcdef", "--bits", "4", "--memory", "0", "claim", self.key,
                                                 "ab" * 32, "cd" * 32, "--trust-node", "http://127.0.0.1:1"]):
@@ -185,7 +188,7 @@ class NobodyReadsIt(unittest.TestCase):
         def view(*_):
             raise wallet.Stop(f"error: the newest block shown is {next(words)} seconds old")
         said = io.StringIO()
-        with mock.patch.object(cli, "_view", lambda args: view), mock.patch.object(cli.wallet, "http_json", side_effect=OSError), \
+        with patched(cli, "_view", lambda args: view), patched(wallet, "http_json", side_effect=OSError), \
                 contextlib.redirect_stdout(said), mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(self.folder, "home")}), \
                 mock.patch.object(sys, "argv", ["hashchain", "--network", "unread-0123456789abcdef", "--bits", "4", "--memory", "0", "--spacing", "2",
                                                 "--notary", self.who, "notary", self.key, "--trust-node", "http://127.0.0.1:1", "--time", "6",

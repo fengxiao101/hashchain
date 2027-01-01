@@ -9,11 +9,11 @@ import unittest
 from collections import Counter
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain.chain import DEPOSIT, ISSUE, LOCK, TRANSFER, ZERO_HASH
 from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.state import token_balance_key
+from .helpers import cli
 from tests.test_fourteenth_review import Lab
 
 ODD = (None, True, -1, 0, 1, 7, 2**63, 2**70, 1.5, "", "0", "x" * 9, "\x1b[2J", "00" * 32, [], [1], {}, {"a": []})

@@ -15,12 +15,12 @@ import unittest
 from collections import Counter
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import sig
 from hashchain.chain import (DEPOSIT, LOCK, MULTI_SUITE, ORDER, TRANSFER, WITHDRAW, ZERO_HASH, Tx, address,
                              encode_policy)
 from hashchain.encoding import Reader
 from hashchain.node import Node
+from .helpers import cli
 from tests.test_always import fast_signatures
 from tests.test_liars_wallet import bend
 

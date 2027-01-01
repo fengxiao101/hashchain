@@ -8,13 +8,13 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import light
 from hashchain import node as node_module
 from hashchain.chain import Edition, Params, mine
 from hashchain.encoding import H
 from hashchain.node import Node
+from .helpers import cli
 from tests.helpers import Clock
 from tests.test_fourteenth_review import Lab
 

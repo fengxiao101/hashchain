@@ -94,6 +94,7 @@ def in_the_storm() -> None:
         os.nice(10)                 # (what is late because every core mines says nothing)
     from hashchain import __main__ as cli
     from hashchain import files
+    from hashchain.commands import signing
     plain = files.to_disk
 
     def to_disk(fd):
@@ -122,7 +123,7 @@ def in_the_storm() -> None:
     def mark(path):             # (a notary knows its file by a time that no program can set, and that a real power cut does not change)
         with open(path, "rb") as f:
             return [hashlib.sha256(f.read()).hexdigest()]
-    cli._mark_of = mark
+    signing._mark_of = mark
     sys.exit(cli.main())
 
 
@@ -299,10 +300,11 @@ class Link:
 class Storm:
     def __init__(self, folder: str, seed: int, first=None):
         """`first`: the other network, if this is the second one. On that live only those who swap, with the keys that they have on the first."""
-        from hashchain import __main__ as cli
         from hashchain import node, sig
         from hashchain.chain import address
-        self.http, self.cli, self.rng = node.http_json, cli, random.Random(seed)
+        from hashchain.light import decode_header
+        from hashchain.wallet import show_address
+        self.http, self.header_of, self.rng = node.http_json, decode_header, random.Random(seed)
         self.problems, self.count, self.lock = (first.problems, first.count, first.lock) if first else ([], collections.Counter(), threading.Lock())
         self.name, self.port, self.finals = (SECOND, PORT + 300, {}) if first else (FIRST, PORT, {})
         self.network = ["--network", self.name, *SETTINGS]
@@ -318,7 +320,7 @@ class Storm:
         for m in self.notaries + self.people:
             key = os.path.join(m.disk, "key.pem")
             sig.generate_key(key)
-            self.address[m.name] = cli.format_address(address(*sig.public_key(key)))
+            self.address[m.name] = show_address(address(*sig.public_key(key)))
         for owner, thief, guard in zip(self.owners, self.thieves, self.guards):     # (the thief has a copy of the everyday key)
             _clone(os.path.join(owner.disk, "key.pem"), os.path.join(thief.disk, "key.pem"))
         self.named = [x for m in self.notaries for x in ("--notary", self.address[m.name])] + ["--notaries-needed", "3"]
@@ -362,7 +364,7 @@ class Storm:
                 m.answered = True
                 if height:
                     header = self.http("GET", f"{self.url(i)}/headers/from/{height}")[1]["headers"][0]
-                    block = self.cli.decode_header(bytes.fromhex(header)).hash
+                    block = self.header_of(bytes.fromhex(header)).hash
                     if self.finals.setdefault(height, block) != block:
                         self.problem(f"two final blocks of height {height}")
 
@@ -702,7 +704,7 @@ def hashlib_id(what: bytes, tx) -> str:
 def transactions(storm, i):
     """All of them, by the blocks that node i shows."""
     from hashchain.chain import Block
-    from hashchain.__main__ import decode_header
+    from hashchain.light import decode_header
     height = 1
     while headers := storm.http("GET", f"{storm.url(i)}/headers/from/{height}")[1]["headers"]:
         for raw in headers:
@@ -764,7 +766,7 @@ def paid(storm, i) -> collections.Counter:
     """How often each sum was paid, by the blocks that node i shows."""
     from checker.from_node import ask
     from hashchain.chain import Block
-    from hashchain.__main__ import decode_header
+    from hashchain.light import decode_header
     found, height = collections.Counter(), 1
     while headers := ask(f"{storm.url(i)}/headers/from/{height}")["headers"]:
         for raw in headers:
@@ -815,7 +817,7 @@ def calm(storm) -> None:
     if said.returncode:
         storm.problem("the second implementation does not find the chain valid")
     chain = {h: storm.http("GET", f"{storm.url(0)}/headers/from/{h}")[1]["headers"][0] for h in list(storm.finals)[-40:]}
-    if any(storm.cli.decode_header(bytes.fromhex(raw)).hash != storm.finals[h] for h, raw in chain.items()):
+    if any(storm.header_of(bytes.fromhex(raw)).hash != storm.finals[h] for h, raw in chain.items()):
         storm.problem("a final block was undone")
     print(f"height {storm.status(0).get('height')}, {len(storm.finals)} heights seen final, the last of them {max(storm.finals, default=0)}")
 

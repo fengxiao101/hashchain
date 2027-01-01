@@ -13,7 +13,6 @@ import time
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import node as node_module
 from hashchain import pool as pool_module
@@ -21,6 +20,7 @@ from hashchain import store as store_module
 from hashchain.chain import Chain, Invalid, mine
 from hashchain.node import Node
 from hashchain.pool import Walk
+from .helpers import cli
 from tests.helpers import Clock
 from tests.test_pool import MINER, PARAMS, Base, addr
 
@@ -302,7 +302,7 @@ class DamagedDisk(Base):
 class Stopping(unittest.TestCase):
     def test_a_signal_at_any_moment_of_the_wait(self):
         """Once in some 1,600 tests a node did not stop: the signal came while the wait held the lock that it needed."""
-        code = ("import random, signal, time\nfrom hashchain.__main__ import Told\nend = time.time() + 4\n"
+        code = ("import random, signal, time\nfrom hashchain.commands.running import Told\nend = time.time() + 4\n"
                 "while time.time() < end:\n"
                 "    told = Told()\n    signal.signal(signal.SIGALRM, told.now)\n"
                 "    signal.setitimer(signal.ITIMER_REAL, random.uniform(1e-6, 6e-5))\n"

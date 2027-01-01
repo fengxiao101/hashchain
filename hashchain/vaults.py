@@ -14,6 +14,7 @@ import time
 from typing import NamedTuple
 
 from . import wallet
+from .light import steady
 from .state import vault_key
 from .wallet import Stop
 
@@ -170,7 +171,7 @@ class Guard:
         return alone or None
 
 
-def watch(guard: Guard, view, nodes, alone, end: float, say=print, clock=wallet.steady, sleep=time.sleep) -> int:
+def watch(guard: Guard, view, nodes, alone, end: float, say=print, clock=steady, sleep=time.sleep) -> int:
     """Look until `end`. Returns 0 if there was nothing to tell, 3 as soon as
     something is asked or gone, 4 if the chain could not be seen for a while.
     `view(client)` brings the chain up to date, `alone()` says why the user's node may be cut off, or None."""

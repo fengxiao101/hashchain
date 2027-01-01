@@ -11,13 +11,14 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli, wallet
+from hashchain import wallet
 from hashchain import sig
 from hashchain.chain import (MAX_SIGNERS, MULTI_SUITE, Invalid, Tx, address, apply_tx,
                              encode_multi_sig, encode_policy, mine, parse_policy,
                              tx_signature_checks, verify_tx)
 from hashchain.encoding import DecodeError, H
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests.helpers import PARAMS, Clock, extend, fresh_wallet, key, new_chain
 from tests.test_wallet import BASE, run
 
@@ -535,7 +536,7 @@ class MultiSigWallet(unittest.TestCase):
         self.assertIsNone(self.owner(0, "multisig-send", self.draft, "--node", self.url)[1])
         self.mine()
         from unittest import mock
-        with mock.patch.object(wallet, "LOOK_BACK", 5):
+        with patched(wallet, "LOOK_BACK", 5):
             for _ in range(20):
                 self.mine()
             self.owner(2, "multisig-send", self.draft, "--node", self.url)
@@ -593,7 +594,7 @@ class MultiSigWallet(unittest.TestCase):
     def test_an_owner_who_only_signs_can_go_on_signing(self):
         """7 of the review: the 65th signature was refused for ever."""
         from unittest import mock
-        with mock.patch.object(wallet, "MAX_REMEMBERED", 4):
+        with patched(wallet, "MAX_REMEMBERED", 4):
             drafter = os.path.join(self.tmp.name, "home0", "shared-" + self.shared.hex() + ".sent")
 
             def sign(amount, *more):

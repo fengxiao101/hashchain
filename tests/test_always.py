@@ -22,7 +22,6 @@ from collections import Counter
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import files, light
 from hashchain import node as node_module
@@ -34,6 +33,7 @@ from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.pool import Pool
 from hashchain.state import escrow_key, pool_key, vault_key
+from .helpers import cli, patched
 from tests.helpers import Clock
 
 MINER = bytes([7]) * 32
@@ -384,13 +384,13 @@ class WalletAlways(unittest.TestCase):
                 next_block(*[t for t in seen if rng.random() < 0.7])
 
         asked, amount, lie, in_gold = set(), 1000, [None], set()
-        with mock.patch.object(wallet, "http_json", http), \
-                mock.patch.object(wallet, "DEAD_DEPTH", 5), \
+        with patched(wallet, "http_json", http), \
+                patched(wallet, "DEAD_DEPTH", 5), \
                 mock.patch.object(files, "to_disk", lambda fd: None), \
                 mock.patch.object(files, "folder_to_disk", lambda path: None), \
                 mock.patch.dict(os.environ, {"HASHCHAIN_HOME": home}), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(wallet, "steady", lambda: now[0]), \
-                mock.patch.object(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(cli, "steady", lambda: now[0]), \
+                patched(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), patched(wallet, "steady", lambda: now[0]), \
+                patched(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), patched(cli, "steady", lambda: now[0]), \
                 mock.patch.object(light, "KEEP", 45):
             told = set()                                    # amounts the wallet has said are finished
 
@@ -803,13 +803,13 @@ class WatchingAlways(unittest.TestCase):
                         block([signed(p, maker, own.chain.account(maker_addr)[1], 900, (), (CLAIM, small, secret))])
             finally:
                 busy[0] = False
-        with mock.patch.object(wallet, "http_json", http), \
+        with patched(wallet, "http_json", http), \
                 mock.patch.object(files, "to_disk", lambda fd: None), \
                 mock.patch.object(files, "folder_to_disk", lambda path: None), \
                 mock.patch.object(files, "replace", replace_file), \
                 mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(folder.name, "home")}), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(wallet, "steady", lambda: now[0]), \
-                mock.patch.object(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), mock.patch.object(cli, "steady", lambda: now[0]), \
+                patched(wallet, "time", mock.Mock(time=lambda: now[0], sleep=nap)), patched(wallet, "steady", lambda: now[0]), \
+                patched(cli, "time", mock.Mock(time=lambda: now[0], sleep=nap)), patched(cli, "steady", lambda: now[0]), \
                 mock.patch.object(light, "time", mock.Mock(time=lambda: now[0])):
             for i in range(rng.choice((0, 1, 1, 2))):
                 command("send", key, cli.format_address(shop), 5000 + i, "--expires-in", rng.choice((12, 14, 40)))
@@ -974,12 +974,12 @@ class SharedAlways(unittest.TestCase):
         def block(txs=()):
             now[0] += p.block_seconds
             node.submit_block(mine(node.chain.build_block(miner[0], txs), 0, 10**7), relay=False)
-        with mock.patch.object(wallet, "http_json", http), \
-                mock.patch.object(wallet, "LOOK_BACK", 3), \
+        with patched(wallet, "http_json", http), \
+                patched(wallet, "LOOK_BACK", 3), \
                 mock.patch.object(files, "to_disk", lambda fd: None), \
                 mock.patch.object(files, "folder_to_disk", lambda path: None), \
-                mock.patch.object(wallet, "steady", lambda: now[0]), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0], sleep=lambda s: None)):
+                patched(wallet, "steady", lambda: now[0]), \
+                patched(wallet, "time", mock.Mock(time=lambda: now[0], sleep=lambda s: None)):
             out, _ = do(0, "multisig-new", 2, *(f"1:{sig.public_key(path)[1].hex()}" for path, _ in owners))
             policy, account = out.split("policy:")[1].split()[0], out.split("address:")[1].split()[0]
             miner = [cli.parse_address(account)]

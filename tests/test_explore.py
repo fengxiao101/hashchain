@@ -8,11 +8,11 @@ import threading
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import explore, wallet
 from hashchain.chain import ISSUE, LOCK, TRANSFER, Block
 from hashchain.encoding import H
 from hashchain.node import Node
+from .helpers import cli
 from tests.helpers import fresh_wallet, key
 from tests.test_wallet import BASE, MINER, PARAMS, mine_on
 

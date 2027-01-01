@@ -5,11 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import node as nodes
 from hashchain.node import Node
 
-from .helpers import PARAMS, Clock, extend, key, new_chain
+from .helpers import PARAMS, Clock, cli, extend, key, new_chain
 
 
 class Undone(unittest.TestCase):

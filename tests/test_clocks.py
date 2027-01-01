@@ -16,12 +16,12 @@ from collections import Counter
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import light, wallet
 from hashchain import node as node_module
-from hashchain.__main__ import cli_params
-from hashchain.chain import Invalid, Orphan, mine
+from hashchain.networks import cli_params
+from hashchain.chain import Invalid, Orphan, escrow_key, mine
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests.test_fourteenth_review import SECRET, Lab
 from tests.test_pool import addr
 
@@ -125,10 +125,10 @@ class ClocksAlways(Lab):
             run()
             if self.deadline <= true.chain.height:
                 return "too late to ask"
-        with mock.patch.object(wallet, "http_json", http), \
-                mock.patch.object(wallet, "steady", lambda: self.now[0]), mock.patch.object(cli, "steady", lambda: self.now[0]), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: self.now[0] + wallet_off, sleep=self.nap)), \
-                mock.patch.object(cli, "time", mock.Mock(time=lambda: self.now[0] + wallet_off, sleep=self.nap)), \
+        with patched(wallet, "http_json", http), \
+                patched(wallet, "steady", lambda: self.now[0]), patched(cli, "steady", lambda: self.now[0]), \
+                patched(wallet, "time", mock.Mock(time=lambda: self.now[0] + wallet_off, sleep=self.nap)), \
+                patched(cli, "time", mock.Mock(time=lambda: self.now[0] + wallet_off, sleep=self.nap)), \
                 mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(self.folder, f"home{seed}")}), \
                 mock.patch.object(light, "time", mock.Mock(time=lambda: self.now[0] + wallet_off)):
             self.on_nap = run
@@ -156,7 +156,7 @@ class ClocksAlways(Lab):
     suffix = ""
 
     def escrow_gone(self, node):
-        return node.chain.state().get(wallet.escrow_key(self.escrow)) is None
+        return node.chain.state().get(escrow_key(self.escrow)) is None
 
     def test_always(self):
         ended = Counter()

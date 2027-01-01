@@ -11,7 +11,6 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import explore, history, vaults, wallet
 from hashchain.chain import (ASK, CLAIM, ISSUE, LOCK, MAX_DELAY, PAY, RESCUE, TRANSFER, VAULT, ZERO_HASH, Chain, Invalid, Params,
                              Tx, address, apply_tx, mine)
@@ -19,6 +18,7 @@ from hashchain.encoding import H, DecodeError
 from hashchain.node import Node
 from hashchain.pool import BEHIND, Pool
 from hashchain.state import State, account_key, decode_value, encode_value, token_balance_key, vault_key
+from .helpers import cli
 from tests.helpers import Clock, fresh_wallet, key
 from tests.test_always import fast_signatures, signed
 from tests.test_wallet import MINER, PARAMS, mine_on, run

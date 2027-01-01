@@ -8,11 +8,11 @@ import unittest
 from collections import Counter
 from dataclasses import replace
 
-from hashchain import __main__ as cli
 from hashchain import history
 from hashchain.chain import Block, CLAIM, ISSUE, LOCK, REFUND, TRANSFER, ZERO_HASH, Chain, Params, address, mine
 from hashchain.encoding import H
 from hashchain.state import token_balance_key
+from .helpers import cli
 from tests.helpers import Clock
 from tests.test_always import fast_signatures, signed
 from tests.test_fourteenth_review import SECRET, Lab

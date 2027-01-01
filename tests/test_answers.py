@@ -14,9 +14,9 @@ import threading
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import net, wallet
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests.helpers import fresh_wallet, key
 from tests.test_wallet import BASE, MINER, PARAMS, mine_on, run
 
@@ -269,8 +269,8 @@ class Files(unittest.TestCase):
             self.assertIn("cannot be read", self.cli("status", "--node", "http://127.0.0.1:1")[1])
 
     def test_a_node_elsewhere_without_one_is_warned_of_once(self):
-        with mock.patch.object(wallet, "http_json", side_effect=OSError("away")), \
-                mock.patch.object(cli, "http_json", side_effect=OSError("away")):
+        with patched(wallet, "http_json", side_effect=OSError("away")), \
+                patched(cli, "http_json", side_effect=OSError("away")):
             self.assertIn("is on another machine", self.cli("status", "--trust-node", "http://10.1.2.3:8001")[0])
             self.assertNotIn("is on another machine", self.cli("status", "--trust-node", "http://10.1.2.3:8001")[0])
             self.assertNotIn("is on another machine", self.cli("status", "--trust-node", "http://127.0.0.1:8001")[0])

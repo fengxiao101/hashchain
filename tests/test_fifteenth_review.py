@@ -9,12 +9,12 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import files, light, wallet
 from hashchain import node as node_module
 from hashchain import pool as pool_module
 from hashchain.chain import Chain, mine
+from .helpers import cli
 from tests.test_fourteenth_review import AMOUNT, SECRET, Lab
 from tests.test_pool import MINER, PARAMS, Base, addr, signed
 

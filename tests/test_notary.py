@@ -15,7 +15,6 @@ from collections import Counter
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import files, light, net
 from hashchain import node as node_module
 from hashchain import notary as notary_module
@@ -25,6 +24,7 @@ from hashchain.encoding import H
 from hashchain.light import LightClient, Way
 from hashchain.node import Node
 from hashchain.notary import EVERY, MOST_WORDS, Book, Notaries, Roll, Statement, Word, circle_of, decode_all, most_common_needed
+from .helpers import cli, patched
 from tests.helpers import PARAMS, fresh_wallet, key, side_block
 from tests.test_anchor import HONEST, THIEF, Steady, build
 from tests.test_wallet import run
@@ -1159,7 +1159,7 @@ class CommandTests(unittest.TestCase):
         self.grow(real, 20, HONEST, now - 290, now)
         self.grow(false, 45, THIEF, now - 290, now)
         self.assertGreater(false.total_work, real.total_work)
-        for what in (mock.patch.object(cli, "CATCH_UP", 0),):
+        for what in (patched(cli, "CATCH_UP", 0),):
             what.start()
             self.addCleanup(what.stop)
         self.named = [x for name in "abcd" for x in ("--notary", cli.format_address(key(name).addr))]
@@ -1337,7 +1337,7 @@ class CommandTests(unittest.TestCase):
                     for h in self.real.main[21:]:
                         n.submit_block(self.real.blocks[h], relay=False)
                 real_sleep(0.05)
-            with mock.patch.object(cli, "CATCH_UP", 3), mock.patch.object(cli.time, "sleep", then):
+            with patched(cli, "CATCH_UP", 3), mock.patch.object(cli.time, "sleep", then):
                 out, _ = run(*ask, n.url, trust=False)
             self.assertEqual(out.count("waiting a few seconds"), 1)
             said = [line for line in out.split("\n") if line.startswith(("NOTE: " + wallet.UNSURE, "NOTE: the chain shown has"))]
@@ -1677,7 +1677,7 @@ class CommandTests(unittest.TestCase):
         answer. It went on as if nothing were known."""
         for keep in (20, 5000):
             fresh_wallet()
-            with mock.patch.object(light, "KEEP", keep), mock.patch.object(wallet, "host_of", lambda url: url):
+            with mock.patch.object(light, "KEEP", keep), patched(wallet, "host_of", lambda url: url):
                 good, *bad = self.node(self.real), self.node(self.false, notaries=False), self.node(self.false, notaries=False)
                 good.hear(self.said(self.real, 25))
                 self.balance(good)
@@ -1726,7 +1726,7 @@ class CommandTests(unittest.TestCase):
     def test_a_deceived_wallet_is_told_though_the_look_begins_anew(self):
         for keep in (5000, 30):
             fresh_wallet()
-            with mock.patch.object(light, "KEEP", keep), mock.patch.object(wallet, "host_of", lambda url: url):
+            with mock.patch.object(light, "KEEP", keep), patched(wallet, "host_of", lambda url: url):
                 good, *bad = self.node(self.real), self.node(self.false, notaries=False), self.node(self.false, notaries=False)
                 self.assertIn("two nodes on different hosts", self.balance(*bad)[0])
                 good.hear(self.said(self.real, 20))
@@ -1765,7 +1765,7 @@ class CommandTests(unittest.TestCase):
                     super().__init__(*args, **more)
                     made.append(self)
                     raise wallet.Stop("enough")
-            with mock.patch.object(cli, "Node", Made):
+            with patched(cli, "Node", Made):
                 out, code = run(*options, "node", "--data", folder, trust=False)
             for n in made:
                 n.stop()
@@ -1798,7 +1798,7 @@ class CommandTests(unittest.TestCase):
                 fresh_wallet()
             with open(path, "w") as f:
                 json.dump({"statements": [v.encode().hex() for v in votes], "final": [25, real.main[25].hex(), 4]}, f)
-            with mock.patch.object(wallet, "remember_anchor", side_effect=PermissionError(13, "Permission denied")):
+            with patched(wallet, "remember_anchor", side_effect=PermissionError(13, "Permission denied")):
                 self.assertIn("cannot be kept (Permission denied)", start()[2])
             with open(path, "w") as f:
                 f.write("{")
@@ -1823,7 +1823,7 @@ class CommandTests(unittest.TestCase):
                         return 503, {"error": "busy"}
                     return get(path)
                 n.handle_get = handle
-            with mock.patch.object(wallet, "host_of", lambda url: url):
+            with patched(wallet, "host_of", lambda url: url):
                 self.assertIn("What was looked at is kept", str(self.balance(*bad)[1]))
                 busy[0] = False
                 good.hear(self.said(self.real, 25))

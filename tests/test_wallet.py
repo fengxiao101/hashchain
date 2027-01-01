@@ -14,13 +14,13 @@ import types
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain.chain import (ZERO_HASH, Block, Chain, Header, Tx, escrow_key, mine, tx_root,
                              wit_root)
-from hashchain import light, wallet
+from hashchain import files, light, net, pool, wallet
 from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.state import State, account_key, decode_value
+from .helpers import cli, patched
 from tests.helpers import fresh_wallet, key
 
 MINER = bytes([7]) * 32
@@ -229,7 +229,7 @@ class WalletTests(unittest.TestCase):
         """F1. The wallet gave a claim to the node once and left. Pushed out
         of the pool, or its node restarted, it was never offered again."""
         escrow, result = self.lock(60, amount=1_000_000), []
-        with mock.patch.object(wallet, "OFFER_AGAIN", 0.2):
+        with patched(wallet, "OFFER_AGAIN", 0.2):
             t = threading.Thread(target=lambda: result.append(
                 self.claim(escrow, "--wait", 40, "--wait-confirmations", 1)))
             t.start()
@@ -324,7 +324,7 @@ class WalletTests(unittest.TestCase):
         wallet was shown 32, saw nine blocks left before 41, and sent it."""
         escrow = self.lock(14)
         later = types.SimpleNamespace(time=lambda: time.time() + 14 * 10, sleep=time.sleep)
-        with mock.patch.object(wallet, "time", later), mock.patch.object(wallet, "steady", later.time):
+        with patched(wallet, "time", later), patched(wallet, "steady", later.time):
             out, stop = self.claim(escrow, "--force")
         self.assertSecretKept(stop)
         self.assertIn("would only give the secret away", stop)
@@ -345,7 +345,7 @@ class WalletTests(unittest.TestCase):
                 client.vouched = False
             return client
 
-        with mock.patch.object(cli, "open_view", fading):
+        with patched(cli, "open_view", fading):
             self.assertSecretKept(self.claim(escrow)[1])
 
     def test_a_refused_claim_is_an_alarm_not_an_ending(self):
@@ -459,7 +459,7 @@ class WalletTests(unittest.TestCase):
         at no cost. The wallet must not call that checked."""
         address = cli.format_address(self.alice.addr)
         later = types.SimpleNamespace(time=lambda: time.time() + 3600, sleep=time.sleep)
-        with mock.patch.object(wallet, "time", later), mock.patch.object(wallet, "steady", later.time):
+        with patched(wallet, "time", later), patched(wallet, "steady", later.time):
             out, stop = self.cmd("verify-balance", address, "--confirmations", "0")
             self.assertIn("seconds old", stop)
             self.assertNotIn("balance:", out)
@@ -640,7 +640,7 @@ class FirstContact(unittest.TestCase):
         self.fake.state = shown
         now = self.fake.headers[-1].timestamp + away
         grow(self.fake.headers, blocks, step=away // blocks, params=PARAMS, state_root=shown.root())
-        return mock.patch.object(wallet, "time", types.SimpleNamespace(
+        return patched(wallet, "time", types.SimpleNamespace(
             time=lambda: now, sleep=time.sleep, strftime=time.strftime))
 
     def test_an_extension_of_a_chain_once_trusted_is_not_trusted(self):
@@ -735,7 +735,7 @@ class FirstContact(unittest.TestCase):
 
     def test_a_node_that_stalls_uses_up_only_its_own_time(self):
         self.liar.handle_get = lambda path: (time.sleep(30), (200, {}))[1]
-        with mock.patch.object(wallet, "LOOK_SECONDS", 4):
+        with patched(wallet, "LOOK_SECONDS", 4):
             begin = time.time()
             out, stop = self.balance(2, 0)
         self.assertLess(time.time() - begin, 12)
@@ -782,7 +782,7 @@ class FirstContact(unittest.TestCase):
         """Eleventh review, 3. A node answering just inside every limit held
         a claim up for 55 blocks, and hid a secret for an hour."""
         self.liar.handle_get = self.liar.handle_post = lambda *a, **k: (time.sleep(3), (404, {"error": "?"}))[1]
-        with mock.patch.object(wallet, "OTHERS_SECONDS", 1), mock.patch.object(wallet, "SLOW", 1):
+        with patched(wallet, "OTHERS_SECONDS", 1), patched(wallet, "SLOW", 1):
             began = time.time()
             out, stop = run("send", self.alice.file, cli.format_address(self.bob.addr), 5000,
                             *self.nodes(2, 0), "--trust-node", self.urls[0], trust=False)
@@ -912,14 +912,14 @@ class SwapTool(unittest.TestCase):
         escrow = self.alice_locks(140)
         frozen = self.a.chain.tip
         later = types.SimpleNamespace(time=lambda: time.time() + 29 * 10, sleep=time.sleep)
-        with mock.patch.object(wallet, "time", later), mock.patch.object(wallet, "steady", later.time):
+        with patched(wallet, "time", later), patched(wallet, "steady", later.time):
             out, stop = self.respond(escrow, "--allow-stale", "--their-allow-stale")
         self.assertEqual(self.a.chain.tip, frozen)
         self.assertIsNone(stop, out)
         left = int(re.search(r"for about (\d+) more seconds", out).group(1))
         self.assertLessEqual(left, (140 - 6 - 28) * 10)             # 7 blocks mined, 29 more due by now
         out, stop = self.respond(escrow, "--again")
-        with mock.patch.object(wallet, "time", types.SimpleNamespace(
+        with patched(wallet, "time", types.SimpleNamespace(
                 time=lambda: time.time() + 80 * 10, sleep=time.sleep)):
             self.assertIn("too little to lock against", self.respond(
                 escrow, "--allow-stale", "--their-allow-stale", "--again")[1])
@@ -1047,7 +1047,7 @@ class Sending(unittest.TestCase):
         fd = os.open(self.alice.file + ".sent.lock", os.O_WRONLY | os.O_CREAT, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         self.addCleanup(os.close, fd)
-        with mock.patch.object(wallet, "LOCK_WAIT", 1):
+        with patched(wallet, "LOCK_WAIT", 1):
             out, stop = self.send(5000, self.url_a)
         self.assertIn("another wallet run for this key has not finished", stop)
         self.assertIn("waiting for another wallet run", out)
@@ -1124,8 +1124,8 @@ class Sending(unittest.TestCase):
         self.assertEqual(len(self.a.pool), 2)
 
     def test_nothing_is_sent_if_the_record_cannot_be_written(self):
-        with mock.patch.object(wallet.files, "replace", side_effect=OSError(13, "Permission denied")), \
-                mock.patch.object(wallet.LightClient, "save"):
+        with mock.patch.object(files, "replace", side_effect=OSError(13, "Permission denied")), \
+                mock.patch.object(light.LightClient, "save"):
             out, stop = self.send(5000, self.url_a)
         self.assertIn("Nothing was sent", stop)
         self.assertEqual(self.a.pool.keys(), [])
@@ -1134,7 +1134,7 @@ class Sending(unittest.TestCase):
         """Tenth review, 7. The record kept the newest 64 entries of any
         kind; after a batch of refused ones the waiting ones were gone, and
         the next payment took the first one's number."""
-        with mock.patch.object(wallet.pool, "WINDOW", 4):
+        with mock.patch.object(pool, "WINDOW", 4):
             for amount in range(5000, 5004):
                 self.assertIsNone(self.send(amount, self.url_a)[1])
             for amount in range(6000, 6004):
@@ -1143,7 +1143,7 @@ class Sending(unittest.TestCase):
         self.assertEqual(sorted(k[1] for k in self.a.pool.keys()), [0, 1, 2, 3])
         out, stop = run("pending", self.alice.file, "--node", self.url_a)
         self.assertEqual(out.count("\nnumber ") + out.startswith("number "), 4)
-        with mock.patch.object(wallet, "MAX_REMEMBERED", 6):
+        with patched(wallet, "MAX_REMEMBERED", 6):
             self.a.handle_post = lambda path, p, source=None, real=self.a.handle_post: (
                 (400, {"error": "no"}) if len(self.a.pool) < 5 and Tx.decode(
                     bytes.fromhex(p["tx"])).nonce == 4 else real(path, p, source))
@@ -1552,7 +1552,7 @@ class Sending(unittest.TestCase):
         count = self.a.chain.account(self.alice.addr)[1]
         theirs = self.alice.act(("claim", bytes.fromhex(small), self.SECRET), count, 900, PARAMS)
         self.b.handle_post = lambda path, p, source=None: (200, {})
-        with mock.patch.object(wallet, "OFFER_AGAIN", 1):
+        with patched(wallet, "OFFER_AGAIN", 1):
             out, stop = self.beside(
                 lambda: self.claim(big, "--force", "--wait", 40, "--node", self.url_b),
                 lambda: self.give(self.block(self.a, MINER, [theirs])))
@@ -1562,13 +1562,13 @@ class Sending(unittest.TestCase):
     def test_nobody_reached_means_nobody_was_told(self):
         """6 of the review: with the own node just restarting, the wallet
         took the secret for shown, and later showed it past the deadline."""
-        escrow, real = self.escrow_for_bob(), wallet.http_json
-        for refusal in (ConnectionRefusedError(61, "refused"), wallet.NotConnected("away")):
+        escrow, real = self.escrow_for_bob(), net.http_json
+        for refusal in (ConnectionRefusedError(61, "refused"), net.NotConnected("away")):
             def away(method, url, payload=None, limit=None, connected=None):
                 if method == "POST":
                     raise refusal
                 return real(method, url, payload, limit=limit)
-            with mock.patch.object(wallet, "http_json", away):
+            with patched(wallet, "http_json", away):
                 out, stop = self.claim(escrow)
                 self.assertIn("still yours alone", stop)
         for _ in range(8):
@@ -1588,8 +1588,8 @@ class Sending(unittest.TestCase):
             late[0] += 40
             return real(nodes, client, *args)
         with mock.patch.object(wallet.Nodes, "entry", slow), \
-                mock.patch.object(wallet.time, "time", lambda: clock() + late[0]), \
-                mock.patch.object(wallet, "steady", lambda: clock() + late[0]):
+                mock.patch.object(time, "time", lambda: clock() + late[0]), \
+                patched(wallet, "steady", lambda: clock() + late[0]):
             out, stop = self.claim(escrow)
         self.assertIn("The secret was NOT sent", stop)
         nodes = wallet.Nodes([self.url_b, self.url_a], [self.url_a])
@@ -1616,13 +1616,13 @@ class Sending(unittest.TestCase):
                 if len(tried) < 4:
                     raise wallet.Gone("gone", 100 + len(tried))
                 return "entry", set()
-            with mock.patch.object(wallet.time, "sleep", lambda s: None):
+            with mock.patch.object(time, "sleep", lambda s: None):
                 try:
                     wallet.see_through(attempt, lambda *a: watched.append(a), 100, lambda t: None, shown)
                 except wallet.Gone:
                     pass
             self.assertEqual((len(tried), len(watched)), (attempts, int(shown)))
-        with mock.patch.object(wallet.time, "sleep", lambda s: None), self.assertRaises(wallet.Gone):
+        with mock.patch.object(time, "sleep", lambda s: None), self.assertRaises(wallet.Gone):
             height = iter(range(100, 200))
 
             def for_good():
@@ -1753,7 +1753,7 @@ class Sending(unittest.TestCase):
     def test_a_script_that_keeps_trying_pays_once(self):
         """5 of the review: `until hashchain send ...` paid again 120 blocks
         after the first was mined."""
-        with mock.patch.object(wallet, "EXPIRES_IN", 6):
+        with patched(wallet, "EXPIRES_IN", 6):
             self.assertIsNone(self.send(5000, self.url_a)[1])
             self.mine_pool()
             for _ in range(8):
@@ -1816,8 +1816,8 @@ class Sending(unittest.TestCase):
             raise OSError("too slow")
         tx = self.alice.pay(self.bob.addr, 1, 0, params=PARAMS)
         with mock.patch.object(nodes, "_http", http), \
-                mock.patch.object(wallet, "steady", lambda: clock[0]), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: clock[0])):
+                patched(wallet, "steady", lambda: clock[0]), \
+                patched(wallet, "time", mock.Mock(time=lambda: clock[0])):
             for _ in range(9):
                 self.assertEqual(nodes.offer(tx)[0], "taken")
         self.assertLessEqual(clock[0], wallet.OTHERS_SECONDS)
@@ -2004,7 +2004,7 @@ class Waiting(unittest.TestCase):
         """The node is killed after accepting it and forgets."""
         self.later(self.a.pool.clear, delay=0.5)
         self.later(lambda: self.mine_pool(count=2), delay=4)
-        with mock.patch.object(wallet, "OFFER_AGAIN", 1):
+        with patched(wallet, "OFFER_AGAIN", 1):
             out, stop = self.send(5000, self.url_a, "--wait", 25)
         self.assertIsNone(stop, out)
 
@@ -2085,7 +2085,7 @@ class Waiting(unittest.TestCase):
             self.assertIsNotNone(stop)
             self.assertNotIn("Traceback", out + stop)
         self.assertEqual(self.a.pool.keys(), [])
-        with mock.patch.object(wallet, "http_json", side_effect=KeyboardInterrupt):
+        with patched(wallet, "http_json", side_effect=KeyboardInterrupt):
             self.assertIn("interrupted", self.send(5, self.url_a)[1])
 
     def test_junk_headers_end_in_plain_words(self):

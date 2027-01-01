@@ -12,7 +12,7 @@ from checker import from_node, rules
 from checker.test_rules import *  # noqa: F401,F403  (its author's own tests)
 from hashchain.chain import Header, Params, compute_next_target
 from hashchain.node import Node
-from hashchain.__main__ import cli_params
+from hashchain.networks import cli_params
 from tests.helpers import key
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

@@ -114,6 +114,10 @@ def openssl_version(path: str) -> str:
     return out.stdout.split(" (Library:")[0].strip() if out.returncode == 0 else ""
 
 
+class WillNotOpen(SignatureError):
+    """It is this key file, or its passphrase: not something that this machine lacks."""
+
+
 class CannotCheck(SignatureError):
     """This machine could not find out whether a signature is good. That
     says nothing about the signature, or about whoever sent it."""
@@ -149,9 +153,9 @@ def _lean_seed(keyfile: str):
     try:
         seed = bytes.fromhex(data[len(LEAN_KEY_HEADER):].decode().strip())
     except (ValueError, UnicodeDecodeError):
-        raise SignatureError("cannot read key file") from None
+        raise WillNotOpen("cannot read key file") from None
     if len(seed) != 32:
-        raise SignatureError("cannot read key file")
+        raise WillNotOpen("cannot read key file")
     return seed
 
 
@@ -321,7 +325,7 @@ def _plain_key(keyfile: str, passphrase: str = None) -> bytes:
     check_passphrase(passphrase)
     out = _run(["pkcs8", "-in", keyfile, "-passin", "PASSFD"], passphrase=passphrase)
     if out.returncode != 0 or not out.stdout.startswith(b"-----BEGIN PRIVATE KEY"):
-        raise SignatureError("wrong passphrase, or the key file is damaged")
+        raise WillNotOpen("wrong passphrase, or the key file is damaged")
     return out.stdout
 
 
@@ -384,7 +388,7 @@ def raw_key(keyfile: str, passphrase: str = None) -> tuple:
     try:
         der = base64.b64decode(b"".join(text[2].split()), validate=True)
     except (IndexError, ValueError):
-        raise SignatureError("cannot read key file") from None
+        raise WillNotOpen("cannot read key file") from None
     wrapping = _wrapping(SUITES[suite_id])
     raw = der[len(wrapping):]
     if der[:len(wrapping)] != wrapping or len(raw) != 2 * len(public) or not raw.endswith(public):
@@ -441,7 +445,7 @@ def public_key(keyfile: str, passphrase: str = None) -> tuple:
     out = _run(["pkey", "-pubout", "-outform", "DER"],      # reads the key from standard input
                stdin=_plain_key(keyfile, passphrase))
     if out.returncode != 0:
-        raise SignatureError("cannot read key file")
+        raise WillNotOpen("cannot read key file")
     for suite in SUITES.values():
         prefix = suite.spki_prefix
         if out.stdout.startswith(prefix) and len(out.stdout) == len(prefix) + suite.pk_len:

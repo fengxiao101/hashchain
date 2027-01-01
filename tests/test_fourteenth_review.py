@@ -14,13 +14,13 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import files, light, net, sig, wallet
 from hashchain import node as node_module
 from hashchain.chain import (CLAIM, LOCK, REFUND, ZERO_HASH, CannotCheck, Tx, address, escrow_key, mine)
 from hashchain.encoding import H
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests.helpers import Clock
 from tests.test_always import fast_signatures
 from tests.test_pool import MINER, Base, addr
@@ -47,7 +47,7 @@ class Lab(unittest.TestCase):
                 (wallet, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
                 (cli, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
                 (light, "time", mock.Mock(time=lambda: self.now[0]))):
-            patch = mock.patch.object(target, name, what)
+            patch = (patched if target in (wallet, cli) else mock.patch.object)(target, name, what)
             patch.start()
             self.addCleanup(patch.stop)
         patch = mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(self.folder, "home")})
@@ -518,7 +518,7 @@ class TheRecord(Lab):
 
     def test_a_record_too_large_to_read_back_is_not_written(self):
         self.block([], self.addr("me"), 2)
-        with mock.patch.object(wallet, "MAX_RECORD", 10_000):
+        with patched(wallet, "MAX_RECORD", 10_000):
             shop = cli.format_address(bytes([9]) * 32)
             self.assertIn("grow past", self.run_it("send", self.key("me"), shop, 5000)[1])
         self.assertEqual(len(self.nodes[0].pool), 0)

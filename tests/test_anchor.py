@@ -8,7 +8,7 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import chain as chain_module
+from hashchain import chain as chain_module, net
 from hashchain import light as light_module
 from hashchain import node as node_module
 from hashchain import wallet
@@ -18,6 +18,7 @@ from hashchain.explore import Explorer
 from hashchain.light import LightClient
 from hashchain.node import Node
 from hashchain.wallet import Nodes, Stop, open_view
+from .helpers import cli, patched
 from tests.helpers import PARAMS, extend, fresh_wallet, side_block
 
 HONEST, THIEF = bytes([1]) * 32, bytes([2]) * 32
@@ -418,7 +419,7 @@ class WalletTests(Base):
         real, false = self.chains()
         _, liar = self.serve(false)
         _, other = self.serve(false)
-        with mock.patch.object(wallet, "host_of", lambda url: url):
+        with patched(wallet, "host_of", lambda url: url):
             client, _ = self.view(PARAMS, liar, other)
             self.assertTrue(client.vouched)             # as it was: O3
             with self.assertRaisesRegex(Stop, "--anchor"):
@@ -432,7 +433,7 @@ class WalletTests(Base):
         for h in real.main[1:top - 4]:
             lagging.add_block(real.blocks[h])
         (_, whole), (_, lags), (_, liar) = self.serve(real), self.serve(lagging), self.serve(false)
-        with mock.patch.object(wallet, "host_of", lambda url: url):
+        with patched(wallet, "host_of", lambda url: url):
             for order in ((whole, lags), (lags, whole)):
                 fresh_wallet()
                 client, said = self.view(self.anchored(real, top - 2), *order)
@@ -485,7 +486,7 @@ class WalletTests(Base):
     def test_half_of_a_heavier_false_chain_counts_for_less(self):
         real, false = self.chains()
         (_, liar), (_, honest) = self.serve(self.short(false)), self.serve(real)
-        ask, shown = wallet.http_json, []
+        ask, shown = net.http_json, []
 
         def breaking(method, url, *rest, **more):
             if url.startswith(liar) and url.endswith("/headers/from/30") and shown:
@@ -493,7 +494,7 @@ class WalletTests(Base):
             if url.startswith(liar) and url.endswith("/headers/from/1"):
                 shown.append(url)
             return ask(method, url, *rest, **more)
-        with mock.patch.object(wallet, "http_json", breaking):
+        with patched(wallet, "http_json", breaking):
             client, _ = self.view(self.anchored(real, 30), honest, liar)
         self.assertEqual(client.tip.hash, real.tip)
 
@@ -642,7 +643,7 @@ class CommandTests(Base):
         return out.getvalue()
 
     def setting(self) -> Params:
-        from hashchain.__main__ import cli_params
+        from hashchain.networks import cli_params
         return cli_params("anchor-test", None, 10, memory=2)
 
     def test_it_is_remembered_until_none(self):
@@ -688,7 +689,7 @@ class CommandTests(Base):
         for h in false.main[1:16]:
             short.add_block(false.blocks[h])
         _, own = self.serve(short)
-        with mock.patch("hashchain.__main__.cli_params", return_value=PARAMS):
+        with patched(cli, "cli_params", return_value=PARAMS):
             said = self.run_main("--anchor", f"20:{real.main[20].hex()}", "verify-balance", wallet.show_address(THIEF),
                                  "--trust-node", own, "--allow-stale")
         self.assertIn("do not go by this: the chain shown has 15 blocks and does not get to block 20", said)

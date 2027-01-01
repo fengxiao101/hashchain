@@ -9,13 +9,13 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import light, wallet
 from hashchain.chain import Chain, Edition, Header, Invalid, Newer, Params, address, mine
 from hashchain.light import LightClient
 from hashchain.node import Node, stopwatch
 from hashchain.encoding import Reader
+from .helpers import cli, patched
 from tests.helpers import Clock, Key, forge, key, side_block
 from tests.test_always import fast_signatures, signed
 from tests.test_fourteenth_review import SECRET, Lab
@@ -219,7 +219,7 @@ class Two(unittest.TestCase):
             self.assertEqual((client.height, client.newer), (AT + 40, AT))
             # Split off further back than a wallet remembers: weighed whole.
             view = wallet.open_view(OLD, wallet.Nodes([self.old.url]), allow_stale=True, say=lambda text: None)
-            with mock.patch.object(light, "KEEP", 20), mock.patch.object(wallet, "LightClient") as made:
+            with mock.patch.object(light, "KEEP", 20), patched(wallet, "LightClient") as made:
                 made.load.return_value = view
                 made.load_part.return_value = None
                 made.side_effect = LightClient
@@ -440,7 +440,7 @@ class Commands(Lab):
 
     def test_keys_that_will_not_count(self):
         changed = replace(self.P, changes=((self.chain.height + 8641, 5),))
-        with mock.patch.object(cli, "_params", lambda args: changed):
+        with patched(cli, "_params", lambda args: changed):
             out, stop = self.pay()
         self.assertIsNone(stop, out)
         self.assertRegex(out, r"WARNING: from block \d+ on, keys of this kind no longer count: 8640 blocks from now, "

@@ -27,6 +27,57 @@ atexit.register(shutil.rmtree, _dir, ignore_errors=True)
 os.environ["HASHCHAIN_HOME"] = os.path.join(_dir, "home")
 
 
+def _parts(of) -> list:
+    """The files that a name of the wallet, or of the command line, can be in."""
+    import importlib
+    import pkgutil
+    package = importlib.import_module("hashchain.commands") if of is cli else of
+    parts = [importlib.import_module(f"{package.__name__}.{m.name}") for m in pkgutil.iter_modules(package.__path__)]
+    return parts + [importlib.import_module("hashchain.__main__") if of is cli else package]
+
+
+class patched:
+    """`mock.patch.object` for the wallet and for the command line, which have many parts: each of them that has the name gets the other value.
+    With `mock.patch.object(wallet, ...)` only the list of names would have it, no part would go by it, and the test would pass without a test."""
+
+    def __init__(self, of, name: str, *new, **how):
+        having = [part for part in _parts(of) if name in vars(part)]
+        if not having:
+            raise AssertionError(f"no part has {name}: this would test nothing")
+        self.new = new[0] if new else mock.MagicMock(**how)
+        self._each = [mock.patch.object(part, name, self.new) for part in having]
+
+    def start(self):
+        for one in self._each:
+            one.start()
+        return self.new
+
+    def stop(self) -> None:
+        for one in reversed(self._each):
+            one.stop()
+
+    __enter__ = start
+
+    def __exit__(self, *_) -> None:
+        self.stop()
+
+
+class _CommandLine:
+    """Whatever the command line has, wherever it is."""
+
+    def __getattr__(self, name):
+        found = [vars(part)[name] for part in _parts(self) if name in vars(part)]
+        if not found or any(one is not found[0] for one in found):
+            raise AttributeError(f"{len(found)} parts have {name}, and it is not the same thing" if found else name)
+        return found[0]
+
+    def __setattr__(self, name, value):
+        raise AssertionError("use `patched`: nobody would go by this")
+
+
+cli = _CommandLine()
+
+
 class Key:
     def __init__(self, name: str, suite_id: int = 1):
         self.file = os.path.join(_dir, name + ".pem")

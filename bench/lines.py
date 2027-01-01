@@ -22,7 +22,8 @@ import threading
 import time
 
 sys.path.insert(0, ".")
-from hashchain import __main__ as cli                       # noqa: E402
+from hashchain.networks import cli_params                   # noqa: E402
+from hashchain.wallet import show_address                   # noqa: E402
 from hashchain import sig                                   # noqa: E402
 from hashchain.chain import Tx, address                     # noqa: E402
 from hashchain.net import http_json                         # noqa: E402
@@ -50,7 +51,7 @@ def main() -> int:
     minutes, delay, width, lost = (float(sys.argv[i]) if len(sys.argv) > i else usual
                                    for i, usual in ((1, 6), (2, 0.2), (3, 250_000), (4, 0.03)))
     bits = int(os.environ.get("BITS") or right_bits())          # (the same, to compare two runs)
-    params, problems = cli.cli_params(NETWORK, bits, SPACING), []
+    params, problems = cli_params(NETWORK, bits, SPACING), []
     base = [sys.executable, "-W", "ignore", "-m", "hashchain", "--network", NETWORK, "--bits", str(bits), "--memory", "0", "--spacing", str(SPACING)]
     with tempfile.TemporaryDirectory(prefix="hashchain-lines-") as folder:
         keys = []
@@ -100,7 +101,7 @@ def main() -> int:
                 for j in range(NODES):
                     argv += ["--peer", lines[i, j].url] if j != i else []
                 if i < NODES - 1:
-                    argv += ["--mine", cli.format_address(address(*keys[i][1:]))]
+                    argv += ["--mine", show_address(address(*keys[i][1:]))]
                 nodes.append(subprocess.Popen(argv, stdout=logs[-1], stderr=logs[-1]))
             payers = [threading.Thread(target=pay, args=(i, sent), daemon=True) for i in range(NODES - 1)]
             for p in payers:

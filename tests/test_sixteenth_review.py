@@ -10,16 +10,16 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import light
 from hashchain.light import LightClient
 from hashchain import node as node_module
 from hashchain import wallet
-from hashchain.__main__ import cli_params
+from hashchain.networks import cli_params
 from hashchain.chain import Chain, mine, work_of
 from hashchain.net import NotConnected
 from hashchain.node import Node
 from hashchain.pool import WINDOW
+from .helpers import cli, patched
 from tests.test_fifteenth_review import Still
 from tests import test_fourteenth_review
 from tests.test_light import serve
@@ -329,9 +329,9 @@ class Claims(Lab):
             return real(method, url, payload, **more)
         slow = mock.Mock(time=lambda: self.now[0] - 240, sleep=self.nap)
         self.on_nap = lambda: None
-        with mock.patch.object(wallet, "http_json", http), \
-                mock.patch.object(wallet, "time", slow), mock.patch.object(light, "time", slow), \
-                mock.patch.object(cli, "time", slow):
+        with patched(wallet, "http_json", http), \
+                patched(wallet, "time", slow), mock.patch.object(light, "time", slow), \
+                patched(cli, "time", slow):
             self.claim("--wait", 0, "--node", "http://n0", stranger=True, trust=False)
         return first[:1]
 
@@ -407,7 +407,7 @@ class Claims(Lab):
         client.sync(serve(self.chain))
         client.read_at = self.now[0]
         self.block([], count=5)
-        with mock.patch.object(wallet, "http_json", self.http):
+        with patched(wallet, "http_json", self.http):
             unseen = wallet.blocks_unseen(client, ["http://n0"])
         self.assertEqual(unseen, 5)
         self.assertEqual(self.deadline - wallet.blocks_gone(client, self.P, unseen), 9)

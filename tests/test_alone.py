@@ -15,11 +15,11 @@ import urllib.request
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import net, wallet
 from hashchain import node as node_module
 from hashchain.chain import Params
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests.helpers import fresh_wallet
 from tests.test_wallet import MINER, mine_on
 
@@ -102,7 +102,7 @@ class Alone(unittest.TestCase):
             wallet._told.clear()
             b.peers = [a.url] if alone else []
             out = io.StringIO()
-            with mock.patch.object(cli, "_params", lambda args: P), mock.patch.object(sys, "argv", argv), \
+            with patched(cli, "_params", lambda args: P), mock.patch.object(sys, "argv", argv), \
                     contextlib.redirect_stdout(out):
                 cli.main()
             self.assertIn("balance:", out.getvalue())

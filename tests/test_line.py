@@ -13,9 +13,9 @@ import time
 import unittest
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import line, net, sig, wallet
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests.helpers import fresh_wallet, key
 from tests.test_wallet import MINER, PARAMS, mine_on, run
 
@@ -291,11 +291,11 @@ class WalletTests(Case):
         self.assertIn(net._plain(("fe80::1%en0", 1, 0, 4)), net._proven)
 
     def test_the_wallet_says_when_it_asks_in_plain_beside_a_hidden_node(self):
-        with mock.patch.object(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]), \
-                mock.patch.object(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET}):
+        with patched(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]), \
+                patched(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET}):
             self.assertIn("may be asked in plain", run("status", "--node", self.between.url, trust=False)[0])
-        with mock.patch.object(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]), \
-                mock.patch.object(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET, self.between.url: SECRET}):
+        with patched(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]), \
+                patched(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET, self.between.url: SECRET}):
             self.assertNotIn("in plain", run("status", "--node", self.between.url, trust=False)[0])     # (it has a secret itself)
 
     def test_a_node_taken_back_for_one_network_keeps_its_secret_for_the_other(self):

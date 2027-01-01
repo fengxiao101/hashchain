@@ -12,13 +12,12 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
-from hashchain import people, sig, wallet
-from hashchain.chain import ASK, LOCK, MULTI_SUITE, TRANSFER, Tx, address, encode_multi_sig, encode_policy, verify_tx
+from hashchain import net, people, sig, wallet
+from hashchain.chain import ASK, LOCK, MULTI_SUITE, TRANSFER, ZERO_HASH, Tx, address, encode_multi_sig, encode_policy, verify_tx
 from hashchain.node import Node
 from hashchain.wallet import show_address
 
-from .helpers import key
+from .helpers import cli, key, patched
 from .test_wallet import BASE, PARAMS, mine_on, run
 
 
@@ -131,7 +130,7 @@ class PeopleTests(unittest.TestCase):
         ways = [["send", k, false, 5], ["send", k, false, "all"], ["send", k, show_address(self.shop), 5, false, 5], ["send", k, false, 5, "--token", i],
                 ["lock", k, false, 5, "--hash", i, "--blocks", 60], ["vault-new", k, 5, "--rescue", false], ["vault-ask", k, i, 5, false],
                 ["multisig-draft", policy, os.path.join(self.home, "d"), false, 5]]
-        with mock.patch.object(wallet.net, "http_json", side_effect=AssertionError("asked")):
+        with mock.patch.object(net, "http_json", side_effect=AssertionError("asked")):
             for way in ways:
                 said, good = self.say(*way, *(node if way[0] != "multisig-draft" else ()))
                 self.assertFalse(good)
@@ -146,7 +145,7 @@ class PeopleTests(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(os.path.dirname(self.path))), there)     # (and it was not taken for a notary first)
         with open(self.path) as f:
             self.assertEqual(f.read().split('"keys"')[0], before)
-        with mock.patch.object(wallet.net, "http_json", side_effect=OSError("away")):
+        with mock.patch.object(net, "http_json", side_effect=OSError("away")):
             said, _ = self.say(*ways[0], *node, compared=True)
         self.assertNotIn("looks like", said)
         self.assertIn("127.0.0.1:1", said)                          # it went on
@@ -173,7 +172,7 @@ class PeopleTests(unittest.TestCase):
         self.assertTrue(good, said)
         self.assertNotIn("before", said)                            # it is known now
         mine_on(node, alice.addr)
-        event = mock.Mock(what="in", other=self.false, height=2, amount=1, asset=wallet.ZERO_HASH, tx=None, escrow=None)
+        event = mock.Mock(what="in", other=self.false, height=2, amount=1, asset=ZERO_HASH, tx=None, escrow=None)
         with mock.patch("hashchain.history.read", return_value=([event], [])):
             said, good = self.say("history", show_address(alice.addr), *ask)
         self.assertIn(f"{show_address(self.false)} (BEWARE: it looks like one that you have paid or used, and is another)", said)
@@ -200,7 +199,7 @@ class PeopleTests(unittest.TestCase):
     def test_the_history_of_a_wallet_that_knows_nobody(self):
         """What the history itself shows as paid is enough to mark the other one."""
         _, ask = self.chain()
-        seen = [mock.Mock(what=what, other=other, height=2, amount=1, asset=wallet.ZERO_HASH, tx=None, escrow=None)
+        seen = [mock.Mock(what=what, other=other, height=2, amount=1, asset=ZERO_HASH, tx=None, escrow=None)
                 for what, other in (("in", self.false), ("out", self.shop))]
         with mock.patch("hashchain.history.read", return_value=(seen, [])):
             said, _ = self.say("history", show_address(key("alice").addr), *ask)
@@ -220,7 +219,7 @@ class PeopleTests(unittest.TestCase):
         said, good = signed(self.false, "two")
         self.assertFalse(good)
         self.assertIn("STOPPED: this address looks like one that you have paid or used", said)
-        with mock.patch.object(cli, "_draft", side_effect=AssertionError("drafted")):       # nor does it depend on a key of one's own
+        with patched(cli, "_draft", side_effect=AssertionError("drafted")):       # nor does it depend on a key of one's own
             self.assertIn("STOPPED", self.say("multisig-draft", policy.hex(), os.path.join(self.home, "d"), show_address(self.false), 5)[0])
 
     def test_a_name_for_whom_was_just_paid(self):
@@ -388,7 +387,7 @@ class PeopleTests(unittest.TestCase):
             with mock.patch.dict(os.environ, HASHCHAIN_HOME=os.path.join(self.home, str(n), home)):
                 shared = wallet.Shared(policy, PARAMS)
                 body = Tx(PARAMS.chain_id, MULTI_SUITE, policy, 0, 1, ((self.shop, 20_000),), b"", (), 50)
-                full = replace(body, sig=encode_multi_sig({i: sig.sign(key(k).file, body.signing_message()) for i, k in enumerate(("alice", "bob"))}))
+                full = replace(body, sig=encode_multi_sig({i: sig.sign(key(k).file, body.signing_message()) for i, k in enumerate(sorted(("alice", "bob"), key=lambda k: key(k).pub))}))
                 self.assertTrue(verify_tx(full))
                 with shared.record() as record:
                     shared._remember(record, full, "waiting", 0)
@@ -607,7 +606,7 @@ class PeopleTests(unittest.TestCase):
     def test_whom_a_payment_names(self):
         tx = Tx(PARAMS.chain_id, key("alice").suite, key("alice").pub, 0, 1, ((self.shop, 5),))
         self.assertEqual(wallet.recipients(tx), [self.shop])
-        for action in ((LOCK, wallet.ZERO_HASH, 5, self.shop, b"h" * 32, 99), (ASK, b"v" * 32, 5, self.shop)):
+        for action in ((LOCK, ZERO_HASH, 5, self.shop, b"h" * 32, 99), (ASK, b"v" * 32, 5, self.shop)):
             self.assertEqual(wallet.recipients(Tx(PARAMS.chain_id, key("alice").suite, key("alice").pub, 0, 1, (), b"", action)), [self.shop])
 
     def test_like_the_users_own(self):
@@ -620,7 +619,7 @@ class PeopleTests(unittest.TestCase):
         tx = Tx(PARAMS.chain_id, key("alice").suite, key("alice").pub, 0, 1, ((self.shop, 5), (self.false, 6)))
         self.assertIn("(@shop)", wallet.describe(tx))
         self.assertIn("looks like @shop, and is another", wallet.describe(tx))
-        lock = Tx(PARAMS.chain_id, key("alice").suite, key("alice").pub, 0, 1, (), b"", (LOCK, wallet.ZERO_HASH, 5, self.false, b"h" * 32, 99))
+        lock = Tx(PARAMS.chain_id, key("alice").suite, key("alice").pub, 0, 1, (), b"", (LOCK, ZERO_HASH, 5, self.false, b"h" * 32, 99))
         self.assertIn("looks like @shop, and is another", wallet.describe(lock))
         self.assertIn("looks like @shop, and is another", wallet.describe(Tx(PARAMS.chain_id, key("alice").suite, key("alice").pub, 0, 1, ((self.false, 6),), b"",
                                                                   (TRANSFER, b"t" * 32))))
@@ -642,7 +641,7 @@ class PeopleTests(unittest.TestCase):
             with open(self.path) as f:
                 self.assertEqual(f.read(), bad)
             self.assertEqual(people.who(self.shop), show_address(self.shop))        # it is shown all the same
-            with mock.patch.object(wallet.net, "http_json", side_effect=OSError("away")):
+            with mock.patch.object(net, "http_json", side_effect=OSError("away")):
                 said, _ = self.say("vault-rescue", k, "ab" * 32, "--force", *node)
             self.assertIn("127.0.0.1:1", said)                                      # and a rescue goes on
 
@@ -667,7 +666,7 @@ class PeopleTests(unittest.TestCase):
     def test_the_first_time_is_asked_about(self):
         node, ask = self.chain()
         alice, true = self.alice, show_address(self.shop)
-        with mock.patch.object(cli, "_at_a_screen", lambda: True):
+        with patched(cli, "_at_a_screen", lambda: True):
             for answer, sent in (("no", 0), ("yes", 1)):
                 with mock.patch("builtins.input", return_value=answer) as asked:
                     said, good = self.say("send", alice, true, 500_000, *ask)
@@ -683,9 +682,9 @@ class PeopleTests(unittest.TestCase):
         os.makedirs(home)
         with open(self.path, "w") as f:
             f.write("{")
-        with mock.patch.object(cli, "Node", side_effect=wallet.Stop("it ran")):
+        with patched(cli, "Node", side_effect=wallet.Stop("it ran")):
             self.assertIn("it ran", self.say("node", "--mine", show_address(self.shop))[0])
-        with mock.patch.object(wallet.net, "http_json", side_effect=OSError("away")):
+        with mock.patch.object(net, "http_json", side_effect=OSError("away")):
             said, _ = self.say("vault-watch", "ab" * 32, "--expect", show_address(self.shop), "--node", "http://127.0.0.1:1")
         self.assertIn("127.0.0.1:1", said)                          # it asked its node
         os.unlink(self.path)
@@ -706,7 +705,7 @@ class PeopleTests(unittest.TestCase):
     def test_a_thief_who_was_paid_once_stops_no_node_and_no_guard(self):
         """The address that a node mines to is in every block that it makes. The thief makes one like it, and asks for a refund."""
         mine, dead = show_address(self.shop), ["--node", "http://127.0.0.1:1"]
-        with mock.patch.object(cli, "Node", side_effect=wallet.Stop("it ran")):
+        with patched(cli, "Node", side_effect=wallet.Stop("it ran")):
             people.learn([self.false])
             said, _ = self.say("node", "--mine", mine)
             self.assertIn("it ran", said)
@@ -722,7 +721,7 @@ class PeopleTests(unittest.TestCase):
     def test_notaries_that_are_named_each_time(self):
         """Scripts do so. They were looked at when they were new."""
         true, new, more, dead = show_address(self.shop), show_address(key("bob").addr), show_address(os.urandom(32)), ["--node", "http://127.0.0.1:1"]
-        with mock.patch.object(cli, "Node", side_effect=wallet.Stop("it ran")), mock.patch.object(cli.vaults, "Guard", side_effect=wallet.Stop("it ran")):
+        with patched(cli, "Node", side_effect=wallet.Stop("it ran")), mock.patch.object(cli.vaults, "Guard", side_effect=wallet.Stop("it ran")):
             for turn in range(3):
                 for way in (["node", "--mine", true], ["vault-watch", "ab" * 32, "--expect", true, *dead]):
                     people._told.clear()                    # (each is a program of its own)

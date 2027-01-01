@@ -24,6 +24,7 @@ from hashchain import history, light, relay, wallet
 from hashchain.chain import Edition, Params, mine
 from hashchain.node import Node
 from hashchain.relay import pack, unpack
+from .helpers import patched
 
 P = Params(name="liars", difficulty_bits=5, retarget_window=4)
 KINDS = ("honest", "same", "repeat", "double", "shuffle", "short", "empty", "shift", "field", "type", "long", "error",
@@ -127,12 +128,12 @@ class Liars(unittest.TestCase):
         own = rng.randrange(0, 5)
         for _ in range(own):                    # what the liar has mined
             block("liar", node="liar")
-        with mock.patch.object(node_module, "http_json", http), mock.patch.object(wallet, "http_json", http), \
+        with mock.patch.object(node_module, "http_json", http), patched(wallet, "http_json", http), \
                 mock.patch.object(node_module, "SYNC_RETRIES", ()), \
-                mock.patch.object(wallet, "_save_view", lambda *a: None), \
+                patched(wallet, "_save_view", lambda *a: None), \
                 mock.patch.object(light, "KEEP", rng.choice((5000, 10))), \
-                mock.patch.object(wallet, "steady", lambda: now[0]), \
-                mock.patch.object(wallet, "time", mock.Mock(time=lambda: now[0])):
+                patched(wallet, "steady", lambda: now[0]), \
+                patched(wallet, "time", mock.Mock(time=lambda: now[0])):
             for step in range(4):
                 for _ in range(rng.randrange(3)):
                     now[0] += 10

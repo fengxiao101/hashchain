@@ -8,7 +8,7 @@ from hashchain.chain import (CLAIM, DEPOSIT, ISSUE, LOCK, TRANSFER, ZERO_HASH, C
 from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.state import State, token_balance_key, token_key
-from hashchain.__main__ import ENTRY_COST, MAX_NEW, MIN_NEW_ACCOUNT, cli_params
+from hashchain.networks import ENTRY_COST, MAX_NEW, MIN_NEW_ACCOUNT, cli_params
 from tests.helpers import Clock, key
 from tests.test_chain import extend
 from tests.test_stage9_rules import HASHLOCK, SECRET

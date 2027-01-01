@@ -10,12 +10,12 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from hashchain import __main__ as cli
 from hashchain import effort, light, wallet
 from hashchain import node as node_module
 from hashchain.chain import CLAIM, Chain, Params, Tx, compute_next_target, mine, sign_tx, work_of
 from hashchain.encoding import H
 from hashchain.node import Node
+from .helpers import cli, patched
 from tests import test_shared_swap, test_undone, test_wallet
 from tests.helpers import PARAMS as PLAIN
 from tests.helpers import Clock, Key, fresh_wallet, key
@@ -46,7 +46,7 @@ class View(unittest.TestCase):
     def setUp(self):
         fresh_wallet()
         self.shown = {}                     # url -> what answers "from this height on"
-        patch = mock.patch.object(wallet, "http_json", self.http)
+        patch = patched(wallet, "http_json", self.http)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -319,7 +319,7 @@ class Costs(test_wallet.SwapTool):
         out, stop = run("lock", self.alice.file, cli.format_address(who.addr), 1800, "--hash", "ab" * 32, "--blocks", 100, "--node",
                         self.url_a)
         self.assertIn("the fee of their claim comes out of the escrow", stop)       # (little is not locked for such a one,
-        with mock.patch.object(wallet, "CLAIM_ROOM", 0):                            # but others may do it)
+        with patched(wallet, "CLAIM_ROOM", 0):                            # but others may do it)
             out, stop = self.claimed(who, 1800)
         self.assertIsNone(stop, out)
         self.assertNotIn("besides the fee", out)

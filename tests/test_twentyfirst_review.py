@@ -15,7 +15,6 @@ from dataclasses import replace
 from unittest import mock
 
 from checker import from_node
-from hashchain import __main__ as cli
 from hashchain import chain as chain_module
 from hashchain import explore, sig, wallet
 from hashchain.chain import (CLAIM, DEPOSIT, ISSUE, LOCK, ORDER, REFUND, TRANSFER, WITHDRAW, ZERO_HASH, Invalid, Params, apply_tx, escrow_key,
@@ -24,6 +23,7 @@ from hashchain.encoding import H
 from hashchain.node import Node
 from hashchain.pool import Pool
 from hashchain.state import State, share_key, token_balance_key
+from .helpers import cli, patched
 from tests import test_explore, test_fourteenth_review, test_twentieth_review, test_wallet
 from tests.helpers import Key, fresh_wallet, key
 from tests.test_wallet import BASE, MINER, PARAMS, mine_on, run
@@ -353,7 +353,7 @@ class SafeByDefault(unittest.TestCase):
 
     def test_every_program_goes_by_the_same(self):
         seen = {}
-        with mock.patch.object(cli, "cmd_node", lambda args: seen.update(node=args)), \
+        with patched(cli, "cmd_node", lambda args: seen.update(node=args)), \
                 mock.patch("sys.argv", ["hashchain", "node", "--data", "x"]):
             cli.main()
         args = seen["node"]
