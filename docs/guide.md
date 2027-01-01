@@ -24,7 +24,7 @@ It has not been reviewed by anyone else.
 | Fees | At least 100 units per 1,000 bytes; miners fill blocks by what whole queues pay | The wallet asks nodes what the next block costs and never pays more than 20 times the least on their word. |
 | Ledger | Accounts with a balance and a counter (nonce) | The counter stops a payment being replayed. |
 | Payments | One signature can pay up to 32 recipients, of whom 4 may be new. Of a token, 4 | A batch costs about 290 bytes per payment instead of 7,900. |
-| Signatures in blocks | Committed under a separate root from the transaction bodies | A later upgrade can replace all signatures in a block with one proof without changing transaction ids. See [stage4-plan.md](stage4-plan.md). |
+| Signatures in blocks | Committed under a separate root from the transaction bodies | A later upgrade can replace all signatures in a block with one proof without changing transaction ids. See [stage4-plan.md](history/stage4-plan.md). |
 | Balance proofs | Each header commits to every balance, token and escrow in one sparse Merkle tree | A wallet holding only headers can check any of them, present or absent, without trusting a node. Changing one entry re-hashes about 20 nodes instead of the whole state, so a block costs the same at 10 thousand accounts as at 200 thousand (`bench/state_scale.py`). |
 | Storage cost | Each new account, token, token balance or escrow burns 10,000 units; a new account must receive at least 1,000 | Filling every node's state costs real coin, and a miner cannot do it for free either. |
 | Blocks on disk | An append-only file with a marker before each block; only an index stays in memory | A crash mid-write is trimmed on restart, damage costs one block instead of everything after it, and nothing is ever deleted for failing a check. |
@@ -997,11 +997,10 @@ Other limits of the experiment:
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -t .
-python3 -m unittest discover -s checker -t .
+python3 -m tests.run
 ```
 
-1,712 tests in all (142 of them for the second judge of blocks, in `checker/`), up to an hour; 35 of them cover the experimental network and
+1,611 tests in all (142 of them for the second judge of blocks, in `checker/`), 15 to 20 minutes on a computer with 8 cores; 35 of them cover the experimental network and
 are skipped unless run with `.venv/bin/python`. They play the attacker:
 
 - **Signatures:** forged, truncated and swapped signatures; and OpenSSL is
@@ -1172,7 +1171,7 @@ The full list, with what has been fixed and how each fix is tested, is in
 - **Signatures are large.** A single payment carries 7,856 bytes, and a
   block is limited to 64 transactions (about half a megabyte), so it holds
   64 single payments or up to 2,048 batched ones. The plan for this is in
-  [stage4-plan.md](stage4-plan.md); one option is built as an
+  [stage4-plan.md](history/stage4-plan.md); one option is built as an
   experiment (above).
 - **Whoever has most of the computing power controls history.** True of
   every proof-of-work chain; this one has almost none behind it. Without
@@ -1308,7 +1307,7 @@ bench/stall.py          how long false notaries who also mine can hold up what b
 bench/storm.py          real nodes, notaries and wallets through power cuts, full disks and clocks that jump
 requirements-experimental.txt   the pinned leanVM package
 vendor/nist-acvp/       NIST's SLH-DSA verification test vectors (data only)
-hashchain/__main__.py   which words each command takes
+hashchain/__main__.py   where every command begins, and how it ends
 hashchain/commands/     the commands, by what they are about. Each part needs only those above it:
   common.py             which network, nodes and key a command goes by, and whom it is about to pay
   drafts.py             a payment from a shared account, as a file
@@ -1323,50 +1322,12 @@ hashchain/commands/     the commands, by what they are about. Each part needs on
   shared.py             accounts that need several signatures
   signing.py            a notary at work
   running.py            a node at work
+  options.py            what several commands take
+  parser.py             the words that each command takes
 tests/                  attacker tests for each layer
-docs/stage4-plan.md     how to get signatures off the chain
-docs/stage5-plan.md     tokens, escrow and swaps: design and reasons
-docs/stage6-plan.md     surviving growth, crashes and strangers; the independent review
-docs/stage7-plan.md     shared accounts, peer discovery, the swap tool, two more reviews
-docs/stage11-plan.md    the node over time, and keys that stay offline
-docs/stage12-plan.md    the thirteenth review, and what most people run
-docs/stage13-plan.md    the fourteenth review
-docs/stage14-plan.md    live swaps, the fifteenth and sixteenth reviews, what comes next
-docs/stage15-plan.md    one place that decides about secrets, and what comes next
-docs/stage16-plan.md    the exchange: attacks on others like it, and the rules here
-docs/stage17-plan.md    rules that can change without a new chain, and what comes next
+tests/run.py            runs them all, several at once
+docs/how-it-works.md    the signature, a payment, a block and agreement, with diagrams
 docs/spec.md            the rules, down to the byte
-docs/stage26-plan.md    your own node proves that it is the one
-docs/stage25-plan.md    the safe setting is the one you get
-docs/stage24-plan.md    the state in a third of the memory; the chain in a browser
-docs/stage23-plan.md    what a block may leave behind in every node for ever
-docs/stage22-plan.md    a node that says when history changes; rules on paper, and a second judge
-docs/stage21-plan.md    work that a graphics card does not do ten thousand times faster
-docs/stage20-plan.md    joining in hours, not weeks
-docs/stage19-plan.md    room for years: letting go of old signatures
-docs/stage18-plan.md    bad lines: send peers only what they lack; and liars with a limit
-docs/stage8-plan.md     fast restart, the fourth review, and what comes next
-docs/stage30-plan.md    anchors: a block that you know to be right
-docs/stage31-plan.md    a longer endurance run
-docs/stage32-plan.md    notaries: people who make blocks final
-docs/stage33-plan.md    living with notaries
-docs/stage34-plan.md    a second program for the votes
-docs/stage35-plan.md    notaries ask each other before they sign
-docs/stage38-plan.md    the parts together, and the guide alone
-docs/stage39-plan.md    links that nobody on the way can read
-docs/stage40-plan.md    a network is said once
-docs/stage45-plan.md    money with a deadline, in the storm
-docs/stage46-plan.md    a swap across two networks, in the storm
-docs/stage47-plan.md    a new machine that protects like the old one (and stage 48: whether there is a copy)
-docs/stage44-plan.md    the storm: real programs in bad weather
-docs/stage43-plan.md    the address that looks right
-docs/stage42-plan.md    is this the program that was published?
-docs/stage41-plan.md    is everything in place? (`check`)
-docs/stage27-plan.md    what happens to the people who were here before
-docs/stage28-plan.md    vaults: a stolen key should not mean lost coin
-docs/stage29-plan.md    balances on disk, checked at every read
-docs/stage49-plan.md    a wallet in parts that can be read, and four commands for every day
-docs/stage10-plan.md    what lasts: long absences, long chains, undone blocks
-docs/stage9-plan.md     what attacks cost, the causes behind earlier rounds, and what changed
 docs/gaps.md            every known weakness, open and closed
+docs/history/           the plan for each stage, and what each review found
 ```

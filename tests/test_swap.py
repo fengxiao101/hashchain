@@ -8,8 +8,17 @@ headers before acting. Either both transfers happen or neither does.
 import hashlib
 import unittest
 
-from hashchain.chain import (CLAIM, ISSUE, LOCK, REFUND, ZERO_HASH, Invalid, Params, entry_proof,
-                             escrow_key)
+from hashchain.chain import (
+    CLAIM,
+    ISSUE,
+    LOCK,
+    REFUND,
+    ZERO_HASH,
+    Invalid,
+    Params,
+    entry_proof,
+    escrow_key,
+)
 from hashchain.encoding import H
 from hashchain.light import LightClient
 from tests.helpers import Clock, extend, key, new_chain
@@ -33,7 +42,9 @@ class Party:
 
 
 def serve(chain):
-    return lambda height: [chain.blocks[h].header.encode() for h in chain.main[height:height + 500]]
+    return lambda height: [
+        chain.blocks[h].header.encode() for h in chain.main[height : height + 500]
+    ]
 
 
 def proven_escrow(chain, escrow):
@@ -49,7 +60,7 @@ class AtomicSwap(unittest.TestCase):
     def setUp(self):
         self.alice, self.bob = Party("alice"), Party("bob")
         self.a, self.b = new_chain(NET_A), new_chain(NET_B)
-        for chain in (self.a, self.b):                       # both need coin for fees on both
+        for chain in (self.a, self.b):  # both need coin for fees on both
             extend(chain, self.alice.addr)
             extend(chain, self.bob.addr)
         issue = self.bob.tx(self.b, (ISSUE, b"GOLD", 1_000))
@@ -60,10 +71,12 @@ class AtomicSwap(unittest.TestCase):
         self.start = self.holdings()
 
     def holdings(self):
-        return {"alice coin on A": self.a.account(self.alice.addr)[0],
-                "bob coin on A": self.a.account(self.bob.addr)[0],
-                "alice gold on B": self.b.token_balance(self.gold, self.alice.addr),
-                "bob gold on B": self.b.token_balance(self.gold, self.bob.addr)}
+        return {
+            "alice coin on A": self.a.account(self.alice.addr)[0],
+            "bob coin on A": self.a.account(self.bob.addr)[0],
+            "alice gold on B": self.b.token_balance(self.gold, self.alice.addr),
+            "bob gold on B": self.b.token_balance(self.gold, self.bob.addr),
+        }
 
     def mine(self, chain, action=None, who=None):
         tx = who.tx(chain, action) if action else None
@@ -75,27 +88,35 @@ class AtomicSwap(unittest.TestCase):
             extend(chain, MINER)
 
     def alice_locks(self, deadline=40):
-        tx = self.mine(self.a, (LOCK, ZERO_HASH, COIN, self.bob.addr, self.hashlock, deadline),
-                       self.alice)
+        tx = self.mine(
+            self.a, (LOCK, ZERO_HASH, COIN, self.bob.addr, self.hashlock, deadline), self.alice
+        )
         return H(b"escrow", tx.txid)
 
     def bob_locks(self, deadline=20):
-        tx = self.mine(self.b, (LOCK, self.gold, GOLD, self.alice.addr, self.hashlock, deadline),
-                       self.bob)
+        tx = self.mine(
+            self.b, (LOCK, self.gold, GOLD, self.alice.addr, self.hashlock, deadline), self.bob
+        )
         return H(b"escrow", tx.txid)
 
     def test_both_sides_complete(self):
         on_a = self.alice_locks()
         # Bob checks Alice's escrow by proof before locking anything.
-        self.assertEqual(proven_escrow(self.a, on_a),
-                         (ZERO_HASH, COIN, self.alice.addr, self.bob.addr, self.hashlock, 40))
+        self.assertEqual(
+            proven_escrow(self.a, on_a),
+            (ZERO_HASH, COIN, self.alice.addr, self.bob.addr, self.hashlock, 40),
+        )
         on_b = self.bob_locks()
         # Alice checks Bob's escrow the same way, then claims, which reveals the secret.
         self.assertEqual(proven_escrow(self.b, on_b)[:2], (self.gold, GOLD))
         self.mine(self.b, (CLAIM, on_b, self.secret), self.alice)
         # Bob reads the secret from network B's chain and uses it on network A.
-        revealed = [t.action[2] for h in self.b.main for t in self.b.blocks[h].txs
-                    if t.kind == CLAIM and t.action[1] == on_b]
+        revealed = [
+            t.action[2]
+            for h in self.b.main
+            for t in self.b.blocks[h].txs
+            if t.kind == CLAIM and t.action[1] == on_b
+        ]
         self.assertEqual(revealed, [self.secret])
         self.mine(self.a, (CLAIM, on_a, revealed[0]), self.bob)
         end = self.holdings()
@@ -108,20 +129,20 @@ class AtomicSwap(unittest.TestCase):
 
     def test_bob_never_locks_and_alice_gets_her_coin_back(self):
         on_a = self.alice_locks()
-        early = self.alice.tx(self.a, (REFUND, on_a))               # too early: not mined
+        early = self.alice.tx(self.a, (REFUND, on_a))  # too early: not mined
         self.assertEqual(self.a.build_block(MINER, [early]).txs, ())
         self.alice.nonce[NET_A.name] -= 1
         self.to_height(self.a, 40)
-        self.mine(self.a, (REFUND, on_a), self.alice)               # block 41
+        self.mine(self.a, (REFUND, on_a), self.alice)  # block 41
         end = self.holdings()
-        self.assertEqual(end["alice coin on A"], self.start["alice coin on A"] - 2)   # two fees
+        self.assertEqual(end["alice coin on A"], self.start["alice coin on A"] - 2)  # two fees
         self.assertEqual(end["bob coin on A"], self.start["bob coin on A"])
         self.assertEqual(end["bob gold on B"], 1_000)
 
     def test_alice_never_claims_or_claims_too_late_and_both_get_refunds(self):
         on_a, on_b = self.alice_locks(), self.bob_locks()
         self.to_height(self.b, 20)
-        late = self.alice.tx(self.b, (CLAIM, on_b, self.secret))    # would be in block 21
+        late = self.alice.tx(self.b, (CLAIM, on_b, self.secret))  # would be in block 21
         self.assertEqual(self.b.build_block(MINER, [late]).txs, ())
         self.mine(self.b, (REFUND, on_b), self.bob)
         self.to_height(self.a, 40)
@@ -145,9 +166,9 @@ class AtomicSwap(unittest.TestCase):
     def test_alice_cannot_redirect_or_reuse_the_swap(self):
         on_a, on_b = self.alice_locks(), self.bob_locks()
         self.mine(self.b, (CLAIM, on_b, self.secret), self.alice)
-        again = self.alice.tx(self.b, (CLAIM, on_b, self.secret))   # claim the gold twice
+        again = self.alice.tx(self.b, (CLAIM, on_b, self.secret))  # claim the gold twice
         self.assertEqual(self.b.build_block(MINER, [again]).txs, ())
-        early = self.alice.tx(self.a, (REFUND, on_a))               # take the coin back too
+        early = self.alice.tx(self.a, (REFUND, on_a))  # take the coin back too
         self.assertEqual(self.a.build_block(MINER, [early]).txs, ())
         self.mine(self.a, (CLAIM, on_a, self.secret), self.bob)
         self.assertEqual(self.holdings()["bob coin on A"], self.start["bob coin on A"] + COIN - 1)
@@ -157,11 +178,11 @@ class AtomicSwap(unittest.TestCase):
         nothing of the other network. If the party WITHOUT the secret sets
         the LATER deadline, the secret holder refunds first and claims
         afterwards. The wallet warns about this on every lock."""
-        on_a = self.alice_locks(deadline=20)           # Alice: early
-        on_b = self.bob_locks(deadline=40)             # Bob: late. This is Bob's mistake.
+        on_a = self.alice_locks(deadline=20)  # Alice: early
+        on_b = self.bob_locks(deadline=40)  # Bob: late. This is Bob's mistake.
         self.to_height(self.a, 20)
         self.mine(self.a, (REFUND, on_a), self.alice)  # Alice takes her coin back...
-        self.mine(self.b, (CLAIM, on_b, self.secret), self.alice)   # ...and then Bob's gold.
+        self.mine(self.b, (CLAIM, on_b, self.secret), self.alice)  # ...and then Bob's gold.
         end = self.holdings()
         self.assertEqual(end["alice gold on B"], GOLD)
         self.assertEqual(end["alice coin on A"], self.start["alice coin on A"] - 2)

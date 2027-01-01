@@ -55,26 +55,27 @@ from .encoding import DecodeError, H
 from .state import CannotCheck, StateDamaged
 
 MAX_RECORD = 3 * 1024 * 1024
-FILE_TAG = b"HCBLOCKS3\n"        # starts the file, followed by this file's own marker
-SLIM_TAG = b"HCSLIMBL1\n"        # the same for a file of blocks without their signatures
+FILE_TAG = b"HCBLOCKS3\n"  # starts the file, followed by this file's own marker
+SLIM_TAG = b"HCSLIMBL1\n"  # the same for a file of blocks without their signatures
 PIECE_BYTES = 512 * 1024 * 1024  # a node that forgets starts a new file after this much
-UNDER_WAY = ".forgetting-"       # how a file being written again is called until it is whole
-AT_ONCE = 5000                   # places in the index that change under one hold of the node's lock
-LOOSE_BYTES = 1_000_000          # with `loose`, at most about so much is written before it is made sure of.
+UNDER_WAY = ".forgetting-"  # how a file being written again is called until it is whole
+AT_ONCE = 5000  # places in the index that change under one hold of the node's lock
+LOOSE_BYTES = 1_000_000  # with `loose`, at most about so much is written before it is made sure of.
 #                                  (Less than MAX_TRIM with one more block: see `_load`.)
-MOST_PIECES = 999_999_999        # as many digits as `_found` reads
-ROOM_LEFT = 20_000_000           # bytes of the disk that writing a file again leaves for new blocks: some
-#                                  (More, and a nearly full disk never got the room that this frees.)
-OPEN_PIECES = 32                 # files held open for reading
-SEAL_LEN = 32                    # ends every record: see DiskBlocks._seal
+MOST_PIECES = 999_999_999  # as many digits as `_found` reads
+ROOM_LEFT = 20_000_000  # bytes of the disk that writing a file again leaves for new blocks: some
+#                                  (More, and a nearly full disk never got the room that this
+#                                  frees.)
+OPEN_PIECES = 32  # files held open for reading
+SEAL_LEN = 32  # ends every record: see DiskBlocks._seal
 MARKER_LEN = 16
 HEAD = MARKER_LEN + 4
-HEADERS_IN_MEMORY = 4096         # the rest are read from the file when somebody asks
+HEADERS_IN_MEMORY = 4096  # the rest are read from the file when somebody asks
 # A write cut short is at most one record. More than this is never trimmed.
 MAX_TRIM = HEAD + MAX_RECORD + 32
 HASH_BYTES = 32
-SIZE, OFFSET = (1 << 24) - 1, (1 << 48) - 1             # parts of a place in the index
-START = len(FILE_TAG) + MARKER_LEN + 32      # tag, marker, network: what every record depends on
+SIZE, OFFSET = (1 << 24) - 1, (1 << 48) - 1  # parts of a place in the index
+START = len(FILE_TAG) + MARKER_LEN + 32  # tag, marker, network: what every record depends on
 
 
 class Damaged(OSError):
@@ -82,8 +83,10 @@ class Damaged(OSError):
     place (see `mend`); else it is left out at the next start."""
 
     def __init__(self, block_hash: bytes):
-        super().__init__("a stored block is damaged on disk. It is asked for again from peers; if "
-                         "this message stays, restart this node")
+        super().__init__(
+            "a stored block is damaged on disk. It is asked for again from peers; if this message "
+            "stays, restart this node"
+        )
         self.block_hash = block_hash
 
 
@@ -105,8 +108,8 @@ class Piece:
     def __init__(self, path: str, slim: bool = False):
         self.path, self.slim, self.tag = path, slim, SLIM_TAG if slim else FILE_TAG
         self.marker = None
-        self.top = 0                    # the greatest height of a block in it
-        self.skipped = 0                # records in it that are not in use: such a file is never let go
+        self.top = 0  # the greatest height of a block in it
+        self.skipped = 0  # records in it that are not in use: such a file is never let go
 
 
 class DiskBlocks:
@@ -116,26 +119,40 @@ class DiskBlocks:
     network's rules.
     """
 
-    def __init__(self, path: str, decode, cache_size: int = 128, network_id: bytes = bytes(32),
-                 decode_slim=None, piece_bytes: int = None, older_ids=(), by_rules=None):
-        """`network_id` (32 bytes) names the network the file belongs to. It
-        is written at the start of a new file and checked on every later
-        start, so a node started with the wrong settings stops with a clear
-        message instead of finding every stored block unreadable.
-        `older_ids`: what earlier versions called it; `by_rules`: its ids had it begun with other rules. `decode_slim` reads a block without signatures. With `piece_bytes` a
-        new file is started after about so many bytes."""
+    def __init__(
+        self,
+        path: str,
+        decode,
+        cache_size: int = 128,
+        network_id: bytes = bytes(32),
+        decode_slim=None,
+        piece_bytes: int = None,
+        older_ids=(),
+        by_rules=None,
+    ):
+        """`network_id` (32 bytes) names the network the file belongs to. It is written at the start
+        of a new file and checked on every later start, so a node started with the wrong settings
+        stops with a clear message instead of finding every stored block unreadable. `older_ids`:
+        what earlier versions called it; `by_rules`: its ids had it begun with other rules.
+        `decode_slim` reads a block without signatures. With `piece_bytes` a new file is started
+        after about so many bytes."""
         self._path, self._decode, self._cache_size = path, decode, cache_size
-        self._network_id, self._older_ids, self._by_rules = bytes(network_id), older_ids, by_rules or {}
+        self._network_id, self._older_ids, self._by_rules = (
+            bytes(network_id),
+            older_ids,
+            by_rules or {},
+        )
         self.hashes = Hashes()
-        # block hash -> file, offset of the block bytes in it, and size, in one number (24, 48 and 24 bits)
+        # block hash -> file, offset of the block bytes in it, and size, in one number (24, 48 and
+        # 24 bits)
         self._index = Column(self.hashes, 12)
         self._decode_slim, self._piece_bytes = decode_slim, piece_bytes
-        self._pieces = [Piece(path)]    # never shortened or reordered: the index counts on it
+        self._pieces = [Piece(path)]  # never shortened or reordered: the index counts on it
         self._open, self._opening = OrderedDict(), threading.Lock()
-        self._memory = {}               # blocks kept only in memory (genesis)
+        self._memory = {}  # blocks kept only in memory (genesis)
         self._cache = OrderedDict()
-        self._adopting = None           # during load: where the record being checked sits
-        self._ready = self._closed = False      # open for new blocks; done with
+        self._adopting = None  # during load: where the record being checked sits
+        self._ready = self._closed = False  # open for new blocks; done with
         # Far behind the tip, blocks need not be on the disk one by one: what
         # a power cut takes is fetched again. Set only while such a block is
         # stored. `_since`: from where on the file is not surely on the disk
@@ -144,8 +161,8 @@ class DiskBlocks:
         self._seal_key = None
         self.sealed_now = 0
         self._duplicates = set()
-        self.repaired = None            # after load: None or "truncated"
-        self.skipped = 0                # after load: stored records that did not validate
+        self.repaired = None  # after load: None or "truncated"
+        self.skipped = 0  # after load: stored records that did not validate
 
     # ---- files ---------------------------------------------------------
 
@@ -172,9 +189,11 @@ class DiskBlocks:
         folder, name = os.path.split(os.path.abspath(self._path))
         others = []
         for entry in os.listdir(folder):
-            if entry.startswith(UNDER_WAY):         # (a crash: what it was made from is still there)
+            if entry.startswith(UNDER_WAY):  # (a crash: what it was made from is still there)
                 os.unlink(os.path.join(folder, entry))
-            match = re.fullmatch(re.escape(name) + r"(?:\.piece-([1-9][0-9]{0,8}))?(\.slim)?", entry, re.ASCII)
+            match = re.fullmatch(
+                re.escape(name) + r"(?:\.piece-([1-9][0-9]{0,8}))?(\.slim)?", entry, re.ASCII
+            )
             if match and entry != name:
                 others.append((int(match[1] or 0), bool(match[2])))
         return [self._pieces[0]] + [Piece(self._named(n, slim), slim) for n, slim in sorted(others)]
@@ -192,8 +211,11 @@ class DiskBlocks:
         has and that the next start will know."""
         used = {self._number(p) for p in self._pieces if p}
         number = 1 + max(used, default=0)
-        while number > MOST_PIECES or number in used or any(
-                os.path.lexists(self._named(number, slim)) for slim in (False, True)):
+        while (
+            number > MOST_PIECES
+            or number in used
+            or any(os.path.lexists(self._named(number, slim)) for slim in (False, True))
+        ):
             number = 1 if number > MOST_PIECES else number + 1
         piece = Piece(self._named(number))
         piece.marker = os.urandom(MARKER_LEN)
@@ -239,7 +261,7 @@ class DiskBlocks:
         try:
             fd = files.open_ordinary(path, os.O_RDONLY)
             with os.fdopen(fd, "rb") as f:
-                os.fchmod(f.fileno(), 0o600)        # readable by the owner only, whatever it was
+                os.fchmod(f.fileno(), 0o600)  # readable by the owner only, whatever it was
                 key = f.read(64)
         except FileNotFoundError:
             pass
@@ -251,8 +273,10 @@ class DiskBlocks:
             key = os.urandom(32)
             files.replace(path, key)
         elif len(key) != 32:
-            raise RuntimeError("the seal key file is damaged; remove it to have every stored "
-                               "block checked in full and sealed afresh")
+            raise RuntimeError(
+                "the seal key file is damaged; remove it to have every stored block checked in "
+                "full and sealed afresh"
+            )
         self._seal_key = key
 
     def load(self, accept, doubt: bool = False) -> int:
@@ -275,7 +299,9 @@ class DiskBlocks:
                 try:
                     self._file(piece, os.O_RDWR | os.O_CREAT)
                 except files.NotOrdinary:
-                    raise RuntimeError("the block file is a link; it must be an ordinary file") from None
+                    raise RuntimeError(
+                        "the block file is a link; it must be an ordinary file"
+                    ) from None
                 kept += self._load(number, piece, accept, waiting, unsealed)
             kept += self._try_again(accept, waiting, unsealed)
             self._seal_now(unsealed)
@@ -295,7 +321,9 @@ class DiskBlocks:
         start = START
         head = self._mended_start(piece, fd, os.pread(fd, start, 0), size_on_disk)
         if head and not (head.startswith(tag) or tag.startswith(head)):
-            raise RuntimeError("the block file is in an unknown format; move it aside to start afresh")
+            raise RuntimeError(
+                "the block file is in an unknown format; move it aside to start afresh"
+            )
         if size_on_disk < start:
             # New (or a file whose very first write was cut short): start it.
             piece.marker = os.urandom(MARKER_LEN)
@@ -306,20 +334,26 @@ class DiskBlocks:
             files.folder_to_disk(piece.path)
             size_on_disk = start
         else:
-            piece.marker = head[len(tag):len(tag) + MARKER_LEN]
-            if head[len(tag) + MARKER_LEN:] in self._older_ids:
-                raise RuntimeError("this data folder was made by an earlier version of this program, whose rules for blocks "
-                                   "were others. This version cannot go on with it, and has left it as it was. For the "
-                                   "network with the new rules give --data another folder. Coins of the old one are there "
-                                   "only, for the version that made them")
-            began = self._by_rules.get(head[len(tag) + MARKER_LEN:])
+            piece.marker = head[len(tag) : len(tag) + MARKER_LEN]
+            if head[len(tag) + MARKER_LEN :] in self._older_ids:
+                raise RuntimeError(
+                    "this data folder was made by an earlier version of this program, whose rules "
+                    "for blocks were others. This version cannot go on with it, and has left it "
+                    "as it was. For the network with the new rules give --data another folder. "
+                    "Coins of the old one are there only, for the version that made them"
+                )
+            began = self._by_rules.get(head[len(tag) + MARKER_LEN :])
             if began is not None:
-                raise RuntimeError(f"this data folder is of a network that began with edition {began} of the rules. It is all "
-                                   f"right, and nothing in it was changed: say --rules {began}, here and with every other "
-                                   f"command for that network")
-            if head[len(tag) + MARKER_LEN:] != self._network_id:
-                raise RuntimeError("this data folder belongs to a different network; check "
-                                   "--network, --bits, --spacing, --memory, --rules and --aggregate")
+                raise RuntimeError(
+                    f"this data folder is of a network that began with edition {began} of the "
+                    f"rules. It is all right, and nothing in it was changed: say --rules {began}, "
+                    "here and with every other command for that network"
+                )
+            if head[len(tag) + MARKER_LEN :] != self._network_id:
+                raise RuntimeError(
+                    "this data folder belongs to a different network; check --network, --bits, "
+                    "--spacing, --memory, --rules and --aggregate"
+                )
         good_end = start
         MAGIC = piece.marker
         if size_on_disk > start:
@@ -329,13 +363,15 @@ class DiskBlocks:
                     offset = data.find(MAGIC, offset)
                     if offset < 0 or offset + HEAD > size_on_disk:
                         break
-                    size = struct.unpack(">I", data[offset + MARKER_LEN:offset + HEAD])[0]
+                    size = struct.unpack(">I", data[offset + MARKER_LEN : offset + HEAD])[0]
                     end = offset + HEAD + size + SEAL_LEN
                     if size > MAX_RECORD or end > size_on_disk:
-                        offset += 1     # not a real record start (or one cut short): look further
+                        offset += 1  # not a real record start (or one cut short): look further
                         continue
-                    raw = data[offset + HEAD:end - SEAL_LEN]
-                    sealed = hmac.compare_digest(self._seal(raw, piece.slim), data[end - SEAL_LEN:end])
+                    raw = data[offset + HEAD : end - SEAL_LEN]
+                    sealed = hmac.compare_digest(
+                        self._seal(raw, piece.slim), data[end - SEAL_LEN : end]
+                    )
                     try:
                         block = self._read_as(piece, raw)
                     except Exception:
@@ -355,7 +391,7 @@ class DiskBlocks:
                         kept += 1
                         if not sealed:
                             unsealed.append(place)
-                    elif outcome is not None:       # None: a second copy of a block we hold
+                    elif outcome is not None:  # None: a second copy of a block we hold
                         waiting.append((place, sealed))
                     offset = end
             data_tail = os.pread(fd, HEAD, good_end)
@@ -375,13 +411,16 @@ class DiskBlocks:
                 elif begun[:MARKER_LEN] == piece.marker:
                     torn = len(begun) < HEAD or (
                         good_end + HEAD + struct.unpack(">I", begun[MARKER_LEN:HEAD])[0] + SEAL_LEN
-                        > size_on_disk)
+                        > size_on_disk
+                    )
                 # A power cut can also leave the file longer without what was
                 # to be written there: nothing but zeros.
                 torn = torn or not any(os.pread(fd, tail, good_end))
             if tail > MAX_TRIM or (good_end == start and tail and not torn):
-                raise RuntimeError("the block file is damaged and no record in it can be read; "
-                                   "nothing was deleted. Move it aside to start afresh.")
+                raise RuntimeError(
+                    "the block file is damaged and no record in it can be read; nothing was "
+                    "deleted. Move it aside to start afresh."
+                )
             if size_on_disk > good_end:
                 os.ftruncate(fd, good_end)
                 files.to_disk(fd)
@@ -401,7 +440,8 @@ class DiskBlocks:
                     kept, progress = kept + 1, True
                     if not sealed:
                         unsealed.append(place)
-                elif place not in self._duplicates:     # (a second copy of a block we now hold is not a fault)
+                # (a second copy of a block we now hold is not a fault)
+                elif place not in self._duplicates:
                     left.append((place, sealed))
             waiting = left
         for place, _ in waiting:
@@ -416,7 +456,9 @@ class DiskBlocks:
             for place in unsealed:
                 if place >> 72 == number:
                     piece, raw = self._at(place)
-                    os.pwrite(opened.fd, self._seal(raw, piece.slim), (place >> 24 & OFFSET) + len(raw))
+                    os.pwrite(
+                        opened.fd, self._seal(raw, piece.slim), (place >> 24 & OFFSET) + len(raw)
+                    )
             files.to_disk(opened.fd)
         self.sealed_now = len(unsealed)
 
@@ -431,15 +473,21 @@ class DiskBlocks:
         except OSError:
             return head
         copy, check = kept[:START], kept[START:]
-        if (len(copy) != START or check != H(b"block-file-start", copy) or copy == head
-                or size_on_disk <= START):
+        if (
+            len(copy) != START
+            or check != H(b"block-file-start", copy)
+            or copy == head
+            or size_on_disk <= START
+        ):
             return head
+
         # Which is right? The one whose marker the records carry. (A block
         # file put here from elsewhere rightly differs from an old copy.)
         def markers_at(marker):
             with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
                 return data.find(marker, START)
-        ours, theirs = (part[len(FILE_TAG):len(FILE_TAG) + MARKER_LEN] for part in (head, copy))
+
+        ours, theirs = (part[len(FILE_TAG) : len(FILE_TAG) + MARKER_LEN] for part in (head, copy))
         if markers_at(theirs) < 0 or (ours != theirs and markers_at(ours) >= 0):
             return head
         os.pwrite(fd, copy, 0)
@@ -458,7 +506,7 @@ class DiskBlocks:
         try:
             files.replace(path, want)
         except OSError:
-            pass                        # good to have, not worth stopping for
+            pass  # good to have, not worth stopping for
 
     def _try(self, accept, block, place: int, sealed: bool = False):
         """True if stored, False if refused, None if it is a duplicate."""
@@ -468,11 +516,13 @@ class DiskBlocks:
             if outcome is None:
                 self._duplicates.add(place)
             return None if outcome is None else bool(outcome)
-        except CannotCheck as error:    # says nothing about the block: do not go on without it
-            raise RuntimeError(f"{error}. Nothing was changed; start again when that is mended") from None
-        except StateDamaged:            # nor does this: the balances are to be worked out again
+        except CannotCheck as error:  # says nothing about the block: do not go on without it
+            raise RuntimeError(
+                f"{error}. Nothing was changed; start again when that is mended"
+            ) from None
+        except StateDamaged:  # nor does this: the balances are to be worked out again
             raise
-        except Exception:               # hostile bytes: any failure is a refusal
+        except Exception:  # hostile bytes: any failure is a refusal
             return False
         finally:
             self._adopting = None
@@ -522,8 +572,12 @@ class DiskBlocks:
                 self._since = begin
             # The first of a file never waits: with nothing readable in it a
             # file is taken for a damaged one.
-            if not self.loose or not self._pieces[number].top or begin + len(record) - self._since >= LOOSE_BYTES:
-                self.settle()                   # on disk before we tell anyone we have it
+            if (
+                not self.loose
+                or not self._pieces[number].top
+                or begin + len(record) - self._since >= LOOSE_BYTES
+            ):
+                self.settle()  # on disk before we tell anyone we have it
             place = number << 72 | begin + HEAD << 24 | len(raw)
         piece = self._pieces[place >> 72]
         piece.top = max(piece.top, block.header.height)
@@ -580,7 +634,7 @@ class DiskBlocks:
             try:
                 return self._at(place)
             except (FileNotFoundError, AttributeError):
-                continue                # its file has just been replaced
+                continue  # its file has just been replaced
         raise Damaged(block_hash)
 
     def raw(self, block_hash: bytes):
@@ -613,15 +667,15 @@ class DiskBlocks:
         damaged too, the next start would not find it, nor what follows."""
         place = self._index[block_hash]
         piece = self._pieces[place >> 72]
-        block = self._whole(Piece(""), raw, block_hash)        # (a whole one, whatever the file is)
-        if piece.slim:                              # (its signatures stay forgotten)
+        block = self._whole(Piece(""), raw, block_hash)  # (a whole one, whatever the file is)
+        if piece.slim:  # (its signatures stay forgotten)
             raw = block.slim()
         if len(raw) != place & SIZE:
             raise Damaged(block_hash)
         opened = self._file(piece)
         os.pwrite(opened.fd, self._record(piece, raw), (place >> 24 & OFFSET) - HEAD)
         files.to_disk(opened.fd)
-        if not self.sound(block_hash):              # is it there now?
+        if not self.sound(block_hash):  # is it there now?
             raise Damaged(block_hash)
 
     def _record(self, piece: Piece, raw: bytes) -> bytes:
@@ -636,17 +690,22 @@ class DiskBlocks:
         except Damaged:
             return False
         opened = self._file(piece)
-        return os.pread(opened.fd, HEAD + len(raw) + SEAL_LEN, (place >> 24 & OFFSET) - HEAD) == self._record(piece, raw)
+        return os.pread(
+            opened.fd, HEAD + len(raw) + SEAL_LEN, (place >> 24 & OFFSET) - HEAD
+        ) == self._record(piece, raw)
 
     def beside(self, hashes: list) -> list:
         """The blocks stored just before and just after each of these.
         (Damage comes by the sector, not by the block.) Reads the whole
         index, so once for all of them."""
         places = [self._index[h] for h in hashes]
-        starts = {place >> 24 for place in places}          # (file and offset together)
+        starts = {place >> 24 for place in places}  # (file and offset together)
         ends = {(place >> 24) + (place & SIZE) + SEAL_LEN + HEAD for place in places}
-        return [other for other, place in self._index.items()
-                if (place >> 24) in ends or (place >> 24) + (place & SIZE) + SEAL_LEN + HEAD in starts]
+        return [
+            other
+            for other, place in self._index.items()
+            if (place >> 24) in ends or (place >> 24) + (place & SIZE) + SEAL_LEN + HEAD in starts
+        ]
 
     def _whole(self, piece: Piece, raw: bytes, block_hash: bytes):
         """The block, if every byte of it is what its hash stands for: the
@@ -657,8 +716,12 @@ class DiskBlocks:
             block = self._read_as(piece, raw)
         except DecodeError:
             block = None
-        if block is None or block.hash != block_hash or block.header.tx_root != tx_root(block.txs) \
-                or block.header.wit_root != witness_commitment(block):
+        if (
+            block is None
+            or block.hash != block_hash
+            or block.header.tx_root != tx_root(block.txs)
+            or block.header.wit_root != witness_commitment(block)
+        ):
             raise Damaged(block_hash)
         return block
 
@@ -680,8 +743,11 @@ class DiskBlocks:
         cannot check today."""
         last = self._last()[0]
         held = {self._number(p) for p in self._pieces if p and p.skipped}
-        return [n for n, p in enumerate(self._pieces)
-                if p and n != last and not p.slim and self._number(p) not in held and p.top <= height]
+        return [
+            n
+            for n, p in enumerate(self._pieces)
+            if p and n != last and not p.slim and self._number(p) not in held and p.top <= height
+        ]
 
     def forget(self, number: int, lock) -> int:
         """Write that file again without signatures and let the old one go.
@@ -695,7 +761,9 @@ class DiskBlocks:
         gone = {n for n, p in enumerate(self._pieces) if p and (n == number or p.path == new.path)}
         places = sorted((place, h) for h, place in self._index.items() if place >> 72 in gone)
         new.top = max(self._pieces[n].top for n in gone)
-        fd, tmp = tempfile.mkstemp(prefix=UNDER_WAY, dir=os.path.dirname(os.path.abspath(self._path)))
+        fd, tmp = tempfile.mkstemp(
+            prefix=UNDER_WAY, dir=os.path.dirname(os.path.abspath(self._path))
+        )
         found, end = [], START
         try:
             with os.fdopen(fd, "wb") as f:
@@ -704,7 +772,10 @@ class DiskBlocks:
                     raw = self._whole(*self._at(place), block_hash).slim()
                     room = os.statvfs(tmp)
                     if room.f_bavail * room.f_frsize < ROOM_LEFT + len(raw):
-                        raise OSError(errno.ENOSPC, "too little room on the disk to write a file of blocks again")
+                        raise OSError(
+                            errno.ENOSPC,
+                            "too little room on the disk to write a file of blocks again",
+                        )
                     f.write(self._record(new, raw))
                     found.append((block_hash, end + HEAD, len(raw)))
                     end += HEAD + len(raw) + SEAL_LEN
@@ -727,7 +798,7 @@ class DiskBlocks:
             with lock:
                 if not self._ready:
                     return 0
-                for block_hash, offset, size in found[start:start + AT_ONCE]:
+                for block_hash, offset, size in found[start : start + AT_ONCE]:
                     self._index[block_hash] = mine << 72 | offset << 24 | size
                     self._cache.pop(block_hash, None)
         with lock:
@@ -739,7 +810,7 @@ class DiskBlocks:
         for path in (old.path, old.path + ".start"):
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(path)
-        with self._opening:                 # (somebody may have opened it again in between)
+        with self._opening:  # (somebody may have opened it again in between)
             self._open.pop(old, None)
         files.folder_to_disk(old.path)
         return size - end

@@ -31,7 +31,7 @@ def to_disk(fd: int) -> None:
     if full is not None:
         try:
             fcntl.fcntl(fd, full)
-        except OSError as error:            # some file systems (network, FAT) do not offer it
+        except OSError as error:  # some file systems (network, FAT) do not offer it
             if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY, errno.EPERM):
                 raise
 
@@ -40,9 +40,9 @@ def folder_to_disk(path: str) -> None:
     """Make a file's creation or renaming permanent, not just its contents."""
     fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
     try:
-        to_disk(fd)                         # (on a Mac, fsync alone leaves it to the drive when)
+        to_disk(fd)  # (on a Mac, fsync alone leaves it to the drive when)
     except OSError:
-        pass                                # not every file system allows it; the data itself is safe
+        pass  # not every file system allows it; the data itself is safe
     finally:
         os.close(fd)
 
@@ -54,7 +54,9 @@ def open_ordinary(path: str, flags: int, mode: int = 0o600) -> int:
         fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, mode)
     except OSError as error:
         if error.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR, errno.EMLINK):
-            raise NotOrdinary(error.errno, "must be an ordinary file, not a link or a pipe", path) from None
+            raise NotOrdinary(
+                error.errno, "must be an ordinary file, not a link or a pipe", path
+            ) from None
         raise
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
@@ -76,7 +78,7 @@ def create(path: str, data: bytes) -> None:
             f.write(data)
             f.flush()
             to_disk(f.fileno())
-    except BaseException:               # half a file is worse than none, and in the way of the next try
+    except BaseException:  # half a file is worse than none, and in the way of the next try
         os.unlink(path)
         raise
     folder_to_disk(path)
@@ -87,7 +89,7 @@ def replace(path: str, data: bytes) -> None:
     by the owner only. If `path` is a link, the link is replaced, not what
     it points at."""
     folder = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix=".new-", dir=folder)       # exclusive, mode 0600
+    fd, tmp = tempfile.mkstemp(prefix=".new-", dir=folder)  # exclusive, mode 0600
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)

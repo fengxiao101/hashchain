@@ -13,6 +13,6 @@
     shared    accounts that need several signatures
     signing   a notary at work
     running   a node at work
-
-Which words a command takes is said in `__main__.py`.
+    options   what several commands take
+    parser    the words that each command takes
 """

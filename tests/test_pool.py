@@ -15,8 +15,20 @@ from unittest import mock
 from hashchain import net
 from hashchain import node as node_module
 from hashchain import pool as pool_module
-from hashchain.chain import (CLAIM, ISSUE, LOCK, REFUND, TRANSFER, ZERO_HASH, Chain, Invalid, Params, Tx,
-                             address, mine)
+from hashchain.chain import (
+    CLAIM,
+    ISSUE,
+    LOCK,
+    REFUND,
+    TRANSFER,
+    ZERO_HASH,
+    Chain,
+    Invalid,
+    Params,
+    Tx,
+    address,
+    mine,
+)
 from hashchain.encoding import H
 from hashchain.net import http_json
 from hashchain.node import Node
@@ -59,8 +71,14 @@ class Base(unittest.TestCase):
         return signed(PARAMS, who, number, fee, [(to, amount)], **more)
 
     def lock(self, n, who, to, amount=100_000, blocks=50):
-        tx = signed(PARAMS, who, n.chain.account(addr(who))[1], 10, (),
-                    (LOCK, ZERO_HASH, amount, addr(to), HASHLOCK, n.chain.height + blocks))
+        tx = signed(
+            PARAMS,
+            who,
+            n.chain.account(addr(who))[1],
+            10,
+            (),
+            (LOCK, ZERO_HASH, amount, addr(to), HASHLOCK, n.chain.height + blocks),
+        )
         self.block(n, [tx])
         return H(b"escrow", tx.txid)
 
@@ -81,14 +99,14 @@ class CrowdsThatDieTogether(Base):
     def test_one_settlement_for_each_escrow(self):
         n = self.node()
         escrow = self.lock(n, 1, 2)
-        n.submit_tx(self.claim(3, escrow, fee=100))                 # a stranger, while nobody else does
+        n.submit_tx(self.claim(3, escrow, fee=100))  # a stranger, while nobody else does
         self.refused(n, self.claim(4, escrow, fee=100), "already being claimed")
-        n.submit_tx(self.claim(4, escrow, fee=125))                 # between strangers the better fee wins
+        n.submit_tx(self.claim(4, escrow, fee=125))  # between strangers the better fee wins
         self.assertEqual(n.pool.keys(), [(addr(4), 0)])
-        n.submit_tx(self.claim(2, escrow, fee=1))                   # the payee's own always does
+        n.submit_tx(self.claim(2, escrow, fee=1))  # the payee's own always does
         self.assertEqual(n.pool.keys(), [(addr(2), 0)])
         self.refused(n, self.claim(3, escrow, fee=10**7), "already being claimed")
-        n.submit_tx(self.claim(2, escrow, fee=50))                  # which the payee may still raise
+        n.submit_tx(self.claim(2, escrow, fee=50))  # which the payee may still raise
         self.assertEqual([t.fee for t in n.pool.payments()], [50])
 
     def test_a_stranger_wins_only_with_a_claim_that_will_be_mined(self):
@@ -97,7 +115,9 @@ class CrowdsThatDieTogether(Base):
         n.submit_tx(self.claim(3, escrow, fee=100))
         n.submit_tx(self.pay(4, 0))
         self.refused(n, self.claim(4, escrow, number=1, fee=10**6), "already being claimed")
-        self.refused(n, self.claim(5, escrow, fee=10**6, expires=n.chain.height + 1), "already being claimed")
+        self.refused(
+            n, self.claim(5, escrow, fee=10**6, expires=n.chain.height + 1), "already being claimed"
+        )
 
     def test_only_settlements_wait_behind_a_settlement(self):
         n = self.node()
@@ -127,12 +147,16 @@ class CrowdsThatDieTogether(Base):
         token = self.token(n, 1)
         poor = 9
         self.block(n, [self.pay(1, 1, to=addr(poor), amount=11_000)])
-        self.block(n, [signed(PARAMS, 1, 2, 10, [(addr(poor), 50), (addr(2), 1)], (TRANSFER, token))])
-        self.refused(n, signed(PARAMS, poor, 0, 1500, [(addr(2), 5)], (TRANSFER, token)), "to spare")
+        self.block(
+            n, [signed(PARAMS, 1, 2, 10, [(addr(poor), 50), (addr(2), 1)], (TRANSFER, token))]
+        )
+        self.refused(
+            n, signed(PARAMS, poor, 0, 1500, [(addr(2), 5)], (TRANSFER, token)), "to spare"
+        )
         n.submit_tx(signed(PARAMS, poor, 0, 900, [(addr(2), 5)], (TRANSFER, token)))
-        self.block(n, [signed(PARAMS, 2, 0, 10, [(addr(1), 1)], (TRANSFER, token))])    # emptied
+        self.block(n, [signed(PARAMS, 2, 0, 10, [(addr(1), 1)], (TRANSFER, token))])  # emptied
         self.assertEqual(len(n.pool), 1)
-        self.block(n, n.pool.payments())                            # and it is mined all the same
+        self.block(n, n.pool.payments())  # and it is mined all the same
 
     def test_settling_a_token_escrow_for_somebody_needs_it_too(self):
         """Eleventh review. Claims were left out of the rule above. A
@@ -144,7 +168,9 @@ class CrowdsThatDieTogether(Base):
         poor = 9
         self.block(n, [self.pay(1, 1, to=addr(poor), amount=11_000)])
         self.block(n, [signed(PARAMS, 1, 2, 10, [(addr(2), 1)], (TRANSFER, token))])
-        lock = signed(PARAMS, 1, 3, 10, (), (LOCK, token, 5, addr(2), HASHLOCK, n.chain.height + 40))
+        lock = signed(
+            PARAMS, 1, 3, 10, (), (LOCK, token, 5, addr(2), HASHLOCK, n.chain.height + 40)
+        )
         self.block(n, [lock])
         escrow = H(b"escrow", lock.txid)
         self.refused(n, self.claim(poor, escrow, fee=1500), "to spare")
@@ -158,14 +184,17 @@ class CrowdsThatDieTogether(Base):
         token = self.token(n, 1)
         poor = 9
         self.block(n, [self.pay(1, 1, to=addr(poor), amount=24_000)])
-        self.block(n, [signed(PARAMS, 1, 2, 10, [(addr(poor), 50), (addr(2), 1)], (TRANSFER, token))])
+        self.block(
+            n, [signed(PARAMS, 1, 2, 10, [(addr(poor), 50), (addr(2), 1)], (TRANSFER, token))]
+        )
 
         def give(number, fee=900):
             return signed(PARAMS, poor, number, fee, [(addr(2), 5)], (TRANSFER, token))
+
         n.submit_tx(give(0))
         n.submit_tx(give(1))
         self.refused(n, give(2), "needs 30000 coin to spare")
-        n.submit_tx(give(1, fee=1800))                          # a replacement is held to it as well
+        n.submit_tx(give(1, fee=1800))  # a replacement is held to it as well
         self.refused(n, give(1, fee=3200), "to spare")
         # And after a block: what its sender spent elsewhere is not to spare any more.
         self.block(n, [signed(PARAMS, poor, 0, 10, [(addr(3), 13_000)])])
@@ -178,7 +207,7 @@ class CrowdsThatDieTogether(Base):
         token = self.token(n, 1)
         self.block(n, [self.pay(1, 1, to=addr(9), amount=11_000)])
         self.block(n, [signed(PARAMS, 1, 2, 10, [(addr(9), 50), (addr(2), 1)], (TRANSFER, token))])
-        with mock.patch.object(pool_module.Walk, "_entries", lambda *a: set()):      # let one in
+        with mock.patch.object(pool_module.Walk, "_entries", lambda *a: set()):  # let one in
             n.submit_tx(signed(PARAMS, 9, 0, 1500, [(addr(2), 5)], (TRANSFER, token)))
         self.block(n, [signed(PARAMS, 2, 0, 10, [(addr(1), 1)], (TRANSFER, token))])
         self.assertEqual(n.pool.keys(), [])
@@ -188,11 +217,18 @@ class CrowdsThatDieTogether(Base):
         next_block = n.chain.height + 1
         self.refused(n, self.pay(1, expires=next_block), "expires too soon")
         self.refused(n, self.pay(1, expires=next_block + 8), "expires too soon")
-        self.refused(n, signed(PARAMS, 1, 0, 10, (), (LOCK, ZERO_HASH, 5000, addr(2), HASHLOCK, next_block + 9)),
-                     "expires too soon")
+        self.refused(
+            n,
+            signed(
+                PARAMS, 1, 0, 10, (), (LOCK, ZERO_HASH, 5000, addr(2), HASHLOCK, next_block + 9)
+            ),
+            "expires too soon",
+        )
         n.submit_tx(self.pay(1, expires=next_block + 9))
-        with mock.patch.object(pool_module, "MAX_COUNT", 1):        # nor may it push out what lasts
-            self.refused(n, self.pay(2, fee=10**6, expires=next_block + 9), "expire before its turn")
+        with mock.patch.object(pool_module, "MAX_COUNT", 1):  # nor may it push out what lasts
+            self.refused(
+                n, self.pay(2, fee=10**6, expires=next_block + 9), "expire before its turn"
+            )
             n.submit_tx(self.pay(2, fee=10**6, expires=next_block + 16))
 
 
@@ -204,10 +240,10 @@ class WhoMakesWay(Base):
         with mock.patch.object(pool_module, "MAX_COUNT", 16):
             for number in range(16):
                 n.submit_tx(self.pay(1, number, fee=10 if number < 15 else 5000))
-            self.refused(n, self.pay(2, fee=300), "pool is full")   # the average is 321
+            self.refused(n, self.pay(2, fee=300), "pool is full")  # the average is 321
             n.submit_tx(self.pay(2, fee=400))
             self.assertNotIn((addr(1), 15), n.pool)
-            n.submit_tx(self.pay(3, fee=11))                        # and now the rest is worth 10
+            n.submit_tx(self.pay(3, fee=11))  # and now the rest is worth 10
             self.assertNotIn((addr(1), 14), n.pool)
 
     def test_nor_does_it_carry_its_sender_in(self):
@@ -216,7 +252,7 @@ class WhoMakesWay(Base):
             for number in range(3):
                 n.submit_tx(self.pay(1, number, fee=10))
             n.submit_tx(self.pay(2, fee=1500))
-            self.refused(n, self.pay(1, 3, fee=5000), "pool is full")       # average 1,257
+            self.refused(n, self.pay(1, 3, fee=5000), "pool is full")  # average 1,257
             self.assertIn((addr(2), 0), n.pool)
 
     def test_what_a_place_costs_is_what_the_node_says(self):
@@ -235,7 +271,8 @@ class WhoMakesWay(Base):
         """Node review, 4. Fifteen followers were checked and passed on by
         every node, then dropped by one cheap replacement in front."""
         n = self.node(1)
-        rest = n.chain.account(addr(1))[0] - PARAMS.entry_cost      # (the first of them opens an account)
+        # (the first of them opens an account)
+        rest = n.chain.account(addr(1))[0] - PARAMS.entry_cost
         for number in range(4):
             n.submit_tx(self.pay(1, number, fee=1000))
         drain = self.pay(1, 0, fee=2000, amount=rest - 9000)
@@ -251,7 +288,9 @@ class WhoMakesWay(Base):
         n.submit_tx(self.pay(1, fee=fee))
         with mock.patch.object(n.pool, "fee_rate", 100):
             while fee + pool_module.raise_by(fee, 799) < PARAMS.reward - 5000:
-                self.refused(n, self.pay(1, fee=fee + pool_module.raise_by(fee, 799) - 1), "to replace it")
+                self.refused(
+                    n, self.pay(1, fee=fee + pool_module.raise_by(fee, 799) - 1), "to replace it"
+                )
                 fee, versions = fee + pool_module.raise_by(fee, 799), versions + 1
                 n.submit_tx(self.pay(1, fee=fee))
         self.assertLess(versions, 60)
@@ -266,13 +305,17 @@ class TheNodeAround(Base):
             n.submit_tx(self.pay(1))
             told = []
             block = mine(n.chain.build_block(MINER, []), 0, 10**7)
-            with mock.patch.object(node_module.files, "replace", side_effect=OSError(28, "No space left")), \
-                    mock.patch.object(n, "_tell_peers", lambda path, payload, **k: told.append(path)):
+            with (
+                mock.patch.object(
+                    node_module.files, "replace", side_effect=OSError(28, "No space left")
+                ),
+                mock.patch.object(n, "_tell_peers", lambda path, payload, **k: told.append(path)),
+            ):
                 n.submit_tx(self.pay(1, 1))
                 self.assertTrue(n.submit_block(block))
             self.assertIn("/block", told)
             self.assertIn("No space left", n.handle_get("/status")[1]["disk_error"])
-            self.block(n)                                           # room again: written, and said so
+            self.block(n)  # room again: written, and said so
             self.assertIsNone(n.handle_get("/status")[1]["disk_error"])
             n.stop()
             again = Node(PARAMS, folder, clock=Clock(2_000_000))
@@ -280,7 +323,10 @@ class TheNodeAround(Base):
             self.assertEqual(sorted(again.pool.keys()), [(addr(1), 0), (addr(1), 1)])
 
     def test_the_file_of_the_pool_stays_small(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(node_module, "POOL_FILE_MAX", 60_000):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(node_module, "POOL_FILE_MAX", 60_000),
+        ):
             n = self.node(1, folder)
             for i in range(30):
                 n.submit_tx(self.pay(1, fee=int(1000 * 1.3**i)))
@@ -324,16 +370,18 @@ class TheNodeAround(Base):
                 n.mine_one(MINER)
 
         n._running = True
-        with mock.patch.object(n.chain, "build_block", counting), \
-                mock.patch.object(node_module, "mine", lambda *args: time.sleep(0.005)):
+        with (
+            mock.patch.object(n.chain, "build_block", counting),
+            mock.patch.object(node_module, "mine", lambda *args: time.sleep(0.005)),
+        ):
             t = threading.Thread(target=miner, daemon=True)
             t.start()
             end = time.monotonic() + 3
             while time.monotonic() < end:
                 with n.lock:
-                    n.pool.version += 1                             # as each accepted payment does
+                    n.pool.version += 1  # as each accepted payment does
                 time.sleep(0.01)
-            self.assertIn(len(built), (2, 3))                       # it does take them in, now and then
+            self.assertIn(len(built), (2, 3))  # it does take them in, now and then
             n._running = False
             stop.set()
             t.join(5)
@@ -347,12 +395,14 @@ class TheServer(Base):
     def test_one_address_cannot_hold_every_place(self):
         server = net.make_server("127.0.0.1", 0, lambda p: (200, {}), lambda *a: (200, {}))
         self.addCleanup(server.server_close)
+
         def take(address, count=1):
             pairs = [socket.socketpair() for _ in range(count)]
             for pair in pairs:
                 for end in pair:
                     self.addCleanup(end.close)
             return [ours for ours, _ in pairs if server._take_place(address, ours)]
+
         taken = take("203.0.113.9", net.MAX_CONNECTIONS)
         self.assertEqual(len(taken), net.MAX_PER_ADDRESS)
         self.assertTrue(take("203.0.113.10"))
@@ -360,12 +410,15 @@ class TheServer(Base):
             server._leave_place(sock)
         self.assertTrue(take("203.0.113.9"))
         self.assertEqual(len(take("127.0.0.1", net.MAX_CONNECTIONS)), net.MAX_FROM_HERE)
-        self.assertTrue(take("203.0.113.11"))          # still room for others
+        self.assertTrue(take("203.0.113.11"))  # still room for others
 
     def test_a_place_comes_back_when_no_thread_can_be_started(self):
         n, url = self.serve()
         import socketserver
-        with mock.patch.object(socketserver.ThreadingMixIn, "process_request", side_effect=RuntimeError("no")):
+
+        with mock.patch.object(
+            socketserver.ThreadingMixIn, "process_request", side_effect=RuntimeError("no")
+        ):
             for _ in range(3):
                 with self.assertRaises(OSError):
                     http_json("GET", url + "/status")
@@ -375,6 +428,7 @@ class TheServer(Base):
 
     def raw(self, url, request):
         import socket
+
         host, port = url.split("//")[1].split(":")
         with socket.create_connection((host, int(port)), timeout=5) as s:
             s.sendall(request)
@@ -390,8 +444,14 @@ class TheServer(Base):
         """A web page whose name is made to mean 127.0.0.1 passes for our own
         page. The name still stands in Host."""
         _, url = self.serve()
-        for host, status in ((b"evil.example", b"403"), (b"evil.example:80", b"403"), (b"localhost:1", b"200"),
-                             (b"127.0.0.1", b"200"), (b"[::1]:80", b"200"), (b"127.0.0.1.evil.example", b"403")):
+        for host, status in (
+            (b"evil.example", b"403"),
+            (b"evil.example:80", b"403"),
+            (b"localhost:1", b"200"),
+            (b"127.0.0.1", b"200"),
+            (b"[::1]:80", b"200"),
+            (b"127.0.0.1.evil.example", b"403"),
+        ):
             reply = self.raw(url, b"GET /status HTTP/1.0\r\nHost: " + host + b"\r\n\r\n")
             self.assertIn(status, reply[:20], host)
 
@@ -401,17 +461,26 @@ class TheServer(Base):
         reply = self.raw(url, b"GET /status HTTP/1.0\r\n" + many + b"\r\n")
         self.assertIn(b"431", reply[:20])
         # Nor can what gives a web page away be hidden behind the limit.
-        reply = self.raw(url, b"GET /status HTTP/1.0\r\n" + many + b"Origin: http://evil.example\r\n\r\n")
+        reply = self.raw(
+            url, b"GET /status HTTP/1.0\r\n" + many + b"Origin: http://evil.example\r\n\r\n"
+        )
         self.assertIn(b"431", reply[:20])
         self.assertEqual(http_json("GET", url + "/status")[0], 200)
 
     def test_an_outbox_survives_a_thread_that_could_not_start(self):
         got = []
-        server = net.make_server("127.0.0.1", 0, lambda p: (200, {}), lambda path, p, s=None: (got.append(path), (200, {}))[1])
+        server = net.make_server(
+            "127.0.0.1",
+            0,
+            lambda p: (200, {}),
+            lambda path, p, s=None: (got.append(path), (200, {}))[1],
+        )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
         box = net.Outbox(f"http://127.0.0.1:{server.server_address[1]}")
-        with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+        with mock.patch.object(
+            threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
+        ):
             try:
                 box.put("/tx", {})
             except RuntimeError:

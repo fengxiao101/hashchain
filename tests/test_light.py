@@ -8,8 +8,16 @@ import tempfile
 import unittest
 from dataclasses import replace
 
-from hashchain.chain import (Block, Invalid, Orphan, account_key, account_proof, mine, state_root,
-                             verify_account_proof)
+from hashchain.chain import (
+    Block,
+    Invalid,
+    Orphan,
+    account_key,
+    account_proof,
+    mine,
+    state_root,
+    verify_account_proof,
+)
 from hashchain.encoding import merkle_path, merkle_root, merkle_verify, u64
 from hashchain.light import LightClient
 from hashchain.node import Node, http_json
@@ -19,7 +27,7 @@ MINER = bytes([7]) * 32
 
 
 def serve(chain):
-    return lambda height: [chain.headers[h].encode() for h in chain.main[height:height + 500]]
+    return lambda height: [chain.headers[h].encode() for h in chain.main[height : height + 500]]
 
 
 class MerkleProofTests(unittest.TestCase):
@@ -31,7 +39,9 @@ class MerkleProofTests(unittest.TestCase):
                 path = merkle_path(leaves, index)
                 self.assertTrue(merkle_verify(leaves[index], index, size, path, root))
                 self.assertFalse(merkle_verify(b"other", index, size, path, root))
-                self.assertFalse(merkle_verify(leaves[index], index, size, path + [bytes(32)], root))
+                self.assertFalse(
+                    merkle_verify(leaves[index], index, size, path + [bytes(32)], root)
+                )
                 if path:
                     self.assertFalse(merkle_verify(leaves[index], index, size, path[:-1], root))
                     wrong = (index + 1) % size
@@ -79,14 +89,18 @@ class AccountProofTests(unittest.TestCase):
         addr = bytes([4]) * 32
         base = account_proof(self.state, addr)
         attempts = [account_proof(self.state, bytes([i]) * 32) for i in (2, 6, 5)]
-        attempts += [dict(base, leaf=None), dict(base, siblings=base["siblings"][:-1], leaf=None),
-                     dict(base, siblings=[], leaf=None), dict(base, count=0, siblings=[], leaf=None)]
+        attempts += [
+            dict(base, leaf=None),
+            dict(base, siblings=base["siblings"][:-1], leaf=None),
+            dict(base, siblings=[], leaf=None),
+            dict(base, count=0, siblings=[], leaf=None),
+        ]
         for proof in attempts:
             try:
                 shown = self.check(addr, proof)
             except Invalid:
                 continue
-            self.assertEqual(shown, (40, 4))    # accepted only if it shows the truth
+            self.assertEqual(shown, (40, 4))  # accepted only if it shows the truth
 
     def test_proof_for_another_state_or_garbage(self):
         addr = bytes([4]) * 32
@@ -94,9 +108,15 @@ class AccountProofTests(unittest.TestCase):
         other[addr] = (999, 0)
         with self.assertRaisesRegex(Invalid, "does not match"):
             self.check(addr, account_proof(other, addr))
-        for junk in ({}, {"count": "x"}, {"count": 4, "tree_root": "zz", "siblings": [], "leaf": None},
-                     {"count": 4, "tree_root": "00" * 32, "siblings": [{"index": 0}], "leaf": None},
-                     {"count": 4, "tree_root": "00" * 32, "siblings": "nope", "leaf": None}, None, []):
+        for junk in (
+            {},
+            {"count": "x"},
+            {"count": 4, "tree_root": "zz", "siblings": [], "leaf": None},
+            {"count": 4, "tree_root": "00" * 32, "siblings": [{"index": 0}], "leaf": None},
+            {"count": 4, "tree_root": "00" * 32, "siblings": "nope", "leaf": None},
+            None,
+            [],
+        ):
             with self.assertRaises(Invalid):
                 verify_account_proof(self.root, addr, junk)
 
@@ -106,18 +126,29 @@ def headers_of(chain):
 
 
 def serve_list(headers, batch=500):
-    return lambda height: [h.encode() for h in headers[height:height + batch]]
+    return lambda height: [h.encode() for h in headers[height : height + batch]]
 
 
 def grow(headers, count, step=10, params=PARAMS, target=None, now=None, state_root=None):
     """Carry a list of headers on with valid proof-of-work, as anybody can."""
     from hashchain.chain import Header, compute_next_target, tx_root, wit_root
+
     by_hash = {h.hash: h for h in headers}
     for _ in range(count):
         parent = headers[-1]
-        header = Header(params.chain_id, parent.height + 1, parent.hash, tx_root(()), wit_root(()),
-                        state_root or parent.state_root, parent.timestamp + step,
-                        compute_next_target(params, parent, by_hash.get), MINER, 0, params.edition_at(parent.height + 1))
+        header = Header(
+            params.chain_id,
+            parent.height + 1,
+            parent.hash,
+            tx_root(()),
+            wit_root(()),
+            state_root or parent.state_root,
+            parent.timestamp + step,
+            compute_next_target(params, parent, by_hash.get),
+            MINER,
+            0,
+            params.edition_at(parent.height + 1),
+        )
         header = mine(Block(header), 0, 10**8).header
         headers.append(header)
         by_hash[header.hash] = header
@@ -145,16 +176,21 @@ class LightClientTests(unittest.TestCase):
 
     def test_follows_headers_and_verifies_a_balance(self):
         client = self.client()
-        self.assertEqual((client.tip.hash, client.height, client.total_work),
-                         (self.chain.tip, 10, self.chain.total_work))
-        self.assertEqual(client.balance(self.b.addr, self.proof_at(client, self.b.addr, 6), 6),
-                         (4321, 0))
-        self.assertEqual(client.balance(bytes([9]) * 32, self.proof_at(client, bytes([9]) * 32, 6), 6),
-                         (0, 0))
+        self.assertEqual(
+            (client.tip.hash, client.height, client.total_work),
+            (self.chain.tip, 10, self.chain.total_work),
+        )
+        self.assertEqual(
+            client.balance(self.b.addr, self.proof_at(client, self.b.addr, 6), 6), (4321, 0)
+        )
+        self.assertEqual(
+            client.balance(bytes([9]) * 32, self.proof_at(client, bytes([9]) * 32, 6), 6), (0, 0)
+        )
         # Before the payment was mined, bob had nothing: proofs are per block.
-        self.assertEqual(client.balance(self.b.addr, self.proof_at(client, self.b.addr, 9), 9),
-                         (0, 0))
-        self.assertFalse(client.sync(serve(self.chain)))            # nothing new
+        self.assertEqual(
+            client.balance(self.b.addr, self.proof_at(client, self.b.addr, 9), 9), (0, 0)
+        )
+        self.assertFalse(client.sync(serve(self.chain)))  # nothing new
 
     def test_lying_node_cannot_fake_a_balance(self):
         client = self.client()
@@ -162,7 +198,7 @@ class LightClientTests(unittest.TestCase):
         rich[self.b.addr] = (10**12, 0)
         with self.assertRaisesRegex(Invalid, "does not match"):
             client.balance(self.b.addr, account_proof(rich, self.b.addr), 6)
-        stale = self.proof_at(client, self.b.addr, 9)        # a true proof for an older block
+        stale = self.proof_at(client, self.b.addr, 9)  # a true proof for an older block
         with self.assertRaisesRegex(Invalid, "does not match"):
             client.balance(self.b.addr, stale, 6)
         for depth in (11, -1):
@@ -183,7 +219,7 @@ class LightClientTests(unittest.TestCase):
             client = self.client()
             with self.assertRaisesRegex(Invalid, reason):
                 client.sync(serve_list(good + [mine(Block(header), 0, 10**7).header]))
-            self.assertEqual(client.tip, tip)                       # and nothing of it was kept
+            self.assertEqual(client.tip, tip)  # and nothing of it was kept
         with self.assertRaisesRegex(Invalid, "proof-of-work"):
             self.client().sync(serve_list(good + [replace(unmined, target=1)]))
         # One dated too far ahead is not taken either, but may be in a while:
@@ -193,9 +229,13 @@ class LightClientTests(unittest.TestCase):
         client = self.client()
         self.assertFalse(client.sync(serve_list(good + [early])))
         self.assertEqual(client.tip, tip)
-        self.assertEqual(client.unseen, 1)                          # and it is known that there is one
+        self.assertEqual(client.unseen, 1)  # and it is known that there is one
         # What breaks a rule besides counts for nothing.
-        for fault in ({"target": unmined.target // 2}, {"height": unmined.height + 1}, {"prev": bytes(32)}):
+        for fault in (
+            {"target": unmined.target // 2},
+            {"height": unmined.height + 1},
+            {"prev": bytes(32)},
+        ):
             wrong = mine(Block(replace(unmined, timestamp=limit + 500, **fault)), 0, 10**7).header
             client = self.client()
             with contextlib.suppress(Invalid, Orphan):
@@ -211,13 +251,13 @@ class LightClientTests(unittest.TestCase):
 
     def test_follows_a_heavier_fork_and_not_a_lighter_one(self):
         client = self.client()
-        lighter = grow(headers_of(self.chain)[:5], 5)               # height 9 against 10
+        lighter = grow(headers_of(self.chain)[:5], 5)  # height 9 against 10
         self.assertFalse(client.sync(serve_list(lighter)))
         self.assertEqual(client.tip.hash, self.chain.tip)
         heavier = grow(list(lighter), 2)
         self.assertTrue(client.sync(serve_list(heavier)))
         self.assertEqual(client.tip, heavier[-1])
-        self.assertFalse(client.sync(serve(self.chain)))            # and does not go back
+        self.assertFalse(client.sync(serve(self.chain)))  # and does not go back
 
     def test_hostile_replies(self):
         orphan = headers_of(self.chain)[5].encode()
@@ -225,15 +265,16 @@ class LightClientTests(unittest.TestCase):
             LightClient(PARAMS, Clock(2_000_000)).sync(lambda height: [orphan])
         known = [h.encode() for h in headers_of(self.chain)[1:4]]
         with self.assertRaises(Invalid):
-            self.client().sync(lambda height: known)                # the same headers for ever
+            self.client().sync(lambda height: known)  # the same headers for ever
         for reply in ([b"junk"], "nope", [b""] * 501, None, [5], [None]):
             with self.assertRaises(Invalid):
                 LightClient(PARAMS, Clock(2_000_000)).sync(lambda height: reply)
-        self.assertFalse(self.client().sync(lambda height: []))     # a node with nothing
+        self.assertFalse(self.client().sync(lambda height: []))  # a node with nothing
 
     def test_memory_is_bounded_and_answers_do_not_depend_on_the_bound(self):
         from unittest import mock
         from hashchain import light
+
         headers = grow([headers_of(self.chain)[0]], 260)
         whole = LightClient(PARAMS, Clock(2_000_000))
         whole.sync(serve_list(headers))
@@ -241,8 +282,9 @@ class LightClientTests(unittest.TestCase):
             for batch in (7, 500):
                 small = LightClient(PARAMS, Clock(2_000_000))
                 small.sync(serve_list(headers, batch))
-                self.assertEqual((small.tip, small.height, small.total_work),
-                                 (whole.tip, 260, whole.total_work))
+                self.assertEqual(
+                    (small.tip, small.height, small.total_work), (whole.tip, 260, whole.total_work)
+                )
                 self.assertLessEqual(len(small.headers), 120)
                 longer = grow(list(headers), 30)
                 small.sync(serve_list(longer, batch))
@@ -268,14 +310,24 @@ class LightClientTests(unittest.TestCase):
         url = f"http://127.0.0.1:{node.start()}"
         try:
             client = LightClient(PARAMS, Clock(2_000_000))
-            client.sync(lambda height: [bytes.fromhex(x) for x in
-                                        http_json("GET", f"{url}/headers/from/{height}")[1]["headers"]])
+            client.sync(
+                lambda height: [
+                    bytes.fromhex(x)
+                    for x in http_json("GET", f"{url}/headers/from/{height}")[1]["headers"]
+                ]
+            )
             header = client.confirmed(3)
-            status, reply = http_json("GET", f"{url}/proof/account/{self.b.addr.hex()}/{header.hash.hex()}")
+            status, reply = http_json(
+                "GET", f"{url}/proof/account/{self.b.addr.hex()}/{header.hash.hex()}"
+            )
             self.assertEqual(status, 200)
             self.assertEqual(client.balance(self.b.addr, reply["proof"], 3), (4321, 0))
-            for path in ("/proof/account/00/00", f"/proof/account/{self.b.addr.hex()}/{'11' * 32}",
-                         "/headers/from/-1", "/headers/from/x"):
+            for path in (
+                "/proof/account/00/00",
+                f"/proof/account/{self.b.addr.hex()}/{'11' * 32}",
+                "/headers/from/-1",
+                "/headers/from/x",
+            ):
                 self.assertIn(http_json("GET", url + path)[0], (400, 404))
             self.assertEqual(http_json("GET", url + "/headers/from/999")[1]["headers"], [])
         finally:
@@ -335,7 +387,7 @@ class Remembering(unittest.TestCase):
             asked.append(height)
             if len(asked) == 4:
                 raise TimeoutError("out of time")
-            return [h.encode() for h in self.headers[height:height + 5]]
+            return [h.encode() for h in self.headers[height : height + 5]]
 
         with self.assertRaises(TimeoutError):
             client.sync(stalls)
@@ -360,6 +412,7 @@ class Remembering(unittest.TestCase):
         with open(self.path, "wb") as f:
             f.write(good)
         from hashchain.chain import Params
+
         self.assertIsNone(LightClient.load(Params(name="other", difficulty_bits=4), self.path))
         os.unlink(self.path)
         self.assertIsNone(self.load())

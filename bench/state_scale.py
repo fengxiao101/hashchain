@@ -9,8 +9,8 @@ import sys
 import time
 
 sys.path.insert(0, ".")
-from hashchain.encoding import H, merkle_root, u64      # noqa: E402
-from hashchain.state import State                       # noqa: E402
+from hashchain.encoding import H, merkle_root, u64  # noqa: E402
+from hashchain.state import State  # noqa: E402
 
 
 def addr(i):
@@ -46,5 +46,8 @@ if __name__ == "__main__":
             state[addr(i)] = (i, 0)
         built = n
         state.root()
-        print(f"{n:>8} accounts: block costs {block_cost(state) * 1000:6.2f} ms "
-              f"(previous design: {old_cost(n) * 1000:8.1f} ms)", flush=True)
+        print(
+            f"{n:>8} accounts: block costs {block_cost(state) * 1000:6.2f} ms (previous design: "
+            f"{old_cost(n) * 1000:8.1f} ms)",
+            flush=True,
+        )

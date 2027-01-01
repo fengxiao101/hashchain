@@ -25,22 +25,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import line
 
-MAX_BODY = 3 * 1024 * 1024        # bytes accepted in one request or response
-HTTP_TIMEOUT = 5                  # seconds between bytes
-HTTP_DEADLINE = 20                # seconds for one whole exchange with a peer, however it drips
-BODY_DEADLINE = 10                # seconds a client has to deliver a request body
-REQUEST_DEADLINE = 30             # seconds for one whole request, from first byte to reply
-MAX_CONNECTIONS = 64              # requests served at once; the rest are turned away
-MAX_PER_ADDRESS = 12              # of those, how many one address may hold
-MAX_FROM_HERE = 48                # and how many this machine itself may
-MAX_HEADER_BYTES = 16 * 1024      # request line and headers together
-LANE_MOST = 16                    # requests that may wait for a turn in the slow lane, each holding a connection
-OUTBOX_BLOCKS = 8                 # blocks waiting for one peer
-OUTBOX_PAYMENTS = 500             # payments waiting for one peer
-OUTBOX_IDLE = 30                  # seconds without work before a peer's thread ends
+MAX_BODY = 3 * 1024 * 1024  # bytes accepted in one request or response
+HTTP_TIMEOUT = 5  # seconds between bytes
+HTTP_DEADLINE = 20  # seconds for one whole exchange with a peer, however it drips
+BODY_DEADLINE = 10  # seconds a client has to deliver a request body
+REQUEST_DEADLINE = 30  # seconds for one whole request, from first byte to reply
+MAX_CONNECTIONS = 64  # requests served at once; the rest are turned away
+MAX_PER_ADDRESS = 12  # of those, how many one address may hold
+MAX_FROM_HERE = 48  # and how many this machine itself may
+MAX_HEADER_BYTES = 16 * 1024  # request line and headers together
+LANE_MOST = 16  # requests that may wait for a turn in the slow lane, each holding a connection
+OUTBOX_BLOCKS = 8  # blocks waiting for one peer
+OUTBOX_PAYMENTS = 500  # payments waiting for one peer
+OUTBOX_IDLE = 30  # seconds without work before a peer's thread ends
 
 
 # ---- requests out ----------------------------------------------------------
+
 
 def _read_all(stream, deadline: float, most: int) -> bytes:
     chunks, total = [], 0
@@ -71,6 +72,7 @@ def _cutter(sock):
             sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+
     return cut
 
 
@@ -83,27 +85,39 @@ class Unproven(OSError):
 
 
 class NoLine(Unproven, NotConnected):
-    """It could not be shown that this is the node that was meant, before anything was said to it."""
+    """It could not be shown that this is the node that was meant, before anything was said to
+    it."""
 
 
 ASK, PROOF = "X-Hashchain-Ask", "X-Hashchain-Proof"
-SECRETS = {}                    # "http://HOST:PORT" -> what that node and its owner share, and nobody else
-PEER_SECRETS = {}               # the same for the nodes of friends, as this program's node was told
+SECRETS = {}  # "http://HOST:PORT" -> what that node and its owner share, and nobody else
+PEER_SECRETS = {}  # the same for the nodes of friends, as this program's node was told
 
 
-def proof_of_answer(secret: bytes, ask: bytes, method: str, path: str, sent: bytes, status: int, answer: bytes) -> str:
+def proof_of_answer(
+    secret: bytes, ask: bytes, method: str, path: str, sent: bytes, status: int, answer: bytes
+) -> str:
     """HMAC-SHA256 over the question and the answer, each of its own length
     or hashed, so that no two of them read alike. `ask` is 32 random bytes of
     whoever asks: an answer to an earlier question proves nothing."""
-    return hmac.digest(secret, b"hashchain answer" + ask + b"".join(
-        hashlib.sha256(part).digest() for part in (method.encode(), path.encode(), sent, b"%d" % status, answer)),
-        "sha256").hex()
+    return hmac.digest(
+        secret,
+        b"hashchain answer"
+        + ask
+        + b"".join(
+            hashlib.sha256(part).digest()
+            for part in (method.encode(), path.encode(), sent, b"%d" % status, answer)
+        ),
+        "sha256",
+    ).hex()
 
 
-OPEN_LINE = False               # whether the user said that others may read, where this machine cannot close a line
+# whether the user said that others may read, where this machine cannot close a line
+OPEN_LINE = False
 
-_sides, _sides_lock = OrderedDict(), threading.Lock()       # (secret, use) -> our end of the lines to whoever shares it
-_proven = {}                    # (address, port, link) -> name of the node that has shown its secret there
+# (secret, use) -> our end of the lines to whoever shares it
+_sides, _sides_lock = (OrderedDict(), threading.Lock())
+_proven = {}  # (address, port, link) -> name of the node that has shown its secret there
 
 
 def _side(held: tuple) -> line.Side:
@@ -116,8 +130,17 @@ def _side(held: tuple) -> line.Side:
 def name_of(url: str) -> str:
     """One spelling for one node: http://HOST:PORT. ValueError if it is no node's address."""
     parts = urllib.parse.urlsplit(url if "//" in url else "http://" + url)
-    host, port = (parts.hostname or "").lower().rstrip("."), 80 if parts.port is None else parts.port
-    if parts.scheme != "http" or not host or not port or parts.username is not None or not host.isprintable() or " " in host:
+    host, port = (parts.hostname or "").lower().rstrip("."), (
+        80 if parts.port is None else parts.port
+    )
+    if (
+        parts.scheme != "http"
+        or not host
+        or not port
+        or parts.username is not None
+        or not host.isprintable()
+        or " " in host
+    ):
         raise ValueError("not a node's address (http://HOST:PORT)")
     with contextlib.suppress(ValueError):
         host = str(ipaddress.ip_address(host))
@@ -133,7 +156,8 @@ def _held(name: str) -> tuple:
 
 
 def _plain(place: tuple) -> tuple:
-    """An address in one spelling (IPv4 may come as IPv6; a link-local one means something on one link only)."""
+    """An address in one spelling (IPv4 may come as IPv6; a link-local one means something on one
+    link only)."""
     address = ipaddress.ip_address(place[0].partition("%")[0])
     link = place[3] if len(place) > 3 and address.is_link_local else 0
     return str(getattr(address, "ipv4_mapped", None) or address), place[1], link
@@ -144,16 +168,19 @@ def _proved(name: str, place: tuple) -> None:
     kind for each name: where it was before may be anybody by now.)"""
     place = _plain(place)
     with _sides_lock:
-        for old in [p for p, n in _proven.items() if n == name and (":" in p[0]) == (":" in place[0])]:
+        for old in [
+            p for p, n in _proven.items() if n == name and (":" in p[0]) == (":" in place[0])
+        ]:
             del _proven[old]
         _proven[place] = name
 
 
-SMALL = 64 * 1024              # bytes of an answer that is an error, or says how a node is
+SMALL = 64 * 1024  # bytes of an answer that is an error, or says how a node is
 
 
-def http_json(method: str, url: str, payload=None, limit: float = None, most: int = MAX_BODY,
-              connected=None):
+def http_json(
+    method: str, url: str, payload=None, limit: float = None, most: int = MAX_BODY, connected=None
+):
     """One JSON request, limited in size and in total time from connecting
     to the last byte, never redirected. Returns (status, object). Raises
     OSError or ValueError. `limit` shortens the time allowed, in seconds,
@@ -182,8 +209,9 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
     name = name_of(f"http://{parts.netloc}")
     allowed = HTTP_DEADLINE if limit is None else max(0.05, min(HTTP_DEADLINE, limit))
     deadline = time.monotonic() + allowed
-    connection = http.client.HTTPConnection(parts.hostname, parts.port or 80,
-                                            timeout=min(HTTP_TIMEOUT, allowed))
+    connection = http.client.HTTPConnection(
+        parts.hostname, parts.port or 80, timeout=min(HTTP_TIMEOUT, allowed)
+    )
     watchdog = None
     try:
         try:
@@ -205,21 +233,36 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
                 connection.sock = line.Closed(connection.sock, _side(held))
             except OSError as error:
                 if not line.available():
-                    raise NoLine(f"this machine cannot close a line now, so nothing was asked ({error}). If OpenSSL's library (libssl) is "
-                                 f"missing here for good, --open-line asks all the same: others can read then, but not change")  from None
-                raise NoLine(f"it did not prove that it is your node, so nothing was asked. It may be busy, of an older release, or "
-                             f"started without --answer-secret (or with another), or somebody is between you and it ({error})") from None
+                    raise NoLine(
+                        f"this machine cannot close a line now, so nothing was asked ({error}). If "
+                        "OpenSSL's library (libssl) is missing here for good, --open-line asks "
+                        "all the same: others can read then, but not change"
+                    ) from None
+                raise NoLine(
+                    "it did not prove that it is your node, so nothing was asked. It may be busy, "
+                    "of an older release, or started without --answer-secret (or with another), "
+                    f"or somebody is between you and it ({error})"
+                ) from None
             _proved(name, place)
         if connected is not None:
             connected()
         # Named by address, not by whatever name led here: servers refuse names.
         address, port = place[:2]
-        connection.request(method, path, body=data, headers={
-            "Host": f"[{address}]:{port}" if ":" in address else f"{address}:{port}",
-            "Content-Type": "application/json", "Connection": "close", **({ASK: ask.hex()} if secret and not closed else {})})
+        connection.request(
+            method,
+            path,
+            body=data,
+            headers={
+                "Host": f"[{address}]:{port}" if ":" in address else f"{address}:{port}",
+                "Content-Type": "application/json",
+                "Connection": "close",
+                **({ASK: ask.hex()} if secret and not closed else {}),
+            },
+        )
         response = connection.getresponse()
         status, raw = response.status, _read_all(
-            response, deadline, most if response.status < 400 else min(most, SMALL))
+            response, deadline, most if response.status < 400 else min(most, SMALL)
+        )
     except http.client.HTTPException:
         raise OSError("peer did not speak HTTP") from None
     finally:
@@ -228,13 +271,20 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
         connection.close()
     if time.monotonic() > deadline:
         raise OSError("peer too slow")
-    if secret and not closed and not hmac.compare_digest(
+    if (
+        secret
+        and not closed
+        and not hmac.compare_digest(
             proof_of_answer(secret, ask, method, path, data or b"", status, raw).encode(),
-            (response.getheader(PROOF) or "").encode(errors="replace")):
-        raise Unproven("it did not prove that it is your node. It may be busy or have been started without "
-                       "--answer-secret (or with another), or somebody between you and it changed what it said")
+            (response.getheader(PROOF) or "").encode(errors="replace"),
+        )
+    ):
+        raise Unproven(
+            "it did not prove that it is your node. It may be busy or have been started without "
+            "--answer-secret (or with another), or somebody between you and it changed what it said"
+        )
     if status >= 500 and not raw:
-        return status, {}           # too busy even to say so (see _Server.process_request)
+        return status, {}  # too busy even to say so (see _Server.process_request)
     obj = parse_json(raw)
     if not isinstance(obj, dict):
         raise ValueError("response is not an object")
@@ -242,6 +292,7 @@ def http_json(method: str, url: str, payload=None, limit: float = None, most: in
 
 
 # ---- taking turns ------------------------------------------------------------
+
 
 class Turns:
     """A place for one at a time, given in rotation to the names that wait
@@ -251,7 +302,7 @@ class Turns:
     def __init__(self):
         self._lock = threading.Lock()
         self._taken = False
-        self._waiting = OrderedDict()       # name -> events of those who wait, next name first
+        self._waiting = OrderedDict()  # name -> events of those who wait, next name first
 
     def enter(self, name: str, wait: float) -> bool:
         with self._lock:
@@ -259,11 +310,14 @@ class Turns:
                 self._taken = True
                 return True
             if sum(map(len, self._waiting.values())) >= LANE_MOST:
-                # Whoever waits holds one of the node's connections. So one of those with the most waiting gives way.
+                # Whoever waits holds one of the node's connections. So one of those with the most
+                # waiting gives way.
                 most = max(map(len, self._waiting.values()))
                 if len(self._waiting.get(name, ())) >= most:
                     return False
-                other = random.choice([n for n, events in self._waiting.items() if len(events) == most])
+                other = random.choice(
+                    [n for n, events in self._waiting.items() if len(events) == most]
+                )
                 gone = self._waiting[other].pop()
                 if not self._waiting[other]:
                     del self._waiting[other]
@@ -274,7 +328,7 @@ class Turns:
         if mine.wait(wait):
             return not getattr(mine, "given_way", False)
         with self._lock:
-            if mine.is_set():               # its turn came at the last moment
+            if mine.is_set():  # its turn came at the last moment
                 return not getattr(mine, "given_way", False)
             self._waiting[name].remove(mine)
             if not self._waiting[name]:
@@ -287,12 +341,13 @@ class Turns:
                 self._taken = False
                 return
             name, events = self._waiting.popitem(last=False)
-            events.popleft().set()          # handed over: nobody can step in between
+            events.popleft().set()  # handed over: nobody can step in between
             if events:
                 self._waiting[name] = events
 
 
 # ---- one queue per peer ----------------------------------------------------
+
 
 class Outbox:
     """What is waiting to be sent to one peer, sent in order by one thread.
@@ -309,7 +364,7 @@ class Outbox:
         self.url, self._apart = url, apart
         self._blocks = deque(maxlen=OUTBOX_BLOCKS)
         self._payments = deque(maxlen=OUTBOX_PAYMENTS)
-        self._votes = deque(maxlen=OUTBOX_BLOCKS)       # of notaries: they must not push a block out
+        self._votes = deque(maxlen=OUTBOX_BLOCKS)  # of notaries: they must not push a block out
         self._changed = threading.Condition()
         self._running = False
         self._closed = False
@@ -319,10 +374,12 @@ class Outbox:
         with self._changed:
             if self._closed:
                 return
-            {"/tx": self._payments, "/block": self._blocks}.get(path, self._votes).append((path, payload))
+            {"/tx": self._payments, "/block": self._blocks}.get(path, self._votes).append(
+                (path, payload)
+            )
             if not self._running:
                 threading.Thread(target=self._work, daemon=True).start()
-                self._running = True        # only once it really runs: a failed start may be retried
+                self._running = True  # only once it really runs: a failed start may be retried
             self._changed.notify()
 
     def waiting(self) -> int:
@@ -353,7 +410,7 @@ class Outbox:
                 if not (self._blocks or self._votes or self._payments or self._closed):
                     self._changed.wait(OUTBOX_IDLE)
                 if not (self._blocks or self._votes or self._payments):
-                    self._running = False       # decided under the lock: no message can slip between
+                    self._running = False  # decided under the lock: no message can slip between
                     return
                 path, payload, self._sending = self._take()
             try:
@@ -366,12 +423,14 @@ class Outbox:
 
 # ---- requests in -----------------------------------------------------------
 
+
 class _Place:
     """One connection being served."""
 
     def __init__(self, address: str, sock):
         self.address, self.sock = address, sock
-        self.waits_since = time.monotonic()     # since when it is the client that we wait for; None while we work
+        # since when it is the client that we wait for; None while we work
+        self.waits_since = time.monotonic()
 
 
 class _Server(ThreadingHTTPServer):
@@ -384,16 +443,17 @@ class _Server(ThreadingHTTPServer):
     whoever has kept us waiting longest, among those of the address with the
     most of them. An honest request is there in a fraction of a second, and
     whoever sends it has few; so it is not the one to go."""
+
     daemon_threads = True
-    request_queue_size = 128        # a burst of honest connections is queued, not reset
+    request_queue_size = 128  # a burst of honest connections is queued, not reset
 
     def __init__(self, *args, side: line.Side = None):
         super().__init__(*args)
         self._side = side
-        self._places, self._places_lock = {}, threading.Lock()      # socket's id -> its place
+        self._places, self._places_lock = {}, threading.Lock()  # socket's id -> its place
 
     def handle_error(self, request, client_address):
-        pass        # a broken connection is the client's business; nothing to print
+        pass  # a broken connection is the client's business; nothing to print
 
     def _take_place(self, address: str, sock) -> bool:
         limit = MAX_FROM_HERE if address.startswith("127.") else MAX_PER_ADDRESS
@@ -404,12 +464,16 @@ class _Server(ThreadingHTTPServer):
             if len(self._places) >= MAX_CONNECTIONS:
                 # (Looked at once: it may begin to work at any moment.)
                 waits = {key: place.waits_since for key, place in self._places.items()}
-                idle = [(-held[place.address], waits[key], key) for key, place in self._places.items()
-                        if waits[key] is not None
-                        and (held[place.address] > held[address] or place.address == address)]
+                idle = [
+                    (-held[place.address], waits[key], key)
+                    for key, place in self._places.items()
+                    if waits[key] is not None
+                    and (held[place.address] > held[address] or place.address == address)
+                ]
                 if not idle:
                     return False
-                _cutter(self._places.pop(min(idle)[2]).sock)()          # (its thread ends by itself, at once)
+                # (its thread ends by itself, at once)
+                _cutter(self._places.pop(min(idle)[2]).sock)()
             self._places[id(sock)] = _Place(address, sock)
             return True
 
@@ -434,15 +498,17 @@ class _Server(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         if not self._take_place(client_address[0], request):
             try:
-                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
-                                b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
             except OSError:
                 pass
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
-        except BaseException:               # no thread could be started: give the place back
+        except BaseException:  # no thread could be started: give the place back
             self._leave_place(request)
             raise
 
@@ -537,12 +603,16 @@ def make_server(host: str, port: int, on_get, on_post, secret: bytes = None, oth
             self.send_header("Content-Length", str(len(raw)))
             ask = self.headers.get(ASK, "")
             if secret and re.fullmatch("[0-9a-f]{64}", ask):
-                self.send_header(PROOF, proof_of_answer(secret, bytes.fromhex(ask), self.command, self.path, self.sent,
-                                                        status, raw))
+                self.send_header(
+                    PROOF,
+                    proof_of_answer(
+                        secret, bytes.fromhex(ask), self.command, self.path, self.sent, status, raw
+                    ),
+                )
             try:
                 self.end_headers()
                 self.wfile.write(raw)
-            except OSError:             # the client left, or was cut off for being slow
+            except OSError:  # the client left, or was cut off for being slow
                 self.close_connection = True
 
         def _from_a_web_page(self) -> bool:
@@ -552,16 +622,18 @@ def make_server(host: str, port: int, on_get, on_post, secret: bytes = None, oth
             return "Origin" in self.headers or "Sec-Fetch-Site" in self.headers
 
         def _answer(self, work) -> None:
-            if self._from_a_web_page() or not _names_this_machine(self.headers.get("Host", "localhost")):
+            if self._from_a_web_page() or not _names_this_machine(
+                self.headers.get("Host", "localhost")
+            ):
                 return self._reply(403, {"error": "requests from web pages are not served"})
             try:
                 status, obj = work()
-            except (ValueError, KeyError, IndexError, TypeError):    # includes DecodeError
+            except (ValueError, KeyError, IndexError, TypeError):  # includes DecodeError
                 status, obj = 400, {"error": "bad request"}
             except OSError:
                 self.close_connection = True
                 return
-            except Exception:           # a request must never take a thread down with it
+            except Exception:  # a request must never take a thread down with it
                 status, obj = 500, {"error": "internal error"}
             self._reply(status, obj)
 
@@ -569,6 +641,7 @@ def make_server(host: str, port: int, on_get, on_post, secret: bytes = None, oth
             def work():
                 with self.server.working(self.request):
                     return on_get(self.path)
+
             self._answer(work)
 
         def do_POST(self):
@@ -580,8 +653,11 @@ def make_server(host: str, port: int, on_get, on_post, secret: bytes = None, oth
                 return 413, {"error": "body too large"}
             deadline, parts, got = time.monotonic() + BODY_DEADLINE, [], 0
             while got < length:
-                chunk = self.rfile.read1(min(65536, length - got)) \
-                    if time.monotonic() <= deadline else b""
+                chunk = (
+                    self.rfile.read1(min(65536, length - got))
+                    if time.monotonic() <= deadline
+                    else b""
+                )
                 if not chunk:
                     self.close_connection = True
                     return 408, {"error": "body too slow"}
@@ -592,4 +668,8 @@ def make_server(host: str, port: int, on_get, on_post, secret: bytes = None, oth
                 return on_post(self.path, parse_json(self.sent), self.client_address[0])
 
     held = [(s, line.WALLET) for s in (secret,) if s] + [(s, line.FRIEND) for s in others]
-    return _Server((host, port), Handler, side=line.Side(True, lambda: held) if held and line.available() else None)
+    return _Server(
+        (host, port),
+        Handler,
+        side=line.Side(True, lambda: held) if held and line.available() else None,
+    )

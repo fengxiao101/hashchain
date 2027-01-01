@@ -35,20 +35,34 @@ tests/test_always.py. The rules came out of five rounds of attacks:
 import time
 from collections import OrderedDict
 
-from .chain import CLAIM, DEPOSIT, LOCK, ON_VAULTS, PAY, REFUND, RESCUE, TRANSFER, ZERO_HASH, Invalid, Tx, apply_tx
+from .chain import (
+    CLAIM,
+    DEPOSIT,
+    LOCK,
+    ON_VAULTS,
+    PAY,
+    REFUND,
+    RESCUE,
+    TRANSFER,
+    ZERO_HASH,
+    Invalid,
+    Tx,
+    apply_tx,
+)
 from .encoding import H
 from .state import escrow_key, pool_key, share_key, token_balance_key, vault_key
 
-WALKS_KEPT = 128            # places in queues whose balances are remembered (about 50 kB each)
+WALKS_KEPT = 128  # places in queues whose balances are remembered (about 50 kB each)
 
 MAX_COUNT = 1000
 MAX_BYTES = 8 * 1024 * 1024
-WINDOW = 16                 # payments one sender may have waiting
-MIN_LIFE = 10               # blocks a payment must still have to live (claims have deadlines, and may)
-DRAIN = 16                  # blocks a full pool may take to empty
+WINDOW = 16  # payments one sender may have waiting
+MIN_LIFE = 10  # blocks a payment must still have to live (claims have deadlines, and may)
+DRAIN = 16  # blocks a full pool may take to empty
 SETTLES = (CLAIM, REFUND)
-HINDERS = SETTLES + ON_VAULTS   # others can make these impossible,
-AFTER = SETTLES + (RESCUE,)     # so only these may stand behind them. (One rescue a block saved 9 vaults of 16 from a thief)
+HINDERS = SETTLES + ON_VAULTS  # others can make these impossible,
+# so only these may stand behind them. (One rescue a block saved 9 vaults of 16 from a thief)
+AFTER = SETTLES + (RESCUE,)
 
 SAME = "already have this payment"
 TAKEN = "another payment with this number is already waiting"
@@ -80,8 +94,8 @@ class Waiting:
 
     def __init__(self, tx, size, since, checked):
         self.tx, self.size = tx, size
-        self.since = since          # when it came in, or was last offered to peers
-        self.checked = checked      # the sender's (balance, count) when it was last tried
+        self.since = since  # when it came in, or was last offered to peers
+        self.checked = checked  # the sender's (balance, count) when it was last tried
 
 
 class Walk:
@@ -102,11 +116,11 @@ class Walk:
     def __init__(self, params, state, height: int):
         self.params, self.state, self.height = params, state, height
         self.view = state.copy()
-        self.touched, self.charged = 0, set()   # entries of others; those paid for in `view` already
-        self.made = {}                          # escrows made earlier in this very queue
+        self.touched, self.charged = 0, set()  # entries of others; those paid for in `view` already
+        self.made = {}  # escrows made earlier in this very queue
 
     def copy(self) -> "Walk":
-        other = Walk(self.params, self.view, self.height)      # copying balances is free
+        other = Walk(self.params, self.view, self.height)  # copying balances is free
         other.state, other.touched = self.state, self.touched
         other.charged, other.made = set(self.charged), dict(self.made)
         return other
@@ -133,7 +147,7 @@ class Walk:
         # What a trade brings is left out: how much is not known before the
         # block is, so nothing may be built on it here.
         apply_tx(self.view, tx, self.params, check_sig=False, height=self.height, later=[])
-        if opens:                   # somebody else may open that pool first, and then it brings less
+        if opens:  # somebody else may open that pool first, and then it brings less
             self.view.pop(share_key(tx.action[1], tx.sender), None)
         if tx.kind == LOCK:
             self.made[H(b"escrow", tx.txid)] = (tx.action[1], tx.action[2], tx.sender, tx.action[3])
@@ -141,22 +155,24 @@ class Walk:
         self.charged |= {key for key in entries if key not in self.state}
         spare = self.params.entry_cost * (self.touched - len(self.charged))
         if self.view.get(tx.sender, (0, 0))[0] < spare:
-            raise Invalid(f"it needs {spare} coin to spare: that is the storage cost, should those "
-                          f"it gives tokens to have emptied their accounts of them by then")
+            raise Invalid(
+                f"it needs {spare} coin to spare: that is the storage cost, should those it gives "
+                "tokens to have emptied their accounts of them by then"
+            )
 
 
 class Pool:
     def __init__(self, params, fee_rate: int):
         self.params = params
-        self.fee_rate = fee_rate    # least fee, in coin units per 1,000 bytes
-        self.items = {}             # (sender, number) -> Waiting
+        self.fee_rate = fee_rate  # least fee, in coin units per 1,000 bytes
+        self.items = {}  # (sender, number) -> Waiting
         self.bytes = 0
-        self.settling = {}          # escrow id -> key of the one payment that settles it
-        self.version = 0            # changes whenever the contents do
-        self._rate = (None, 0)      # the going rate, and what it was reckoned for
-        self._walks = OrderedDict()     # (sender, number) -> the walk up to and with that payment
-        self._walks_for = None      # the balances and height those are for
-        self._market = (None, {}, {})   # what the ends of the queues pay, and for which version
+        self.settling = {}  # escrow id -> key of the one payment that settles it
+        self.version = 0  # changes whenever the contents do
+        self._rate = (None, 0)  # the going rate, and what it was reckoned for
+        self._walks = OrderedDict()  # (sender, number) -> the walk up to and with that payment
+        self._walks_for = None  # the balances and height those are for
+        self._market = (None, {}, {})  # what the ends of the queues pay, and for which version
 
     def __len__(self) -> int:
         return len(self.items)
@@ -193,7 +209,11 @@ class Pool:
         on from. Remembered: walking it afresh for each question let anybody
         with a queue of sixteen hold the node's lock for 20 ms, for nothing."""
         now = (state._tree, height)
-        if self._walks_for is None or self._walks_for[0] is not now[0] or self._walks_for[1] != height:
+        if (
+            self._walks_for is None
+            or self._walks_for[0] is not now[0]
+            or self._walks_for[1] != height
+        ):
             self._walks.clear()
             self._walks_for = now
         start, walk = number, None
@@ -233,13 +253,17 @@ class Pool:
         if tx.fee < least:
             raise Invalid(f"fee too low for this node: {least} is the least for this size")
         if old is not None and tx.fee < old.tx.fee + raise_by(old.tx.fee, least):
-            raise Invalid(f"{TAKEN}; to replace it pay at least "
-                          f"{old.tx.fee + raise_by(old.tx.fee, least)}")
+            raise Invalid(
+                f"{TAKEN}; to replace it pay at least {old.tx.fee + raise_by(old.tx.fee, least)}"
+            )
         settles = tx.kind in SETTLES
         if last_block(tx) < height + MIN_LIFE - 1 and not settles and not known:
             raise Invalid(f"payment expires too soon: it needs at least {MIN_LIFE} blocks")
-        if tx.kind not in AFTER and not known and any(
-                e.kind in HINDERS for e in self.queue(tx.sender, count)[:tx.nonce - count]):
+        if (
+            tx.kind not in AFTER
+            and not known
+            and any(e.kind in HINDERS for e in self.queue(tx.sender, count)[: tx.nonce - count])
+        ):
             raise Invalid(BEHIND)
         rival = self._rival(tx, state, count, least) if settles else []
         if not tx.sig:
@@ -260,12 +284,17 @@ class Pool:
                 pass
             out.append((later.sender, later.nonce))
         if out:
-            enough = old.tx.fee + raise_by(old.tx.fee, least) + sum(self.items[k].tx.fee for k in out)
+            enough = (
+                old.tx.fee + raise_by(old.tx.fee, least) + sum(self.items[k].tx.fee for k in out)
+            )
             if tx.fee < enough:
-                raise Invalid(f"{TAKEN}, with others behind it that could no longer be paid; to "
-                              f"replace it pay at least {enough}")
+                raise Invalid(
+                    f"{TAKEN}, with others behind it that could no longer be paid; to replace it "
+                    f"pay at least {enough}"
+                )
         out += rival
-        lasts = settles or last_block(tx) >= height + DRAIN      # (`known` or not: it would push others out free)
+        # (`known` or not: it would push others out free)
+        lasts = settles or last_block(tx) >= height + DRAIN
         return out + self._make_room(tx, size, old, out, count, lasts)
 
     def _rival(self, tx: Tx, state, count: int, least: int) -> list:
@@ -292,8 +321,13 @@ class Pool:
         judged as a miner would: by the average of a queue, not by the one
         payment at its end."""
         over_count = len(self.items) - len(going) + (old is None) - MAX_COUNT
-        over_bytes = (self.bytes - sum(self.items[k].size for k in going) + size
-                      - (old.size if old else 0) - MAX_BYTES)
+        over_bytes = (
+            self.bytes
+            - sum(self.items[k].size for k in going)
+            + size
+            - (old.size if old else 0)
+            - MAX_BYTES
+        )
         if over_count <= 0 and over_bytes <= 0:
             return []
         if not lasts:
@@ -379,7 +413,7 @@ class Pool:
         self.bytes -= gone.size
         if gone.tx.kind in SETTLES:
             del self.settling[gone.tx.action[1]]
-        for number in range(key[1], key[1] + WINDOW):   # nothing remembered past it holds now
+        for number in range(key[1], key[1] + WINDOW):  # nothing remembered past it holds now
             self._walks.pop((key[0], number), None)
         self.version += 1
 
@@ -409,9 +443,17 @@ class Pool:
             # emptied their entry. (`everything`: after a fork switch even
             # plain ones may have lost the account they pay into.)
             unbroken = queue[-1][0] - queue[0][0] + 1 == len(queue)
-            if (not everything and unbroken and queue[0][0] == account[1] and all(
-                    w.checked == account and w.tx.kind is None
-                    and not (w.tx.expires and height > w.tx.expires) for _, w in queue)):
+            if (
+                not everything
+                and unbroken
+                and queue[0][0] == account[1]
+                and all(
+                    w.checked == account
+                    and w.tx.kind is None
+                    and not (w.tx.expires and height > w.tx.expires)
+                    for _, w in queue
+                )
+            ):
                 continue
             walk, expected, alive = Walk(self.params, state, height), account[1], True
             for number, waiting in queue:
@@ -446,7 +488,7 @@ class Pool:
         for sender, queue in queues.items():
             queue = [w for _, w in sorted(queue, key=lambda item: item[0])]
             start = 0
-            while start < len(queue):           # split it into the runs a miner would take
+            while start < len(queue):  # split it into the runs a miner would take
                 fee = size = 0
                 best = (-1.0, 0, 0)
                 for length, w in enumerate(queue[start:], 1):
@@ -491,7 +533,9 @@ class Pool:
         assert len(self.items) <= MAX_COUNT and self.bytes <= MAX_BYTES
         settle = {w.tx.action[1]: k for k, w in self.items.items() if w.tx.kind in SETTLES}
         assert self.settling == settle, "the index of settlements is wrong"
-        assert len(settle) == sum(w.tx.kind in SETTLES for w in self.items.values()), "two for one escrow"
+        assert len(settle) == sum(
+            w.tx.kind in SETTLES for w in self.items.values()
+        ), "two for one escrow"
         senders = {}
         for (sender, number), waiting in self.items.items():
             assert (waiting.tx.sender, waiting.tx.nonce) == (sender, number)
@@ -502,10 +546,16 @@ class Pool:
             assert sorted(numbers) == list(range(count, count + len(numbers))), "a gap"
             assert len(numbers) <= WINDOW
             walk = Walk(self.params, state, height)
-            for number in sorted(numbers):      # the whole queue can be mined, in order, now
+            for number in sorted(numbers):  # the whole queue can be mined, in order, now
                 walk.step(self.items[(sender, number)].tx)
                 kept = self._walks.get((sender, number))
                 if kept and self._walks_for[0] is state._tree and self._walks_for[1] == height:
                     assert kept.view.root() == walk.view.root(), "a remembered walk is wrong"
-                    assert (kept.touched, kept.charged, kept.made) == (walk.touched, walk.charged, walk.made)
-        assert all(key in self.items for key in self._walks), "a walk is kept for a payment that left"
+                    assert (kept.touched, kept.charged, kept.made) == (
+                        walk.touched,
+                        walk.charged,
+                        walk.made,
+                    )
+        assert all(
+            key in self.items for key in self._walks
+        ), "a walk is kept for a payment that left"

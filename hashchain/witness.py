@@ -36,7 +36,7 @@ class KeptSignatures:
     def __init__(self, path: str, max_txs: int):
         self._sig_len = sig.SUITES[sig.LEAN_SUITE].sig_len
         self._max_txs = max_txs
-        self._where = {}            # block hash -> [(offset, count), ...]
+        self._where = {}  # block hash -> [(offset, count), ...]
         try:
             self._fd = files.open_ordinary(path, os.O_RDWR | os.O_CREAT)
         except files.NotOrdinary:
@@ -55,17 +55,19 @@ class KeptSignatures:
         longest = HEAD + self._max_txs * self._sig_len
         while end + HEAD <= size:
             head = os.pread(self._fd, HEAD, end)
-            count = struct.unpack(">I", head[HASH_LEN:HASH_LEN + 4])[0]
-            if _check(head[:HASH_LEN + 4]) != head[HASH_LEN + 4:] or count > self._max_txs:
+            count = struct.unpack(">I", head[HASH_LEN : HASH_LEN + 4])[0]
+            if _check(head[: HASH_LEN + 4]) != head[HASH_LEN + 4 :] or count > self._max_txs:
                 # Some file systems leave zeros where a crashed write was
                 # going: that is a torn write. Anything else is damage.
                 if size - end > longest or any(os.pread(self._fd, size - end, end)):
-                    raise RuntimeError("the kept-signatures file is damaged, or was written with "
-                                       "other network settings; nothing was deleted")
+                    raise RuntimeError(
+                        "the kept-signatures file is damaged, or was written with other network "
+                        "settings; nothing was deleted"
+                    )
                 break
             after = end + HEAD + count * self._sig_len
             if after > size:
-                break                       # a whole header, a body cut short: one torn record
+                break  # a whole header, a body cut short: one torn record
             self._where.setdefault(head[:HASH_LEN], []).append((end + HEAD, count))
             end = after
         if size > end:
@@ -80,7 +82,7 @@ class KeptSignatures:
         be checked against its block before it is relied on."""
         for offset, count in self._where.get(block_hash, ()):
             raw = os.pread(self._fd, count * self._sig_len, offset)
-            yield [raw[i * self._sig_len:(i + 1) * self._sig_len] for i in range(count)]
+            yield [raw[i * self._sig_len : (i + 1) * self._sig_len] for i in range(count)]
 
     def add(self, block_hash: bytes, signatures: list) -> None:
         begin = os.fstat(self._fd).st_size

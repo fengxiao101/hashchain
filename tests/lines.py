@@ -6,14 +6,21 @@ import threading
 import time
 from collections import Counter
 
-CARRIED = Counter()             # bytes, by what was asked for
+CARRIED = Counter()  # bytes, by what was asked for
 
 
 class Line:
     """From one node to another: a relay with a delay, a width and a temper."""
 
     def __init__(self, to: int, delay: float, width: float, lost: float):
-        self.to, self.delay, self.width, self.lost, self.cut, self.carried = to, delay, width, lost, False, 0
+        self.to, self.delay, self.width, self.lost, self.cut, self.carried = (
+            to,
+            delay,
+            width,
+            lost,
+            False,
+            0,
+        )
         self.rng = random.Random(to)
         self.server = socket.create_server(("127.0.0.1", 0), backlog=64)
         self.url = f"http://127.0.0.1:{self.server.getsockname()[1]}"
@@ -36,9 +43,11 @@ class Line:
         except OSError:
             near.close()
             return
-        asked = []                              # what the request is for: the answer counts for it too
-        ends = [threading.Thread(target=self.pump, args=(*way, left, kind, asked), daemon=True)
-                for way, kind in (((near, far), asked), ((far, near), None))]
+        asked = []  # what the request is for: the answer counts for it too
+        ends = [
+            threading.Thread(target=self.pump, args=(*way, left, kind, asked), daemon=True)
+            for way, kind in (((near, far), asked), ((far, near), None))
+        ]
         for end in ends:
             end.start()
         for end in ends:
@@ -52,7 +61,13 @@ class Line:
             while True:
                 data = source.recv(4096)
                 if first and kind is not None:
-                    kind.append("/".join(data.split(b" ")[1].decode().split("/")[:3 if b"/block/" in data[:40] else 2]))
+                    kind.append(
+                        "/".join(
+                            data.split(b" ")[1]
+                            .decode()
+                            .split("/")[: 3 if b"/block/" in data[:40] else 2]
+                        )
+                    )
                 if first:
                     time.sleep(self.delay)
                     first = False

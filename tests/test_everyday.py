@@ -1,4 +1,5 @@
-"""Stage 49: `start`, `receive`, `pay`, `money`. A newcomer goes through it on a terminal; and what a thief or a slip does to it."""
+"""Stage 49: `start`, `receive`, `pay`, `money`. A newcomer goes through it on a terminal; and what
+a thief or a slip does to it."""
 
 import ast
 import contextlib
@@ -47,9 +48,16 @@ class Terminal:
     def __init__(self, home: str, *argv):
         self.ours, theirs = pty.openpty()
         self.program = subprocess.Popen(
-            [sys.executable, "-W", "ignore", "-m", "hashchain", *BASE, *argv], stdin=theirs, stdout=theirs, stderr=theirs, cwd=ROOT,
-            env=dict(os.environ, HASHCHAIN_HOME=home, TERM="xterm"), start_new_session=True, close_fds=True,
-            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+            [sys.executable, "-W", "ignore", "-m", "hashchain", *BASE, *argv],
+            stdin=theirs,
+            stdout=theirs,
+            stderr=theirs,
+            cwd=ROOT,
+            env=dict(os.environ, HASHCHAIN_HOME=home, TERM="xterm"),
+            start_new_session=True,
+            close_fds=True,
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+        )
         os.close(theirs)
         self.said, self.at = "", 0
 
@@ -64,7 +72,7 @@ class Terminal:
 
     def until(self, text: str, wait: float = 90):
         end = time.monotonic() + wait
-        while text not in self.said[self.at:]:
+        while text not in self.said[self.at :]:
             if time.monotonic() > end or not self._read(0.3):
                 raise AssertionError(f"no {text!r} in: {self.said[self.at:]}")
         self.at = self.said.index(text, self.at) + len(text)
@@ -92,11 +100,16 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.home = os.path.join(tempfile.mkdtemp(), "home")
         self.addCleanup(shutil.rmtree, os.path.dirname(self.home))
-        for patch in (mock.patch.dict(os.environ, HASHCHAIN_HOME=self.home, TERM="xterm"), mock.patch.object(people, "ENDS", 4)):
+        for patch in (
+            mock.patch.dict(os.environ, HASHCHAIN_HOME=self.home, TERM="xterm"),
+            mock.patch.object(people, "ENDS", 4),
+        ):
             patch.start()
             self.addCleanup(patch.stop)
         people._told.clear()
-        self.mine, self.note = os.path.join(self.home, "mine.pem"), os.path.join(self.home, "mine.json")
+        self.mine, self.note = os.path.join(self.home, "mine.pem"), os.path.join(
+            self.home, "mine.json"
+        )
         self.shop = os.urandom(32)
 
     def begun(self, on_paper=True, name="alice"):
@@ -125,9 +138,16 @@ class Case(unittest.TestCase):
             if isinstance(answer, type):
                 raise answer
             return answer
+
         stop = None
-        with patched(cli, "_at_a_screen", lambda: screen), patched(cli, "_ask", ask), mock.patch("builtins.input", ask), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), mock.patch.object(sys, "argv", ["hashchain", *BASE, *argv]):
+        with (
+            patched(cli, "_at_a_screen", lambda: screen),
+            patched(cli, "_ask", ask),
+            mock.patch("builtins.input", ask),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(out),
+            mock.patch.object(sys, "argv", ["hashchain", *BASE, *argv]),
+        ):
             try:
                 cli.main()
             except SystemExit as error:
@@ -141,12 +161,18 @@ class Newcomer(Case):
         """As it is: a terminal, a passphrase, eight lines on paper, a node, a payment."""
         node, url = self.serve(0)
         start = Terminal(self.home, "start", "--trust-node", url)
-        start.until("choose a passphrase").type("short").until("choose a passphrase").type(PHRASE).until("again").type("another").until("did not match")
-        start.until("choose a passphrase").type(PHRASE).until("again").type(PHRASE).until("puts it off: ").type("no").until("puts it off: ").type("show")
+        start.until("choose a passphrase").type("short").until("choose a passphrase").type(
+            PHRASE
+        ).until("again").type("another").until("did not match")
+        start.until("choose a passphrase").type(PHRASE).until("again").type(PHRASE).until(
+            "puts it off: "
+        ).type("no").until("puts it off: ").type("show")
         start.until("Enter. The key then goes")
         lines = re.findall(r"^ +\d+  ([0-9A-Z ]+)\r?$", start.said, flags=re.M)
         self.assertEqual(len(lines), 8)
-        start.type("").until("line 1: ").type(lines[1]).until("not right").until("line 1: ").type(lines[0])
+        start.type("").until("line 1: ").type(lines[1]).until("not right").until("line 1: ").type(
+            lines[0]
+        )
         for number, line in enumerate(lines[1:], 2):
             start.until(f"line {number}: ").type(line.lower())
         self.assertEqual(start.end(), 0, start.said)
@@ -161,14 +187,23 @@ class Newcomer(Case):
         self.assertNotIn("NOT on paper", ordinary)
         self.assertNotIn("still missing", ordinary)
         self.assertEqual(wallet.kept_of_mine(), (addr, 1, True))
-        self.assertEqual([os.stat(p).st_mode & 0o777 for p in (self.home, self.mine, self.note)], [0o700, 0o600, 0o600])
+        self.assertEqual(
+            [os.stat(p).st_mode & 0o777 for p in (self.home, self.mine, self.note)],
+            [0o700, 0o600, 0o600],
+        )
 
         receive = Terminal(self.home, "receive")
         self.assertEqual(receive.end(), 0)
         self.assertIn(show_address(addr), receive.said)
         mine_on(node, addr, count=8)
-        pay = Terminal(self.home, "pay", show_address(self.shop), "20000", "--wait", "0").until("passphrase").type(PHRASE)
-        pay.until("Is it the same? type yes: ").type("yes").until("left   ").until("Send it? type yes: ").type("yes")
+        pay = (
+            Terminal(self.home, "pay", show_address(self.shop), "20000", "--wait", "0")
+            .until("passphrase")
+            .type(PHRASE)
+        )
+        pay.until("Is it the same? type yes: ").type("yes").until("left   ").until(
+            "Send it? type yes: "
+        ).type("yes")
         self.assertEqual(pay.end(), 0, pay.said)
         mine_on(node)
         self.assertEqual(held_by(node, self.shop), 20_000)
@@ -184,46 +219,62 @@ class Newcomer(Case):
         for command in ("receive",):
             self.assertIn("NOT on paper", self.say(command)[0])
         self.assertIn("BAD   the wallet's own key is not on paper", self.say("check")[0])
-        said, good, asked = self.say("start", answers=[PHRASE, "later"])        # it goes on there, with the same key
+        # it goes on there, with the same key
+        said, good, asked = self.say("start", answers=[PHRASE, "later"])
         self.assertIn("NOT on paper", said)
         self.assertNotIn("choose", "".join(asked))
 
     def test_stopped_anywhere(self):
-        """Ctrl-C at each question, one after another: the key is there or it is not, never half, and `start` goes on."""
+        """Ctrl-C at each question, one after another: the key is there or it is not, never half,
+        and `start` goes on."""
         said, good, _ = self.say("start", answers=[KeyboardInterrupt])
         self.assertIn("No key was made", said)
         self.assertFalse(os.path.exists(self.mine))
         whole = None
-        for before in ([PHRASE, PHRASE], [PHRASE], [PHRASE, "no", "show"], [PHRASE, "show", ""], [PHRASE, "show", "", "show", ""]):
+        for before in (
+            [PHRASE, PHRASE],
+            [PHRASE],
+            [PHRASE, "no", "show"],
+            [PHRASE, "show", ""],
+            [PHRASE, "show", "", "show", ""],
+        ):
             said, good, _ = self.say("start", answers=[*before, KeyboardInterrupt])
             self.assertFalse(good)
             self.assertIn("The key is made, and stays", said)
-            self.assertEqual(said.count("\x1b[?1049h"), said.count("\x1b[?1049l"))      # (the key does not stay on the screen)
+            # (the key does not stay on the screen)
+            self.assertEqual(said.count("\x1b[?1049h"), said.count("\x1b[?1049l"))
             with open(self.mine, "rb") as f:
                 now = f.read()
             self.assertIn(whole, (None, now))
             whole = now
             self.assertFalse(wallet.kept_of_mine()[2])
-        self.assertIn("interrupted", self.say("start", answers=[PHRASE])[0])        # Ctrl-D (a reviewer's: Python's own words came)
-        os.unlink(self.note)                                        # (killed between the two files)
+        # Ctrl-D (a reviewer's: Python's own words came)
+        self.assertIn("interrupted", self.say("start", answers=[PHRASE])[0])
+        os.unlink(self.note)  # (killed between the two files)
         self.assertIn("say 'start' again", self.say("receive")[0])
         self.assertIn("NOT on paper", self.say("start", answers=[PHRASE, "later"])[0])
 
     def test_the_paper_of_another_key(self):
-        """All its lines are good, and it brings back something else: that is found when it costs nothing."""
+        """All its lines are good, and it brings back something else: that is found when it costs
+        nothing."""
         from hashchain import paper
+
         lines = {name: paper.lines_of(*sig.raw_key(key(name).file)) for name in ("alice", "bob")}
         self.begun(on_paper=False)
         said, good, _ = self.say("start", answers=["show", "", *lines["bob"], "later"])
         self.assertIn("not all are of THIS key", said)
         self.assertFalse(wallet.kept_of_mine()[2])
-        said, good, _ = self.say("start", answers=["show", "", lines["alice"][0], *lines["bob"][1:], "show", "", *lines["alice"]])
-        self.assertIn("not all are of THIS key", said)              # (and lines of two)
+        said, good, _ = self.say(
+            "start",
+            answers=["show", "", lines["alice"][0], *lines["bob"][1:], "show", "", *lines["alice"]],
+        )
+        self.assertIn("not all are of THIS key", said)  # (and lines of two)
         self.assertTrue(good, said)
         self.assertTrue(wallet.kept_of_mine()[2])
 
     def test_a_new_machine(self):
         from hashchain import paper
+
         lines = paper.lines_of(*sig.raw_key(key("alice").file))
         said, good, _ = self.say("start", "--from-paper", answers=[*lines, PHRASE, PHRASE])
         self.assertTrue(good, said)
@@ -231,18 +282,21 @@ class Newcomer(Case):
         self.assertEqual(address(*sig.public_key(self.mine, PHRASE)), key("alice").addr)
         with open(self.mine, "rb") as f:
             before = f.read()
-        said, good, _ = self.say("start", "--from-paper")           # a key that is there is never written over
+        # a key that is there is never written over
+        said, good, _ = self.say("start", "--from-paper")
         self.assertFalse(good)
         self.assertIn("is left as it is", said)
         with open(self.mine, "rb") as f:
             self.assertEqual(f.read(), before)
         os.unlink(self.mine)
         for command, answers in (("start", ()), ("receive", ()), ("money", ()), ("pay", ())):
-            said, good, _ = self.say(command, *(["@bob", "5"] if command == "pay" else []), answers=answers)
+            said, good, _ = self.say(
+                command, *(["@bob", "5"] if command == "pay" else []), answers=answers
+            )
             self.assertFalse(good)
             self.assertIn("is gone", said)
             self.assertIn("--from-paper", said)
-        self.assertFalse(os.path.exists(self.mine))                 # above all `start` made no new one
+        self.assertFalse(os.path.exists(self.mine))  # above all `start` made no new one
 
     def test_both_files_in_trouble(self):
         """Reviewers': the advice led to another key, or nowhere."""
@@ -255,7 +309,8 @@ class Newcomer(Case):
         with open(key("bob").file, "rb") as f:
             whole = f.read()
         locked = b"-----BEGIN ENCRYPTED PRIVATE KEY-----\n" + whole[30:200]
-        for left in (b"", b"-----BEGIN PRIVATE KEY-----\nMIG", locked):     # the machine stopped while it was written
+        # the machine stopped while it was written
+        for left in (b"", b"-----BEGIN PRIVATE KEY-----\nMIG", locked):
             with open(self.mine, "wb") as f:
                 f.write(left)
             said, good, _ = self.say("start", answers=[PHRASE] if left is locked else [])
@@ -265,14 +320,17 @@ class Newcomer(Case):
             self.assertIn("has a key already", self.say("start", "--from-paper")[0])
 
     def test_a_used_key_that_will_not_open(self):
-        """A reviewer's: one fault damaged both files. Word for word the advice led to another key, "nobody has paid to it", and the old one,
-        with coin and on paper, was not named again."""
+        """A reviewer's: one fault damaged both files. Word for word the advice led to another key,
+        "nobody has paid to it", and the old one, with coin and on paper, was not named again."""
         from hashchain import paper
+
         node, url = self.serve()
         self.begun()
         lines = paper.lines_of(*sig.raw_key(self.mine, PHRASE))
         people.add("bob", key("bob").addr, False)
-        self.assertTrue(self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])[1])
+        self.assertTrue(
+            self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])[1]
+        )
         with open(self.mine, "wb") as f:
             f.write(bytes(500))
         self.assertIn("--from-paper", self.say("pay", "bob", "20000")[0])
@@ -291,16 +349,25 @@ class Newcomer(Case):
         said, good, _ = self.say("start", "--from-paper", answers=[*lines, PHRASE, PHRASE])
         self.assertTrue(good, said)
         self.assertIn(show_address(key("alice").addr), said)
-        self.assertLess(said.index("\x1b[?1049h"), said.index("\x1b[?1049l"))      # (typed on the second screen, and gone from it)
+        # (typed on the second screen, and gone from it)
+        self.assertLess(said.index("\x1b[?1049h"), said.index("\x1b[?1049l"))
         self.assertNotIn("still on this screen", said)
 
     def test_a_machine_without_the_means(self):
-        """A reviewer's: OpenSSL was gone after an upgrade, and a whole key was called damaged, to be moved away, and another to be made."""
+        """A reviewer's: OpenSSL was gone after an upgrade, and a whole key was called damaged, to
+        be moved away, and another to be made."""
         node, url = self.serve()
         self.begun()
         people.add("bob", key("bob").addr, False)
-        with mock.patch.object(sig, "_openssl_path", None), mock.patch.dict(os.environ, HASHCHAIN_OPENSSL="/usr/bin/false"):
-            for command in (("start",), ("start", "--from-paper"), ("pay", "bob", "20000", "--wait", "0", "--trust-node", url)):
+        with (
+            mock.patch.object(sig, "_openssl_path", None),
+            mock.patch.dict(os.environ, HASHCHAIN_OPENSSL="/usr/bin/false"),
+        ):
+            for command in (
+                ("start",),
+                ("start", "--from-paper"),
+                ("pay", "bob", "20000", "--wait", "0", "--trust-node", url),
+            ):
                 said, good, _ = self.say(*command)
                 self.assertFalse(good)
                 self.assertIn("HASHCHAIN_OPENSSL names", said)
@@ -308,14 +375,17 @@ class Newcomer(Case):
                 self.assertNotIn("move ", said)
 
     def test_what_a_sheet_needs(self):
-        """The key is tried before anybody copies it; and the keyboard is as before once it is gone from the screen."""
+        """The key is tried before anybody copies it; and the keyboard is as before once it is gone
+        from the screen."""
         self.begun(on_paper=False)
         with mock.patch.object(sig, "try_key", side_effect=sig.SignatureError("it does not sign")):
             said, good, _ = self.say("start", answers=[])
         self.assertIn("it does not sign", said)
         self.assertNotIn("\x1b[?1049h", said)
-        def mine(*_):                                       # (a mark: what an earlier test left behind proves nothing)
+
+        def mine(*_):  # (a mark: what an earlier test left behind proves nothing)
             raise KeyboardInterrupt
+
         ways = signal.SIGINT, signal.SIGTSTP, signal.SIGQUIT, signal.SIGTERM
         for one in ways:
             self.addCleanup(signal.signal, one, signal.signal(one, mine))
@@ -333,26 +403,37 @@ class Newcomer(Case):
 
 class Thieves(Case):
     def test_the_address_that_is_shown_was_changed(self):
-        """A program that can write there, or a stick: `receive` shows the thief's. The key says otherwise as soon as it is opened."""
+        """A program that can write there, or a stick: `receive` shows the thief's. The key says
+        otherwise as soon as it is opened."""
         node, url = self.serve()
         self.begun()
         with open(self.note, "w") as f:
             json.dump({"address": self.shop.hex(), "suite": 1, "on_paper": True}, f)
-        for words in (("pay", show_address(key("bob").addr), "20000", "--trust-node", url), ("start",)):
+        for words in (
+            ("pay", show_address(key("bob").addr), "20000", "--trust-node", url),
+            ("start",),
+        ):
             said, good, asked = self.say(*words)
             self.assertFalse(good, said)
             self.assertIn("is NOT that of your key", said)
             self.assertIn("tell them", said)
             self.assertEqual(asked, [])
         self.assertEqual(len(node.pool), 0)
-        os.unlink(self.note)                                        # as it says
+        os.unlink(self.note)  # as it says
         self.assertTrue(self.say("start", answers=["later"])[1])
         self.assertIn(show_address(key("alice").addr), self.say("receive")[0])
 
     def test_a_note_that_is_no_note(self):
         self.begun()
-        for text in ("", "[]", "{}", "[" * 9000, '{"address": "00", "suite": 1, "on_paper": true}', '{"address": "%s", "suite": true, "on_paper": 1}' % ("00" * 32),
-                     '{"address": "%s", "suite": 1, "on_paper": "no"}' % ("00" * 32)):
+        for text in (
+            "",
+            "[]",
+            "{}",
+            "[" * 9000,
+            '{"address": "00", "suite": 1, "on_paper": true}',
+            '{"address": "%s", "suite": true, "on_paper": 1}' % ("00" * 32),
+            '{"address": "%s", "suite": 1, "on_paper": "no"}' % ("00" * 32),
+        ):
             with open(self.note, "w") as f:
                 f.write(text)
             for words in (("receive",), ("money",), ("pay", "bob", "5"), ("start",)):
@@ -364,7 +445,16 @@ class Thieves(Case):
         node, url = self.serve()
         self.begun()
         false = lookalike(self.shop, 2, 2)
-        said, good, _ = self.say("pay", show_address(self.shop), "20000", "--wait", "0", "--trust-node", url, answers=["yes", "yes"])
+        said, good, _ = self.say(
+            "pay",
+            show_address(self.shop),
+            "20000",
+            "--wait",
+            "0",
+            "--trust-node",
+            url,
+            answers=["yes", "yes"],
+        )
         self.assertTrue(good, said)
         mine_on(node, key("alice").addr)
         said, good, asked = self.say("pay", show_address(false), "20000", "--wait", "0")
@@ -373,7 +463,8 @@ class Thieves(Case):
         self.assertEqual((asked, len(node.pool)), ([], 0))
 
     def test_a_name_that_changes_under_it(self):
-        """A reviewer's: another window gave the name to somebody else while the passphrase was asked for. The first was shown, the second paid."""
+        """A reviewer's: another window gave the name to somebody else while the passphrase was
+        asked for. The first was shown, the second paid."""
         node, url = self.serve()
         self.begun()
         people.add("bob", self.shop, False)
@@ -383,20 +474,26 @@ class Thieves(Case):
             people.forget("bob")
             people.add("bob", key("carol").addr, True)
             return real(*args, **how)
+
         with patched(cli, "Sender", side_effect=meanwhile):
-            said, good, _ = self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])
+            said, good, _ = self.say(
+                "pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"]
+            )
         self.assertTrue(good, said)
         self.assertIn(f"to     {show_address(self.shop)}", said)
         mine_on(node)
         self.assertEqual((held_by(node, self.shop), held_by(node, key("carol").addr)), (20_000, 0))
 
     def test_what_was_paid_is_not_forgotten_by_a_wrong_address(self):
-        """A reviewer's: `money` looked with the changed address and wrote the record back without what the key had paid. Told to delete the note
-        and say 'start', the user did, and the same payment went twice."""
+        """A reviewer's: `money` looked with the changed address and wrote the record back without
+        what the key had paid. Told to delete the note and say 'start', the user did, and the same
+        payment went twice."""
         node, url = self.serve()
         self.begun()
         people.add("bob", self.shop, False)
-        self.assertTrue(self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])[1])
+        self.assertTrue(
+            self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])[1]
+        )
         mine_on(node)
         with open(self.note) as f:
             good_note = f.read()
@@ -412,8 +509,13 @@ class Thieves(Case):
         self.assertEqual(len(node.pool), 0)
         # Nor by another key that takes its place here.
         from hashchain import paper
+
         os.rename(self.mine, self.mine + ".old")
-        said, good, _ = self.say("start", "--from-paper", answers=[*paper.lines_of(*sig.raw_key(key("carol").file)), PHRASE, PHRASE])
+        said, good, _ = self.say(
+            "start",
+            "--from-paper",
+            answers=[*paper.lines_of(*sig.raw_key(key("carol").file)), PHRASE, PHRASE],
+        )
         self.assertIn(f"had another key before, {show_address(key('alice').addr)}", said)
         self.say("money")
         os.replace(self.mine + ".old", self.mine)
@@ -434,14 +536,23 @@ class Thieves(Case):
         """A reviewer's: Ctrl-Z, or an end from another window, left it standing there."""
         self.begun(on_paper=False)
         for way in ("\x1a", "\x1c", signal.SIGTERM):
-            window = Terminal(self.home, "start").until("puts it off: ").type("no").until("puts it off: ").type("show").until("Enter. The key then goes")
-            self.assertEqual(window.said.count("\x1b[?1049h"), 1)     # (and "no" did not show it)
+            window = (
+                Terminal(self.home, "start")
+                .until("puts it off: ")
+                .type("no")
+                .until("puts it off: ")
+                .type("show")
+                .until("Enter. The key then goes")
+            )
+            self.assertEqual(window.said.count("\x1b[?1049h"), 1)  # (and "no" did not show it)
             if isinstance(way, str):
                 os.write(window.ours, way.encode())
             else:
                 window.program.send_signal(way)
             self.assertEqual(window.end(), 1)
-            self.assertTrue(window.said.rstrip().endswith("Say 'start' again to go on"), window.said[-200:])
+            self.assertTrue(
+                window.said.rstrip().endswith("Say 'start' again to go on"), window.said[-200:]
+            )
             self.assertIn("\x1b[2J\x1b[H\x1b[?1049l", window.said)
         with mock.patch.dict(os.environ, TERM="dumb"):
             said, good, _ = self.say("start")
@@ -450,8 +561,11 @@ class Thieves(Case):
         for inside in ({"STY": "1.a"}, {"TERM": "screen.xterm-256color", "TMUX": ""}):
             with mock.patch.dict(os.environ, inside):
                 self.assertIn("runs in 'screen'", self.say("start")[0])
-                self.assertIn("runs in 'screen'", self.say("start", "--trust-node", "http://127.0.0.1:9")[0])
-                wallet.keep_mine(key("alice").addr, key("alice").suite, True)       # nothing to show, so nothing to refuse (a reviewer's)
+                self.assertIn(
+                    "runs in 'screen'", self.say("start", "--trust-node", "http://127.0.0.1:9")[0]
+                )
+                # nothing to show, so nothing to refuse (a reviewer's)
+                wallet.keep_mine(key("alice").addr, key("alice").suite, True)
                 self.assertTrue(self.say("start")[1])
                 wallet.keep_mine(key("alice").addr, key("alice").suite, False)
 
@@ -459,15 +573,27 @@ class Thieves(Case):
         node, url = self.serve()
         self.begun()
         to = show_address(self.shop)
-        for answers in ([], ["no"], [""], ["y"], ["yes"], ["yes", "no"], ["yes", "YES"], ["yes", ""]):
+        for answers in (
+            [],
+            ["no"],
+            [""],
+            ["y"],
+            ["yes"],
+            ["yes", "no"],
+            ["yes", "YES"],
+            ["yes", ""],
+        ):
             said, good, _ = self.say("pay", to, "20000", "--trust-node", url, answers=answers)
             self.assertFalse(good, said)
             self.assertIn("Nothing was sent", said)
-        self.assertIn("interrupted", self.say("pay", to, "20000", answers=["yes", KeyboardInterrupt])[0])
+        self.assertIn(
+            "interrupted", self.say("pay", to, "20000", answers=["yes", KeyboardInterrupt])[0]
+        )
         self.assertEqual(len(node.pool), 0)
 
     def test_only_on_a_chain_that_somebody_vouches_for(self):
-        """The long commands' rule, which the short ones must not have lost: `money` shows no number either."""
+        """The long commands' rule, which the short ones must not have lost: `money` shows no number
+        either."""
         _, url = self.serve()
         self.begun()
         said, good, _ = self.say("money", "--node", url)
@@ -482,7 +608,8 @@ class Thieves(Case):
             self.assertEqual(asked, [])
 
     def test_nor_with_rules_that_this_wallet_does_not_know(self):
-        """The network went on by later rules: whoever pays on what is shown here pays on a chain that nobody follows."""
+        """The network went on by later rules: whoever pays on what is shown here pays on a chain
+        that nobody follows."""
         _, url = self.serve()
         self.begun()
         real = wallet.need_vouched
@@ -490,8 +617,11 @@ class Thieves(Case):
         def outdated(client, *more, **how):
             client.told_newer = 9
             return real(client, *more, **how)
+
         with patched(wallet, "need_vouched", outdated):
-            said, good, asked = self.say("pay", show_address(self.shop), "20000", "--trust-node", url)
+            said, good, asked = self.say(
+                "pay", show_address(self.shop), "20000", "--trust-node", url
+            )
         self.assertFalse(good)
         self.assertIn("Nothing was sent", said)
         self.assertEqual(asked, [])
@@ -512,7 +642,10 @@ class Sums(Case):
         said, good, _ = self.say("name-add", "bob", show_address(self.shop))
         for whom, amount in (("bob", "20000"), ("@Bob", "all")):
             before, held = held_by(node, key("alice").addr), held_by(node, self.shop)
-            said, good, asked = self.say("pay", whom, amount, "--wait", "0", "--trust-node", url, answers=["yes"])      # (named: one question)
+            # (named: one question)
+            said, good, asked = self.say(
+                "pay", whom, amount, "--wait", "0", "--trust-node", url, answers=["yes"]
+            )
             self.assertTrue(good, said)
             self.assertIn("(@bob)", said)
             left, has = map(int, re.search(r"left   (\d+) of the (\d+) coin", said).groups())
@@ -522,7 +655,9 @@ class Sums(Case):
             self.assertEqual([tx.fee for tx in node.pool.payments()], [fee])
             mine_on(node, key("bob").addr)
             self.assertEqual(held_by(node, key("alice").addr), left, said)
-            self.assertEqual(held_by(node, self.shop) - held, int(re.search(r"pay    (\d+) coin", said)[1]))
+            self.assertEqual(
+                held_by(node, self.shop) - held, int(re.search(r"pay    (\d+) coin", said)[1])
+            )
         self.assertEqual(left, 0)
 
     def test_it_waits_and_says_what_is_missing(self):
@@ -536,7 +671,8 @@ class Sums(Case):
         self.assertEqual(waits.call_args[0][0].wait, 300)
         self.assertIn("NOT on paper", said)
         said = self.say("money")[0]
-        for word in ("bump", "cancel"):                     # (as it stands there, and with another network in use by then: a reviewer's)
+        # (as it stands there, and with another network in use by then: a reviewer's)
+        for word in ("bump", "cancel"):
             hint = shlex.split(re.search(rf"^  (.* {word} .*)$", said, flags=re.M)[1])
             self.assertEqual(hint, ["--network", BASE[1], *hint[2:-3], word, self.mine, "0"])
             self.assertEqual(hint[hint.index("--bits") + 1], BASE[BASE.index("--bits") + 1])
@@ -554,6 +690,7 @@ class Sums(Case):
         def as_much_came_as_went(nodes, client, addr, deep=0):
             held, count = real(nodes, client, addr, deep)
             return held, count + (not deep)
+
         with mock.patch.object(wallet.Nodes, "account", as_much_came_as_went):
             self.assertIn("blocks ago it was", self.say("money")[0])
 
@@ -561,7 +698,9 @@ class Sums(Case):
             if deep:
                 raise wallet.Stop("no node gave a proof")
             return real(nodes, client, addr, deep)
-        with mock.patch.object(wallet.Nodes, "account", not_that_far_back):    # (as if nothing had become final for 256 blocks)
+
+        # (as if nothing had become final for 256 blocks)
+        with mock.patch.object(wallet.Nodes, "account", not_that_far_back):
             said, good, _ = self.say("money")
         self.assertTrue(good, said)
         self.assertIn("could not be checked", said)
@@ -571,7 +710,9 @@ class Sums(Case):
         self.begun()
         said, _, _ = self.say("receive")
         found = re.findall(r"^  ([0-9a-f ]{72,})$", said, flags=re.M)
-        self.assertEqual([one.replace(" ", "") for one in found], [show_address(key("alice").addr)] * 2)
+        self.assertEqual(
+            [one.replace(" ", "") for one in found], [show_address(key("alice").addr)] * 2
+        )
         said, _, _ = self.say("start")
         self.assertIn("still missing: a node", said)
 
@@ -579,7 +720,9 @@ class Sums(Case):
         node, url = self.serve()
         self.begun()
         self.say("name-add", "bob", show_address(self.shop))
-        self.assertTrue(self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])[1])
+        self.assertTrue(
+            self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])[1]
+        )
         said, good, _ = self.say("pay", "bob", "30000", "--wait", "0", answers=["yes"])
         self.assertTrue(good, said)
         self.assertIn("1 earlier payment(s) on their way are counted", said)
@@ -597,29 +740,44 @@ class Sums(Case):
         self.begun()
         self.say("name-add", "bob", show_address(self.shop))
         for _ in range(2):
-            said, good, _ = self.say("pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"])
+            said, good, _ = self.say(
+                "pay", "bob", "20000", "--wait", "0", "--trust-node", url, answers=["yes"]
+            )
         self.assertIn("STOPPED: this exact payment is already on record", said)
         mine_on(node)
         self.assertEqual((held_by(node, self.shop), len(node.pool)), (20_000, 0))
 
     def test_nobody_of_that_name(self):
         self.begun()
-        for whom in ("bob", "@bob", show_address(self.shop)[:20], show_address(self.shop)[:-1], show_address(self.shop)[:-1] + "x", "\x1b[2J", ""):
+        for whom in (
+            "bob",
+            "@bob",
+            show_address(self.shop)[:20],
+            show_address(self.shop)[:-1],
+            show_address(self.shop)[:-1] + "x",
+            "\x1b[2J",
+            "",
+        ):
             said, good, asked = self.say("pay", whom, "5")
             self.assertFalse(good, said)
-            self.assertEqual(asked, [])                             # not even the passphrase
+            self.assertEqual(asked, [])  # not even the passphrase
             self.assertNotIn("\x1b[2J", said)
 
 
 class NamesOfCommands(unittest.TestCase):
     def test_a_command_that_is_named_in_a_check_is_there(self):
-        """What is shared asks for the running command by its name. A slip there, or a new name, would switch a check off without a word."""
+        """What is shared asks for the running command by its name. A slip there, or a new name,
+        would switch a check off without a word."""
         named, there = set(), set()
         for path in glob.glob(os.path.join(ROOT, "hashchain", "commands", "*.py")):
             with open(path) as f:
                 tree = ast.parse(f.read())
             for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("cmd_"):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and node.value.startswith("cmd_")
+                ):
                     named.add(node.value)
                 elif isinstance(node, ast.FunctionDef) and node.name.startswith("cmd_"):
                     there.add(node.name)
@@ -630,7 +788,11 @@ class NamesOfCommands(unittest.TestCase):
         for path in glob.glob(os.path.join(ROOT, "hashchain", "commands", "*.py")):
             with open(path) as f:
                 for node in ast.parse(f.read()).body:
-                    if isinstance(node, ast.FunctionDef) and node.name.startswith("cmd_") and "id='_pairs'" in ast.dump(node):
+                    if (
+                        isinstance(node, ast.FunctionDef)
+                        and node.name.startswith("cmd_")
+                        and "id='_pairs'" in ast.dump(node)
+                    ):
                         pays.add(node.name)
         self.assertLessEqual({"cmd_send", "cmd_pay", "cmd_multisig_draft"}, pays)
         self.assertLessEqual(pays, set(cli.PAY_WHOM))

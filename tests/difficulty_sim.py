@@ -14,8 +14,16 @@ SimHeader = namedtuple("SimHeader", "height target timestamp prev")
 Result = namedtuple("Result", "blocks times targets attacker_blocks")
 
 
-def simulate(params, seconds, hashrate, max_future, attacker_share=0.0, attacker_lead=None,
-             seed=0, start=1_000_000):
+def simulate(
+    params,
+    seconds,
+    hashrate,
+    max_future,
+    attacker_share=0.0,
+    attacker_lead=None,
+    seed=0,
+    start=1_000_000,
+):
     """Mine for `seconds` of real time.
 
     `hashrate(elapsed)` gives hashes per second. Honest miners stamp a block
@@ -39,7 +47,7 @@ def simulate(params, seconds, hashrate, max_future, attacker_share=0.0, attacker
         else:
             stamp = max(int(now), tip.timestamp + 1)
         if stamp <= tip.timestamp or stamp > int(now) + max_future:
-            continue                                  # no valid stamp exists yet; block is lost
+            continue  # no valid stamp exists yet; block is lost
         tip = SimHeader(tip.height + 1, target, stamp, tip.height)
         headers[tip.height] = tip
         times.append(now - start)

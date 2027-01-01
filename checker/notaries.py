@@ -18,8 +18,8 @@ from .openssl_verify import OpenSSL
 from .rules import KEY_BYTES, SIGNATURE_BYTES, Bad, H, Reader, address, u8, u64
 
 MOST_NOTARIES = 16
-STEP = 5                    # only heights that this divides are voted on
-HEIGHTS_END = 2 ** 63       # a target is below this
+STEP = 5  # only heights that this divides are voted on
+HEIGHTS_END = 2**63  # a target is below this
 
 Link = namedtuple("Link", "source_height source_hash target_height target_hash")
 Vote = namedtuple("Vote", "suite public_key circle rules link signature")
@@ -31,6 +31,7 @@ Outcome = namedtuple("Outcome", "agreed final contradicting counted agreed_tie f
 
 
 # ------------------------------------------------------------------ the notaries
+
 
 def enough(notaries, needed=None):
     """The number M gone by; ValueError if the text does not allow these notaries or this M."""
@@ -55,9 +56,9 @@ def circle_of(notaries, m):
 
 # --------------------------------------------------------------------- one vote
 
+
 def link_bytes(link):
-    return (u64(link.source_height) + link.source_hash
-            + u64(link.target_height) + link.target_hash)
+    return u64(link.source_height) + link.source_hash + u64(link.target_height) + link.target_hash
 
 
 def signed_message(chain_id, circle, rules, link):
@@ -73,7 +74,7 @@ def read_vote(raw):
     if r.u8() != 1:
         raise Bad("vote: first byte is not 1")
     suite = r.u8()
-    if suite not in KEY_BYTES:                                  # 1, 2 or 3
+    if suite not in KEY_BYTES:  # 1, 2 or 3
         raise Bad("vote: the suite is not 1, 2 or 3")
     public_key = r.take(KEY_BYTES[suite])
     circle = r.take(32)
@@ -85,12 +86,16 @@ def read_vote(raw):
 
 
 def heights_good(link):
-    return (link.source_height % STEP == 0 and link.target_height % STEP == 0
-            and link.source_height < link.target_height
-            and link.target_height < HEIGHTS_END)
+    return (
+        link.source_height % STEP == 0
+        and link.target_height % STEP == 0
+        and link.source_height < link.target_height
+        and link.target_height < HEIGHTS_END
+    )
 
 
 # --------------------------------------------------------------- all votes together
+
 
 def contradict(a, b):
     """Whether two links, voted for by one notary, contradict each other."""
@@ -100,7 +105,8 @@ def contradict(a, b):
     return a != b and (
         a.target_height == b.target_height
         or (a.source_height < b.source_height and a.target_height > b.target_height)
-        or (b.source_height < a.source_height and b.target_height > a.target_height))
+        or (b.source_height < a.source_height and b.target_height > a.target_height)
+    )
 
 
 def highest(blocks):
@@ -126,7 +132,7 @@ def outcome(chain_id, notaries, needed, votes, verify, rules=3):
 
     # Which votes count, as pairs (notary, link): the same notary and link is there once.
     count = set()
-    for raw in set(votes):                                      # so no vote is verified twice
+    for raw in set(votes):  # so no vote is verified twice
         try:
             vote = read_vote(raw)
         except Bad:
@@ -139,22 +145,30 @@ def outcome(chain_id, notaries, needed, votes, verify, rules=3):
         # The same notary and link can come with several signatures: one good one is enough.
         if (notary, vote.link) in count:
             continue
-        if verify(vote.suite, vote.public_key, signed_message(chain_id, circle, vote.rules, vote.link),
-                  vote.signature):
+        if verify(
+            vote.suite,
+            vote.public_key,
+            signed_message(chain_id, circle, vote.rules, vote.link),
+            vote.signature,
+        ):
             count.add((notary, vote.link))
 
     # The links that enough notaries voted for.
     # TEXT: "by M different notaries" is taken as by M or more.
-    voters = Counter(link for _, link in count)                 # a notary is there once per link
+    voters = Counter(link for _, link in count)  # a notary is there once per link
     strong = {link for link in voters if voters[link] >= m}
 
     agreed_blocks = {(k.target_height, k.target_hash) for k in strong}
     # TEXT: it is not said that a final block must itself be agreed: it is not asked here.
-    final_blocks = {(k.source_height, k.source_hash) for k in strong
-                    if k.source_height > 0 and k.target_height == k.source_height + STEP}
+    final_blocks = {
+        (k.source_height, k.source_hash)
+        for k in strong
+        if k.source_height > 0 and k.target_height == k.source_height + STEP
+    }
 
-    contradicting = {notary for notary, a in count for other, b in count
-                     if notary == other and contradict(a, b)}
+    contradicting = {
+        notary for notary, a in count for other, b in count if notary == other and contradict(a, b)
+    }
 
     agreed, agreed_tie = highest(agreed_blocks)
     final, final_tie = highest(final_blocks)
@@ -162,6 +176,7 @@ def outcome(chain_id, notaries, needed, votes, verify, rules=3):
 
 
 # ------------------------------------------------------------------ the command
+
 
 def from_hex(text):
     # Strict, since bytes.fromhex would also take spaces between the bytes.
@@ -198,8 +213,9 @@ def read_statements(path):
 
 def show(name, block, tie):
     if tie:
-        print("%-13s nothing is said: %d different blocks at height %d"
-              % (name, len(tie), tie[0][0]))
+        print(
+            "%-13s nothing is said: %d different blocks at height %d" % (name, len(tie), tie[0][0])
+        )
         for _, block_hash in tie:
             print("%-13s   %s" % ("", block_hash.hex()))
     elif block is None:

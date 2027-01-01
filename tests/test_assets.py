@@ -1,5 +1,5 @@
 """Stage 5: tokens and hash-time-locked escrow. Each test plays an attacker
-against one rule in docs/stage5-plan.md and must lose."""
+against one rule in docs/history/stage5-plan.md and must lose."""
 
 import hashlib
 import random
@@ -7,9 +7,26 @@ import unittest
 from dataclasses import replace
 
 from hashchain import light as light_module
-from hashchain.chain import (CLAIM, ISSUE, LOCK, REFUND, TRANSFER, ZERO_HASH, Chain, Invalid,
-                             Params, Tx, apply_tx, entry_proof, escrow_key, mine, state_root,
-                             token_balance_key, token_key, verify_entry_proof)
+from hashchain.chain import (
+    CLAIM,
+    ISSUE,
+    LOCK,
+    REFUND,
+    TRANSFER,
+    ZERO_HASH,
+    Chain,
+    Invalid,
+    Params,
+    Tx,
+    apply_tx,
+    entry_proof,
+    escrow_key,
+    mine,
+    state_root,
+    token_balance_key,
+    token_key,
+    verify_entry_proof,
+)
 from hashchain.encoding import DecodeError, H, U64_MAX
 from hashchain.light import LightClient
 from hashchain.node import Node, http_json
@@ -17,23 +34,29 @@ from tests.helpers import PARAMS, Clock, extend, forge, key, new_chain
 
 MINER = bytes([7]) * 32
 THIRD = bytes([9]) * 32
-SECRET = b"open sesame".ljust(32, b".")      # a secret is exactly 32 bytes
+SECRET = b"open sesame".ljust(32, b".")  # a secret is exactly 32 bytes
 LOCKHASH = hashlib.sha256(SECRET).digest()
 
 
 def serve(chain):
-    return lambda height: [chain.blocks[h].header.encode() for h in chain.main[height:height + 500]]
+    return lambda height: [
+        chain.blocks[h].header.encode() for h in chain.main[height : height + 500]
+    ]
 
 
 def tokens_held(state, token):
     """All of a token that exists: in balances and in escrows."""
     held = sum(v for k, v in state.items() if len(k) == 65 and k[1:33] == token)
-    return held + sum(v[1] for k, v in state.items() if len(k) == 33 and k[0] == 3 and v[0] == token)
+    return held + sum(
+        v[1] for k, v in state.items() if len(k) == 33 and k[0] == 3 and v[0] == token
+    )
 
 
 def coin_held(state):
     held = sum(v[0] for k, v in state.items() if len(k) == 32)
-    return held + sum(v[1] for k, v in state.items() if len(k) == 33 and k[0] == 3 and v[0] == ZERO_HASH)
+    return held + sum(
+        v[1] for k, v in state.items() if len(k) == 33 and k[0] == 3 and v[0] == ZERO_HASH
+    )
 
 
 class RuleTests(unittest.TestCase):
@@ -58,14 +81,16 @@ class RuleTests(unittest.TestCase):
         before = dict(self.state)
         with self.assertRaisesRegex(Invalid, reason):
             self.do(who, action, outputs, height, fee)
-        self.assertEqual(self.state, before)             # a refused action changes nothing
+        self.assertEqual(self.state, before)  # a refused action changes nothing
 
     def issue(self, who=None, supply=1000, name=b"GOLD"):
         return H(b"token", self.do(who or self.a, (ISSUE, name, supply)).txid)
 
     def lock(self, who, asset, amount, recipient, deadline, height=10):
-        return H(b"escrow", self.do(who, (LOCK, asset, amount, recipient, LOCKHASH, deadline),
-                                    height=height).txid)
+        return H(
+            b"escrow",
+            self.do(who, (LOCK, asset, amount, recipient, LOCKHASH, deadline), height=height).txid,
+        )
 
     # ---- tokens ----
 
@@ -73,8 +98,8 @@ class RuleTests(unittest.TestCase):
         token = self.issue()
         self.assertEqual(self.state[token_key(token)], (self.a.addr, 1000, b"GOLD"))
         self.assertEqual(self.state[token_balance_key(token, self.a.addr)], 1000)
-        self.assertEqual(self.state[self.a.addr], (9_999, 1))        # only the fee, in coin
-        again = self.issue()                                          # same name, another token
+        self.assertEqual(self.state[self.a.addr], (9_999, 1))  # only the fee, in coin
+        again = self.issue()  # same name, another token
         self.assertNotEqual(again, token)
         self.assertEqual(tokens_held(self.state, token), 1000)
 
@@ -90,25 +115,31 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(self.state[token_balance_key(token, self.b.addr)], 350)
         self.assertEqual(self.state[token_balance_key(token, THIRD)], 200)
         self.assertEqual(self.state[token_balance_key(token, self.a.addr)], 450)
-        self.assertNotIn(THIRD, self.state)                           # no coin account was opened
-        self.do(self.a, (TRANSFER, token), [(self.a.addr, 450)])      # to oneself: no change
+        self.assertNotIn(THIRD, self.state)  # no coin account was opened
+        self.do(self.a, (TRANSFER, token), [(self.a.addr, 450)])  # to oneself: no change
         self.assertEqual(self.state[token_balance_key(token, self.a.addr)], 450)
         self.do(self.a, (TRANSFER, token), [(self.b.addr, 450)])
-        self.assertNotIn(token_balance_key(token, self.a.addr), self.state)   # empty entries go
+        self.assertNotIn(token_balance_key(token, self.a.addr), self.state)  # empty entries go
         self.assertEqual(tokens_held(self.state, token), 1000)
 
     def test_bad_transfers(self):
         token = self.issue()
         self.refused("insufficient token balance", self.a, (TRANSFER, token), [(self.b.addr, 1001)])
-        self.refused("insufficient token balance", self.a, (TRANSFER, token),
-                     [(self.b.addr, 600), (THIRD, 600)])
+        self.refused(
+            "insufficient token balance",
+            self.a,
+            (TRANSFER, token),
+            [(self.b.addr, 600), (THIRD, 600)],
+        )
         self.refused("insufficient token balance", self.b, (TRANSFER, token), [(self.a.addr, 1)])
         self.refused("unknown token", self.a, (TRANSFER, bytes(32)), [(self.b.addr, 1)])
         self.refused("unknown token", self.a, (TRANSFER, THIRD), [(self.b.addr, 1)])
         self.refused("malformed", self.a, (TRANSFER, token), [])
         self.refused("out of range", self.a, (TRANSFER, token), [(self.b.addr, 0)])
-        self.refused("insufficient balance", self.a, (TRANSFER, token), [(self.b.addr, 1)],
-                     fee=10_000)                                      # fees are coin, not tokens
+        # fees are coin, not tokens
+        self.refused(
+            "insufficient balance", self.a, (TRANSFER, token), [(self.b.addr, 1)], fee=10_000
+        )
 
     def test_token_supply_is_conserved_under_random_use(self):
         rng = random.Random(5)
@@ -125,8 +156,16 @@ class RuleTests(unittest.TestCase):
                     self.do(who, (TRANSFER, token), [(other.addr, rng.randrange(1, 4000))], height)
                 elif choice == 1:
                     asset = rng.choice([token, ZERO_HASH])
-                    escrows.append(self.lock(who, asset, rng.randrange(1, 3000), other.addr,
-                                             height + rng.randrange(1, 6), height))
+                    escrows.append(
+                        self.lock(
+                            who,
+                            asset,
+                            rng.randrange(1, 3000),
+                            other.addr,
+                            height + rng.randrange(1, 6),
+                            height,
+                        )
+                    )
                 elif choice == 2 and escrows:
                     self.do(who, (CLAIM, rng.choice(escrows), SECRET), height=height)
                 elif choice == 3 and escrows:
@@ -144,9 +183,10 @@ class RuleTests(unittest.TestCase):
     def test_lock_then_claim_pays_the_recipient_whoever_submits(self):
         escrow = self.lock(self.a, ZERO_HASH, 500, THIRD, deadline=20)
         self.assertEqual(self.state[self.a.addr], (9_499, 1))
-        self.assertEqual(self.state[escrow_key(escrow)],
-                         (ZERO_HASH, 500, self.a.addr, THIRD, LOCKHASH, 20))
-        self.do(self.b, (CLAIM, escrow, SECRET), height=15)           # bob submits, THIRD is paid
+        self.assertEqual(
+            self.state[escrow_key(escrow)], (ZERO_HASH, 500, self.a.addr, THIRD, LOCKHASH, 20)
+        )
+        self.do(self.b, (CLAIM, escrow, SECRET), height=15)  # bob submits, THIRD is paid
         self.assertEqual(self.state[THIRD], (500, 0))
         self.assertEqual(self.state[self.b.addr], (9_999, 1))
         self.assertNotIn(escrow_key(escrow), self.state)
@@ -161,33 +201,44 @@ class RuleTests(unittest.TestCase):
 
     def test_bad_locks(self):
         token = self.issue()
-        lock = lambda asset, amount, deadline: (LOCK, asset, amount, self.b.addr, LOCKHASH, deadline)
+        lock = lambda asset, amount, deadline: (
+            LOCK,
+            asset,
+            amount,
+            self.b.addr,
+            LOCKHASH,
+            deadline,
+        )
         self.refused("insufficient balance", self.a, lock(ZERO_HASH, 10_000, 20))
         self.refused("insufficient token balance", self.a, lock(token, 1001, 20))
         self.refused("insufficient token balance", self.b, lock(token, 1, 20))
         self.refused("unknown token", self.a, lock(THIRD, 1, 20))
         self.refused("malformed", self.a, lock(ZERO_HASH, 0, 20))
-        self.refused("later block", self.a, lock(ZERO_HASH, 5, 10))    # deadline is this block
+        self.refused("later block", self.a, lock(ZERO_HASH, 5, 10))  # deadline is this block
         self.refused("later block", self.a, lock(ZERO_HASH, 5, 3))
         self.refused("malformed", self.a, (LOCK, ZERO_HASH, 5, b"short", LOCKHASH, 20))
         self.refused("malformed", self.a, lock(ZERO_HASH, 5, 20), outputs=[(self.b.addr, 1)])
-        with self.assertRaisesRegex(Invalid, "later block"):           # no height, no escrow
-            apply_tx(self.state, self.a.act(lock(ZERO_HASH, 5, 20), self.nonce[self.a], sign=False),
-                     PARAMS, check_sig=False)
+        with self.assertRaisesRegex(Invalid, "later block"):  # no height, no escrow
+            apply_tx(
+                self.state,
+                self.a.act(lock(ZERO_HASH, 5, 20), self.nonce[self.a], sign=False),
+                PARAMS,
+                check_sig=False,
+            )
 
     def test_bad_claims(self):
         escrow = self.lock(self.a, ZERO_HASH, 500, self.b.addr, deadline=20)
         self.refused("wrong secret", self.b, (CLAIM, escrow, b"guess".ljust(32, b".")))
-        self.refused("wrong secret", self.b, (CLAIM, escrow, b"guess"))        # wrong length
+        self.refused("wrong secret", self.b, (CLAIM, escrow, b"guess"))  # wrong length
         self.refused("wrong secret", self.b, (CLAIM, escrow, b""))
-        self.refused("wrong secret", self.b, (CLAIM, escrow, LOCKHASH))        # the hash itself
+        self.refused("wrong secret", self.b, (CLAIM, escrow, LOCKHASH))  # the hash itself
         self.refused("wrong secret", self.b, (CLAIM, escrow, SECRET + bytes(60)))
         self.refused("deadline has passed", self.b, (CLAIM, escrow, SECRET), height=21)
         self.refused("unknown escrow", self.b, (CLAIM, THIRD, SECRET))
         self.refused("unknown escrow", self.b, (CLAIM, b"short", SECRET))
-        self.do(self.b, (CLAIM, escrow, SECRET), height=20)                     # the last block allowed
-        self.refused("unknown escrow", self.b, (CLAIM, escrow, SECRET), height=20)   # not twice
-        self.refused("unknown escrow", self.a, (REFUND, escrow), height=30)     # nor refunded after
+        self.do(self.b, (CLAIM, escrow, SECRET), height=20)  # the last block allowed
+        self.refused("unknown escrow", self.b, (CLAIM, escrow, SECRET), height=20)  # not twice
+        self.refused("unknown escrow", self.a, (REFUND, escrow), height=30)  # nor refunded after
         self.assertEqual(self.state[self.b.addr][0], 10_000 + 500 - 1)
 
     def test_bad_refunds(self):
@@ -196,7 +247,7 @@ class RuleTests(unittest.TestCase):
             self.refused("deadline has not passed", self.a, (REFUND, escrow), height=height)
         self.refused("unknown escrow", self.a, (REFUND, THIRD), height=30)
         self.do(self.a, (REFUND, escrow), height=21)
-        self.refused("unknown escrow", self.a, (REFUND, escrow), height=22)     # not twice
+        self.refused("unknown escrow", self.a, (REFUND, escrow), height=22)  # not twice
         self.refused("unknown escrow", self.b, (CLAIM, escrow, SECRET), height=22)
 
     def test_claim_and_refund_are_never_both_possible(self):
@@ -210,7 +261,7 @@ class RuleTests(unittest.TestCase):
                     outcomes.append(True)
                 except Invalid:
                     outcomes.append(False)
-            self.assertEqual(sum(outcomes), 1, height)            # exactly one, at every height
+            self.assertEqual(sum(outcomes), 1, height)  # exactly one, at every height
             self.assertEqual(outcomes[0], height <= 25)
 
     # ---- new accounts ----
@@ -220,13 +271,17 @@ class RuleTests(unittest.TestCase):
         self.assertNotEqual(strict.chain_id, replace(strict, min_new_account=0).chain_id)
         state = {self.a.addr: (10_000, 0), self.b.addr: (5, 0)}
         pay = lambda outputs, nonce: apply_tx(
-            state, self.a.act((), nonce, params=strict, outputs=outputs, sign=False),
-            strict, check_sig=False, height=10)
+            state,
+            self.a.act((), nonce, params=strict, outputs=outputs, sign=False),
+            strict,
+            check_sig=False,
+            height=10,
+        )
         with self.assertRaisesRegex(Invalid, "too small to open"):
             pay([(THIRD, 999)], 0)
         with self.assertRaisesRegex(Invalid, "too small to open"):
             pay([(self.b.addr, 1), (THIRD, 1)], 0)
-        pay([(self.b.addr, 1), (THIRD, 1000), (THIRD, 1)], 0)     # existing accounts take any amount
+        pay([(self.b.addr, 1), (THIRD, 1000), (THIRD, 1)], 0)  # existing accounts take any amount
         self.assertEqual((state[self.b.addr][0], state[THIRD][0]), (6, 1001))
 
 
@@ -261,10 +316,12 @@ class SignedAndOnChainTests(unittest.TestCase):
     def test_action_changed_after_signing(self):
         c = self.chain
         thief = (LOCK, self.token, 100, MINER, LOCKHASH, 30)
-        cases = [replace(self.lock, action=thief),
-                 replace(self.transfer, action=(TRANSFER, bytes(32))),
-                 replace(self.transfer, action=()),                    # token payment turned into coin
-                 replace(self.issue, action=(ISSUE, b"GOLD", 10**9))]
+        cases = [
+            replace(self.lock, action=thief),
+            replace(self.transfer, action=(TRANSFER, bytes(32))),
+            replace(self.transfer, action=()),  # token payment turned into coin
+            replace(self.issue, action=(ISSUE, b"GOLD", 10**9)),
+        ]
         for tx in cases:
             state = dict(c.state(c.main[2]))
             if tx.kind is None or tx.nonce != state[self.a.addr][1]:
@@ -299,7 +356,7 @@ class SignedAndOnChainTests(unittest.TestCase):
         while chain.height < 30:
             extend(chain, MINER)
         late_claim = self.b.act((CLAIM, self.escrow, SECRET), nonce=0)
-        self.assertEqual(chain.build_block(MINER, [late_claim]).txs, ())     # height 31 > 30
+        self.assertEqual(chain.build_block(MINER, [late_claim]).txs, ())  # height 31 > 30
         extend(chain, MINER, [early_refund])
         self.assertEqual(chain.token_balance(self.token, self.a.addr), 750)
 
@@ -310,7 +367,7 @@ class SignedAndOnChainTests(unittest.TestCase):
         self.assertEqual(raw[action_at], 3)
         for code in (6, 99, 255):
             with self.assertRaises(DecodeError):
-                Tx.decode(raw[:action_at] + bytes([code]) + raw[action_at + 1:])
+                Tx.decode(raw[:action_at] + bytes([code]) + raw[action_at + 1 :])
         rng = random.Random(8)
         for tx in (self.issue, self.transfer, self.lock):
             good = tx.encode()
@@ -321,7 +378,7 @@ class SignedAndOnChainTests(unittest.TestCase):
                     decoded = Tx.decode(bytes(data))
                 except DecodeError:
                     continue
-                self.assertEqual(decoded.encode(), bytes(data))       # one encoding only
+                self.assertEqual(decoded.encode(), bytes(data))  # one encoding only
         long_name = self.a.act((ISSUE, b"x" * 16, 5), nonce=0, sign=False).body()
         self.assertIn(b"x" * 16, long_name)
 
@@ -335,10 +392,12 @@ class SignedAndOnChainTests(unittest.TestCase):
 
         def read(k):
             return client.entry(k, entry_proof(state, k), 0)
+
         self.assertEqual(read(token_key(self.token)), (self.a.addr, 1000, b"GOLD"))
         self.assertEqual(read(token_balance_key(self.token, self.b.addr)), 250)
-        self.assertEqual(read(escrow_key(self.escrow)),
-                         (self.token, 100, self.a.addr, self.b.addr, LOCKHASH, 30))
+        self.assertEqual(
+            read(escrow_key(self.escrow)), (self.token, 100, self.a.addr, self.b.addr, LOCKHASH, 30)
+        )
         self.assertIsNone(read(token_balance_key(self.token, THIRD)))
         self.assertIsNone(read(escrow_key(THIRD)))
         self.assertIsNone(read(token_key(THIRD)))
@@ -352,7 +411,7 @@ class SignedAndOnChainTests(unittest.TestCase):
         with self.assertRaisesRegex(Invalid, "does not match"):
             verify_entry_proof(root, k, entry_proof(rich, k))
         gone = dict(c.state())
-        del gone[escrow_key(self.escrow)]                         # pretend the escrow is settled
+        del gone[escrow_key(self.escrow)]  # pretend the escrow is settled
         k = escrow_key(self.escrow)
         with self.assertRaisesRegex(Invalid, "does not match"):
             verify_entry_proof(root, k, entry_proof(gone, k))
@@ -374,22 +433,34 @@ class SignedAndOnChainTests(unittest.TestCase):
         try:
             token, escrow = self.token.hex(), self.escrow.hex()
             self.assertEqual(http_json("GET", f"{url}/token/{token}")[1]["supply"], 1000)
-            self.assertEqual(http_json("GET", f"{url}/tokenbalance/{token}/{self.b.addr.hex()}")[1],
-                             {"balance": 250})
+            self.assertEqual(
+                http_json("GET", f"{url}/tokenbalance/{token}/{self.b.addr.hex()}")[1],
+                {"balance": 250},
+            )
             info = http_json("GET", f"{url}/escrow/{escrow}")[1]
             self.assertEqual((info["amount"], info["deadline"]), (100, 30))
-            for path in (f"/token/{'11' * 32}", f"/escrow/{'11' * 32}", "/token/zz",
-                         f"/tokenbalance/{token}/00", f"/proof/entry/{'07' * 33}/{self.chain.tip.hex()}"):
+            for path in (
+                f"/token/{'11' * 32}",
+                f"/escrow/{'11' * 32}",
+                "/token/zz",
+                f"/tokenbalance/{token}/00",
+                f"/proof/entry/{'07' * 33}/{self.chain.tip.hex()}",
+            ):
                 self.assertIn(http_json("GET", url + path)[0], (400, 404), path)
             key_hex = escrow_key(self.escrow).hex()
-            proof = http_json("GET", f"{url}/proof/entry/{key_hex}/{self.chain.tip.hex()}")[1]["proof"]
+            proof = http_json("GET", f"{url}/proof/entry/{key_hex}/{self.chain.tip.hex()}")[1][
+                "proof"
+            ]
             root = self.chain.blocks[self.chain.tip].header.state_root
             self.assertIsNotNone(verify_entry_proof(root, escrow_key(self.escrow), proof))
-            long_key = token_balance_key(self.token, self.b.addr)        # the longest path served
+            long_key = token_balance_key(self.token, self.b.addr)  # the longest path served
             status, reply = http_json(
-                "GET", f"{url}/proof/entry/{long_key.hex()}/{self.chain.tip.hex()}")
+                "GET", f"{url}/proof/entry/{long_key.hex()}/{self.chain.tip.hex()}"
+            )
             self.assertEqual(status, 200)
-            self.assertEqual(verify_entry_proof(root, long_key, reply["proof"]), (250).to_bytes(8, "big"))
+            self.assertEqual(
+                verify_entry_proof(root, long_key, reply["proof"]), (250).to_bytes(8, "big")
+            )
             self.assertEqual(http_json("GET", url + "/" + "a" * 400)[0], 400)
 
             wrong = self.b.act((CLAIM, self.escrow, b"guess"), nonce=0)
@@ -398,16 +469,20 @@ class SignedAndOnChainTests(unittest.TestCase):
             send = self.b.act((TRANSFER, self.token), nonce=1, outputs=[(THIRD, 10)])
             self.assertEqual(http_json("POST", url + "/tx", {"tx": claim.encode().hex()})[0], 200)
             status, reply = http_json("POST", url + "/tx", {"tx": send.encode().hex()})
-            self.assertEqual(status, 400)               # nothing but settlements waits behind one
+            self.assertEqual(status, 400)  # nothing but settlements waits behind one
             self.assertIn("must be mined first", reply["error"])
             self.assertEqual(len(node.mine_one(MINER, max_tries=10**7).txs), 1)
             self.assertEqual(http_json("POST", url + "/tx", {"tx": send.encode().hex()})[0], 200)
             block = node.mine_one(MINER, max_tries=10**7)
             self.assertEqual(len(block.txs), 1)
             self.assertEqual(node.chain.token_balance(self.token, self.b.addr), 340)
-            listed = [http_json("GET", f"{url}/block/height/{node.chain.height - back}")[1]["txs"]
-                      for back in (1, 0)]
-            self.assertEqual([[t["secret"] for t in txs] for txs in listed], [[SECRET.hex()], [None]])
+            listed = [
+                http_json("GET", f"{url}/block/height/{node.chain.height - back}")[1]["txs"]
+                for back in (1, 0)
+            ]
+            self.assertEqual(
+                [[t["secret"] for t in txs] for txs in listed], [[SECRET.hex()], [None]]
+            )
         finally:
             node.stop()
 

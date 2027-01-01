@@ -16,7 +16,7 @@ from .helpers import cli
 from tests.helpers import fresh_wallet, key
 from tests.test_wallet import BASE, MINER, PARAMS, mine_on
 
-EVIL = b"<svg/onload=a()>"         # 16 bytes: as long as a name may be
+EVIL = b"<svg/onload=a()>"  # 16 bytes: as long as a name may be
 
 
 class Page(html.parser.HTMLParser):
@@ -44,8 +44,12 @@ class ExploreTests(unittest.TestCase):
         self.pay = self.alice.pay(self.bob.addr, 70_000, 0, 9000, PARAMS)
         self.issue = self.alice.act((ISSUE, EVIL, 5000), 1, 9000, PARAMS)
         self.token = H(b"token", self.issue.txid)
-        self.lock = self.alice.act((LOCK, bytes(32), 60_000, self.bob.addr, bytes(range(32)), 90), 2, 9000, PARAMS)
-        self.gift = self.alice.act((TRANSFER, self.token), 3, 9000, PARAMS, outputs=[(self.bob.addr, 77)])
+        self.lock = self.alice.act(
+            (LOCK, bytes(32), 60_000, self.bob.addr, bytes(range(32)), 90), 2, 9000, PARAMS
+        )
+        self.gift = self.alice.act(
+            (TRANSFER, self.token), 3, 9000, PARAMS, outputs=[(self.bob.addr, 77)]
+        )
         mine_on(self.node, MINER, [self.pay, self.issue, self.lock, self.gift])
         mine_on(self.node, MINER)
 
@@ -56,9 +60,22 @@ class ExploreTests(unittest.TestCase):
         def serve(explorer, port):
             made.append(explore_serve(explorer, 0))
             return mock.Mock(server_port=0)
+
         explore_serve = explore.serve
-        argv = ["hashchain", *BASE, "explore", "--node", self.url, *(["--trust-node", self.url] if own else []), *more]
-        with mock.patch.object(explore, "serve", serve), mock.patch("sys.argv", argv), mock.patch("builtins.print"):
+        argv = [
+            "hashchain",
+            *BASE,
+            "explore",
+            "--node",
+            self.url,
+            *(["--trust-node", self.url] if own else []),
+            *more,
+        ]
+        with (
+            mock.patch.object(explore, "serve", serve),
+            mock.patch("sys.argv", argv),
+            mock.patch("builtins.print"),
+        ):
             cli.main()
         server = made[0]
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -69,7 +86,9 @@ class ExploreTests(unittest.TestCase):
     def get(self, path, method="GET", **headers):
         line = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
         self.addCleanup(line.close)
-        given = {"Host": f"127.0.0.1:{self.port}"} | {k.replace("_", "-"): v for k, v in headers.items()}
+        given = {"Host": f"127.0.0.1:{self.port}"} | {
+            k.replace("_", "-"): v for k, v in headers.items()
+        }
         line.putrequest(method, path, skip_host=True)
         for name, value in given.items():
             line.putheader(name, value)
@@ -97,21 +116,69 @@ class ExploreTests(unittest.TestCase):
         self.assertIn("&lt;svg/onload=a()&gt;", pages["/token/" + self.token.hex()][0])
         for path, (text, headers) in pages.items():
             page = Page(text)
-            self.assertLessEqual(page.tags, {"html", "head", "meta", "title", "style", "body", "header", "b", "a", "form",
-                                             "input", "button", "div", "h1", "h2", "p", "table", "tr", "th", "td", "code"})
-            self.assertFalse([a for a in page.attributes if a.startswith("on") or a in ("src", "style")])
-            self.assertTrue(all(re.fullmatch(r"/|/(block/\d+|address/\w{72}|(token|escrow)/\w{64})", to)
-                                for to in page.links), page.links)
+            self.assertLessEqual(
+                page.tags,
+                {
+                    "html",
+                    "head",
+                    "meta",
+                    "title",
+                    "style",
+                    "body",
+                    "header",
+                    "b",
+                    "a",
+                    "form",
+                    "input",
+                    "button",
+                    "div",
+                    "h1",
+                    "h2",
+                    "p",
+                    "table",
+                    "tr",
+                    "th",
+                    "td",
+                    "code",
+                },
+            )
+            self.assertFalse(
+                [a for a in page.attributes if a.startswith("on") or a in ("src", "style")]
+            )
+            self.assertTrue(
+                all(
+                    re.fullmatch(r"/|/(block/\d+|address/\w{72}|(token|escrow)/\w{64})", to)
+                    for to in page.links
+                ),
+                page.links,
+            )
             self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
             self.assertNotIn("unsafe", headers["Content-Security-Policy"])
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
 
     def test_what_is_typed_stays_text_too(self):
         self.open()
-        for typed in ("%3Cscript%3Ealert(1)%3C/script%3E", "%22%3E%3Cb%3E", "%0d%0aSet-Cookie:a=b", "%E2%80%AE", "٣", "-1",
-                      "9" * 100, "00" * 32, "zz" * 32, "%00", "//evil.example"):
-            for path in (f"/find?q={typed}", f"/block/{typed}", f"/address/{typed}", f"/token/{typed}", f"/escrow/{typed}",
-                         f"/{typed}"):
+        for typed in (
+            "%3Cscript%3Ealert(1)%3C/script%3E",
+            "%22%3E%3Cb%3E",
+            "%0d%0aSet-Cookie:a=b",
+            "%E2%80%AE",
+            "٣",
+            "-1",
+            "9" * 100,
+            "00" * 32,
+            "zz" * 32,
+            "%00",
+            "//evil.example",
+        ):
+            for path in (
+                f"/find?q={typed}",
+                f"/block/{typed}",
+                f"/address/{typed}",
+                f"/token/{typed}",
+                f"/escrow/{typed}",
+                f"/{typed}",
+            ):
                 if not path.isascii():
                     continue
                 status, text, headers = self.get(path)
@@ -125,16 +192,24 @@ class ExploreTests(unittest.TestCase):
     def test_the_style_is_the_one_the_browser_is_told_of(self):
         import base64
         import hashlib
+
         self.open()
         _, text, headers = self.get("/")
         style = re.search("<style>(.*?)</style>", text, re.S)[1]
-        self.assertIn("'sha256-" + base64.b64encode(hashlib.sha256(style.encode()).digest()).decode() + "'",
-                      headers["Content-Security-Policy"])
+        self.assertIn(
+            "'sha256-" + base64.b64encode(hashlib.sha256(style.encode()).digest()).decode() + "'",
+            headers["Content-Security-Policy"],
+        )
 
     def test_no_other_web_site_gets_an_answer(self):
         self.open()
         self.assertEqual(self.get("/", Host=f"localhost:{self.port}")[0], 200)
-        for host in (f"evil.example:{self.port}", "127.0.0.1", f"127.0.0.1.evil.example:{self.port}", ""):
+        for host in (
+            f"evil.example:{self.port}",
+            "127.0.0.1",
+            f"127.0.0.1.evil.example:{self.port}",
+            "",
+        ):
             status, text, _ = self.get("/", Host=host)
             self.assertEqual((status, text), (403, "not under that name"))
         for site in ("cross-site", "same-site"):
@@ -151,9 +226,14 @@ class ExploreTests(unittest.TestCase):
         self.open()
         bob = wallet.show_address(self.bob.addr)
         block = self.node.chain.main[4].hex()
-        for typed, to in (("4", "/block/4"), (block, "/block/" + block), (bob, "/address/" + bob),
-                          (self.token.hex(), "/token/" + self.token.hex()), (self.pay.txid.hex(), "/block/4"),
-                          (H(b"escrow", self.lock.txid).hex(), "/escrow/" + H(b"escrow", self.lock.txid).hex())):
+        for typed, to in (
+            ("4", "/block/4"),
+            (block, "/block/" + block),
+            (bob, "/address/" + bob),
+            (self.token.hex(), "/token/" + self.token.hex()),
+            (self.pay.txid.hex(), "/block/4"),
+            (H(b"escrow", self.lock.txid).hex(), "/escrow/" + H(b"escrow", self.lock.txid).hex()),
+        ):
             status, _, headers = self.get("/find?q=" + typed)
             self.assertEqual((status, headers["Location"]), (303, to))
             self.assertEqual(self.get(to)[0], 200)
@@ -178,6 +258,7 @@ class ExploreTests(unittest.TestCase):
             if path.startswith("/proof/") and status == 200:
                 reply = {"proof": reply["proof"] | {"leaf": "11" * 48}}
             return status, reply
+
         self.node.handle_get = lying
         self.open()
         status, text, _ = self.get("/block/4")
@@ -219,8 +300,13 @@ class ExploreTests(unittest.TestCase):
         self.assertEqual(self.get("/")[0], 200)
 
     def test_tag_escapes_whatever_is_not_from_tag(self):
-        self.assertEqual(explore.tag("p", "<&\"'", title='"><x'), '<p title="&quot;&gt;&lt;x">&lt;&amp;&quot;&#x27;</p>')
-        self.assertEqual(explore.tag("p", explore.tag("b", "<"), ["<", ("<",)]), "<p><b>&lt;</b>&lt;&lt;</p>")
+        self.assertEqual(
+            explore.tag("p", "<&\"'", title='"><x'),
+            '<p title="&quot;&gt;&lt;x">&lt;&amp;&quot;&#x27;</p>',
+        )
+        self.assertEqual(
+            explore.tag("p", explore.tag("b", "<"), ["<", ("<",)]), "<p><b>&lt;</b>&lt;&lt;</p>"
+        )
         self.assertEqual(explore.tag("p", "a\u202eb\x00"), "<p>a\\u202eb\\u0000</p>")
 
 

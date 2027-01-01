@@ -15,7 +15,17 @@ from unittest import mock
 from hashchain import chain as chain_module
 from hashchain import effort, light, wallet
 from hashchain import node as node_module
-from hashchain.chain import Chain, Header, Invalid, NO_WORK, Orphan, Params, compute_next_target, mine, work_of
+from hashchain.chain import (
+    Chain,
+    Header,
+    Invalid,
+    NO_WORK,
+    Orphan,
+    Params,
+    compute_next_target,
+    mine,
+    work_of,
+)
 from hashchain.encoding import H
 from hashchain.node import Node
 from .helpers import patched
@@ -57,6 +67,7 @@ class Base(unittest.TestCase):
         def scrypt(*a, **k):
             done.append(k["n"])
             return real(*a, **k)
+
         patch = mock.patch.object(hashlib, "scrypt", scrypt)
         patch.start()
         self.addCleanup(patch.stop)
@@ -68,21 +79,38 @@ class Memory(Base):
         """As written down, from RFC 7914 and SHA-256: whoever builds another
         miner needs no other word."""
         # The RFC's own example, so that this scrypt is that scrypt.
-        self.assertEqual(hashlib.scrypt(b"password", salt=b"NaCl", n=1024, r=8, p=16, maxmem=2**26, dklen=64).hex()[:32],
-                         "fdbabe1c9d3472007856e7190d01e9fe")
+        self.assertEqual(
+            hashlib.scrypt(
+                b"password", salt=b"NaCl", n=1024, r=8, p=16, maxmem=2**26, dklen=64
+            ).hex()[:32],
+            "fdbabe1c9d3472007856e7190d01e9fe",
+        )
         for size in effort.SIZES[1:4]:
-            mixed = hashlib.scrypt(b"header", salt=b"hashchain work", n=1024 * size, r=8, p=1, maxmem=2**28, dklen=32)
-            self.assertEqual(effort.number(b"header", b"n" * 32, size), int.from_bytes(H(b"work", b"n" * 32 + mixed), "big"))
+            mixed = hashlib.scrypt(
+                b"header", salt=b"hashchain work", n=1024 * size, r=8, p=1, maxmem=2**28, dklen=32
+            )
+            self.assertEqual(
+                effort.number(b"header", b"n" * 32, size),
+                int.from_bytes(H(b"work", b"n" * 32 + mixed), "big"),
+            )
         self.assertEqual(effort.number(b"header", b"n" * 32, 0), int.from_bytes(b"n" * 32, "big"))
 
     def test_networks_that_were_there_stay_what_they_are(self):
         """Within one version of the rules: the parameters that came later
         are not in the id of a network that does not use them."""
         plain = Params(name="memory", difficulty_bits=4, block_seconds=10)
-        self.assertEqual(plain.chain_id.hex(), "42584e8f2213b820f722e600376ca3a4f6586eb4074fa88f16224ac59b6e8043")
+        self.assertEqual(
+            plain.chain_id.hex(), "42584e8f2213b820f722e600376ca3a4f6586eb4074fa88f16224ac59b6e8043"
+        )
         with mock.patch.object(chain_module, "RULES_VERSION", 4):
-            self.assertEqual(plain.chain_id.hex(), "e01dda227fe1c6ade277a4ab513a282cdf97e21105d27febff93ea0a12a74ff9")
-        self.assertEqual(len({replace(plain, memory_mb=size).chain_id for size in effort.SIZES}), len(effort.SIZES))
+            self.assertEqual(
+                plain.chain_id.hex(),
+                "e01dda227fe1c6ade277a4ab513a282cdf97e21105d27febff93ea0a12a74ff9",
+            )
+        self.assertEqual(
+            len({replace(plain, memory_mb=size).chain_id for size in effort.SIZES}),
+            len(effort.SIZES),
+        )
         for wrong in (3, -1, 128, 0.5, "2", None):
             with self.assertRaises(ValueError):
                 Params(memory_mb=wrong)
@@ -135,12 +163,12 @@ class Memory(Base):
             n = self.node(folder)
             self.assertEqual((n.chain.tip, len(done)), (tip, 0))
             n.stop()
-            n = self.node(folder, full_check=True)          # unless that was asked for
+            n = self.node(folder, full_check=True)  # unless that was asked for
             self.assertEqual((n.chain.tip, len(done)), (tip, 5))
             n.stop()
             os.unlink(os.path.join(folder, "blocks.dat.sealkey"))
             effort._good.clear()
-            n = self.node(folder)                           # and for a file from somebody else
+            n = self.node(folder)  # and for a file from somebody else
             self.assertEqual((n.chain.tip, len(done)), (tip, 10))
             n.stop()
 
@@ -155,7 +183,7 @@ class Memory(Base):
         easy = replace(good, header=replace(good.header, target=good.header.target * 2))
         early = replace(good, header=replace(good.header, timestamp=1))
         orphan = replace(good, header=replace(good.header, prev=b"\5" * 32, height=10**6))
-        for junk in (far, other, easy, early, orphan):      # wrong in what costs nothing to see
+        for junk in (far, other, easy, early, orphan):  # wrong in what costs nothing to see
             n.handle_post("/block", {"block": junk.encode().hex()}, "192.0.2.1")
         self.assertEqual(len(done), 0)
         for at, path in enumerate(("/block", "/short", "/orphan")):
@@ -166,16 +194,24 @@ class Memory(Base):
                 if path == "/orphan":
                     junk = replace(junk, header=replace(junk.header, prev=b"\5" * 32))
                     while effort.enough(junk.header, 1):
-                        junk = replace(junk, header=replace(junk.header, nonce=junk.header.nonce + 1))
+                        junk = replace(
+                            junk, header=replace(junk.header, nonce=junk.header.nonce + 1)
+                        )
                 before = len(done)
-                message = {"header": junk.header.encode().hex(), "marks": []} if path == "/short" else {
-                    "block": junk.encode().hex()}
+                message = (
+                    {"header": junk.header.encode().hex(), "marks": []}
+                    if path == "/short"
+                    else {"block": junk.encode().hex()}
+                )
                 code, _ = n.handle_post("/block" if path == "/orphan" else path, message, source)
                 self.assertIn(code, (400, 409), path)
                 self.assertEqual(len(done) - before, 1, path)
             self.assertTrue(n.refused(source), path)
         # Such a one is still heard, one thing at a time.
-        self.assertEqual(n.handle_post("/block", {"block": block(n).encode().hex()}, source), (200, {"new": True}))
+        self.assertEqual(
+            n.handle_post("/block", {"block": block(n).encode().hex()}, source),
+            (200, {"new": True}),
+        )
 
     def test_the_lock_is_free_while_the_work_is_checked(self):
         n = self.node()
@@ -187,13 +223,17 @@ class Memory(Base):
                 held.append(not n.lock.acquire(timeout=1))
                 if not held[-1]:
                     n.lock.release()
+
             other = threading.Thread(target=look)
             other.start()
             other.join()
             return real(*a, **k)
+
         with mock.patch.object(hashlib, "scrypt", scrypt):
-            for path, message in (("/block", {"block": junk.encode().hex()}),
-                                  ("/short", {"header": junk.header.encode().hex(), "marks": []})):
+            for path, message in (
+                ("/block", {"block": junk.encode().hex()}),
+                ("/short", {"header": junk.header.encode().hex(), "marks": []}),
+            ):
                 n.handle_post(path, message, "192.0.2.1")
             good = block(n)
             effort._good.clear()
@@ -211,8 +251,13 @@ class Memory(Base):
             self.assertEqual(code, 503)
             self.assertIn("cannot check the work", reply["error"])
             self.assertFalse(n.refused("192.0.2.1"))
-        self.assertEqual(n.handle_post("/block", {"block": good.encode().hex()}, "192.0.2.1")[0], 200)
-        with mock.patch.object(effort, "available", return_value=False), self.assertRaisesRegex(RuntimeError, "another Python"):
+        self.assertEqual(
+            n.handle_post("/block", {"block": good.encode().hex()}, "192.0.2.1")[0], 200
+        )
+        with (
+            mock.patch.object(effort, "available", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "another Python"),
+        ):
             Node(P)
 
     def test_nodes_and_a_wallet_over_the_line(self):
@@ -230,18 +275,25 @@ class Memory(Base):
             a.submit_block(block(a), relay=False)
         heads, parent = [a.chain.headers[h] for h in a.chain.main], None
         parent = heads[-1]
-        for i in range(400):                                # all rules kept but the work
-            parent = replace(parent, height=parent.height + 1, prev=parent.hash, timestamp=parent.timestamp + 10, nonce=i)
+        for i in range(400):  # all rules kept but the work
+            parent = replace(
+                parent,
+                height=parent.height + 1,
+                prev=parent.hash,
+                timestamp=parent.timestamp + 10,
+                nonce=i,
+            )
             heads.append(parent)
         done, real = self.count(), a.handle_get
 
         def lie(path):
             if path.startswith("/headers/from/"):
                 at = int(path.rsplit("/", 1)[1])
-                return 200, {"headers": [h.encode().hex() for h in heads[at:at + 500]]}
+                return 200, {"headers": [h.encode().hex() for h in heads[at : at + 500]]}
             if path == "/status":
                 return 200, dict(real(path)[1], work=str(10**9), height=len(heads) - 1)
             return real(path)
+
         a.handle_get = lie
         effort._good.clear()
         url = f"http://127.0.0.1:{a.start()}"
@@ -252,7 +304,7 @@ class Memory(Base):
         light_one = light.LightClient(P, self.clock)
         effort._good.clear()
         with self.assertRaisesRegex(Invalid, NO_WORK):
-            light_one.sync(lambda height: [h.encode() for h in heads[height:height + 500]])
+            light_one.sync(lambda height: [h.encode() for h in heads[height : height + 500]])
         self.assertLessEqual(len(done), 2 * (4 * (os.cpu_count() or 1) + 8))
 
 
@@ -263,8 +315,14 @@ class Easy:
     def __init__(self, node, good=0):
         self.headers, prev = [], node.chain.genesis.header
         for n in range(500):
-            head = replace(prev, height=n + 1, prev=prev.hash, timestamp=prev.timestamp + 10, nonce=n,
-                           target=2**256 - 1)
+            head = replace(
+                prev,
+                height=n + 1,
+                prev=prev.hash,
+                timestamp=prev.timestamp + 10,
+                nonce=n,
+                target=2**256 - 1,
+            )
             self.headers.append(head)
             prev = head
 
@@ -272,7 +330,7 @@ class Easy:
         if url.endswith("/status"):
             return 200, {"chain_id": P.chain_id.hex(), "work": str(10**9)}
         start = int(url.rsplit("/", 1)[1])
-        return 200, {"headers": [h.encode().hex() for h in self.headers[start - 1:]]}
+        return 200, {"headers": [h.encode().hex() for h in self.headers[start - 1 :]]}
 
 
 @unittest.skipUnless(effort.available(), "this Python has no scrypt")
@@ -286,13 +344,13 @@ class SecondReview(Base):
             for _ in range(3):
                 self.assertFalse(n._sync_round("http://x"))
         self.assertEqual(done, [])
-        self.assertGreater(n._rests["http://x"][0], time.monotonic() + 3)       # nor asked again at once
+        self.assertGreater(n._rests["http://x"][0], time.monotonic() + 3)  # nor asked again at once
 
     def test_the_same_to_a_wallet(self):
         far, done = Easy(self.node()), self.count()
         client = light.LightClient(P, self.clock)
         with self.assertRaises(Invalid):
-            client.sync(lambda at: [h.encode() for h in far.headers[at - 1:]])
+            client.sync(lambda at: [h.encode() for h in far.headers[at - 1 :]])
         self.assertEqual(done, [])
 
     def test_one_bad_header_far_down_costs_what_came_before_it(self):
@@ -307,9 +365,9 @@ class SecondReview(Base):
 
     def test_our_own_block_does_not_wait_behind_strangers(self):
         n = self.node()
-        mined = block(n)                            # (mining remembers its work)
+        mined = block(n)  # (mining remembers its work)
         for _ in range(node_module.VERIFY_SLOTS):
-            n._verify_slots.acquire()               # every place taken, for as long as you like
+            n._verify_slots.acquire()  # every place taken, for as long as you like
         took = threading.Thread(target=n.submit_block, args=(mined,), daemon=True)
         took.start()
         took.join(3)
@@ -319,8 +377,10 @@ class SecondReview(Base):
         with mock.patch.object(effort, "REMEMBERED", 5):
             for k in range(7):
                 effort.remember(bytes([k]) * 32, 1)
-            self.assertEqual([effort.known(bytes([k]) * 32, 1) for k in range(7)], [False] * 2 + [True] * 5)
-        self.assertFalse(effort.known(bytes([6]) * 32, 2))      # with another size it is another work
+            self.assertEqual(
+                [effort.known(bytes([k]) * 32, 1) for k in range(7)], [False] * 2 + [True] * 5
+            )
+        self.assertFalse(effort.known(bytes([6]) * 32, 2))  # with another size it is another work
 
     def test_a_long_look_for_nothing_earns_a_long_rest(self):
         """However it ends: third review, 2 (one header dated a year ahead,
@@ -331,15 +391,19 @@ class SecondReview(Base):
     def rest(self, n, end, work=100.0, waited=0.0, blocks=0):
         """How long a neighbour is left alone after a look that cost so much
         work of ours, and so much time in which nothing came."""
+
         def look(peer, tally=None):
             tally["headers"], tally["blocks"] = 5000, blocks
             effort._mine.spent = effort.spent() + work
             if isinstance(end, Exception):
                 raise end
             return end
+
         clock = iter([0.0] * 2)
-        with mock.patch.object(n, "_sync_from", look), mock.patch.object(
-                node_module.time, "monotonic", lambda: next(clock, 0.0) + waited):
+        with (
+            mock.patch.object(n, "_sync_from", look),
+            mock.patch.object(node_module.time, "monotonic", lambda: next(clock, 0.0) + waited),
+        ):
             n._visit_once("http://x", 1.0)
         return n._rests.get("http://x", (waited, 0))[0] - waited
 
@@ -351,9 +415,11 @@ class SecondReview(Base):
         n = self.node()
         self.assertLessEqual(self.rest(n, OSError("no route")), 2)
         self.assertGreaterEqual(self.rest(n, OSError("no route")), 1000)
-        self.assertEqual(self.rest(n, OSError("no route"), blocks=5), 0)        # it gave blocks: all is well again
+        # it gave blocks: all is well again
+        self.assertEqual(self.rest(n, OSError("no route"), blocks=5), 0)
         self.assertLessEqual(self.rest(n, OSError("no route")), 2)
-        self.assertLessEqual(self.rest(self.node(), "short", work=0.0, waited=500.0), 2)     # we only waited: no work
+        # we only waited: no work
+        self.assertLessEqual(self.rest(self.node(), "short", work=0.0, waited=500.0), 2)
 
     def test_a_break_among_the_headers(self):
         """The real thing: a neighbour with a long chain, lighter than it says."""
@@ -363,8 +429,18 @@ class SecondReview(Base):
         heads = [far.chain.headers[h] for h in far.chain.main]
         for breaks, year in ((0, 0), (0, 1), (1, 0)):
             with self.subTest(breaks=breaks, year=year):
-                shown = heads + [replace(heads[-1], height=61, prev=heads[-1].hash,
-                                         timestamp=heads[-1].timestamp + 10**8)] * year
+                shown = (
+                    heads
+                    + [
+                        replace(
+                            heads[-1],
+                            height=61,
+                            prev=heads[-1].hash,
+                            timestamp=heads[-1].timestamp + 10**8,
+                        )
+                    ]
+                    * year
+                )
 
                 def http(method, url, payload=None, **more):
                     if url.endswith("/status"):
@@ -372,19 +448,25 @@ class SecondReview(Base):
                     start = int(url.rsplit("/", 1)[1])
                     if breaks and start > 40:
                         raise OSError("no route")
-                    return 200, {"headers": [h.encode().hex() for h in shown[start:start + 20]]}
+                    return 200, {"headers": [h.encode().hex() for h in shown[start : start + 20]]}
+
                 n._rests.clear(), effort._good.clear()
-                with mock.patch.object(node_module, "http_json", http), mock.patch.object(node_module, "SYNC_RETRIES", ()), \
-                        mock.patch.object(node_module, "SYNC_FREE_HEADERS", 10), \
-                        mock.patch.object(node_module, "SYNC_PAUSE_MAX", 0.001), \
-                        mock.patch.object(type(n.chain), "total_work", 10**8):
+                with (
+                    mock.patch.object(node_module, "http_json", http),
+                    mock.patch.object(node_module, "SYNC_RETRIES", ()),
+                    mock.patch.object(node_module, "SYNC_FREE_HEADERS", 10),
+                    mock.patch.object(node_module, "SYNC_PAUSE_MAX", 0.001),
+                    mock.patch.object(type(n.chain), "total_work", 10**8),
+                ):
                     before = time.monotonic()
                     n._sync_round("http://x")
-                    cost, left = (time.monotonic() - before) / 2, n._rests["http://x"][0] - time.monotonic()
-                if breaks:                                  # (the first time)
+                    cost, left = (time.monotonic() - before) / 2, n._rests["http://x"][
+                        0
+                    ] - time.monotonic()
+                if breaks:  # (the first time)
                     self.assertLess(left, 0.01)
                 else:
-                    self.assertGreater(left, 10 * cost)     # (at least half of the time was that work)
+                    self.assertGreater(left, 10 * cost)  # (at least half of the time was that work)
 
     def test_brothers_in_one_answer(self):
         """Second review, 4: a real block and then sixteen without work, all
@@ -397,7 +479,7 @@ class SecondReview(Base):
         done = self.count()
         with mock.patch.object(node_module, "http_json", far.http):
             n._sync_round("http://x")
-        self.assertLessEqual(len(done), 2)      # (the first of them could be good)
+        self.assertLessEqual(len(done), 2)  # (the first of them could be good)
         self.assertGreater(n._rests["http://x"][0], time.monotonic() + 1)
 
     def test_a_full_check_looks_at_the_work_of_blocks_without_signatures(self):
@@ -406,18 +488,26 @@ class SecondReview(Base):
         made.setUp()
         self.addCleanup(made.doCleanups)
         with mock.patch.object(test_forget, "P", P):
-            # (Blocks without payments have nothing to forget, and are always checked: those are honest.)
-            with mock.patch.object(effort, "enough", lambda header, memory_mb: True), mock.patch.object(
-                    test_forget, "mine", lambda b, *a: mine(b, *a) if b.txs else mine(b, *a, P.memory_mb, 4)):
+            # (Blocks without payments have nothing to forget, and are always checked: those are
+            # honest.)
+            with (
+                mock.patch.object(effort, "enough", lambda header, memory_mb: True),
+                mock.patch.object(
+                    test_forget,
+                    "mine",
+                    lambda b, *a: mine(b, *a) if b.txs else mine(b, *a, P.memory_mb, 4),
+                ),
+            ):
                 n = made.node()
                 made.grow(n)
                 self.assertGreater(n.forget_signatures(), 0)
                 n.stop()
             n = made.node()
-            self.assertEqual(n.chain.height, 40)    # (the seal is believed, unless asked)
+            self.assertEqual(n.chain.height, 40)  # (the seal is believed, unless asked)
             n.stop()
             n = made.node(full_check=True)
-        self.assertTrue(0 < n.chain.height < 15, n.chain.height)        # (one in sixteen is good by chance)
+        # (one in sixteen is good by chance)
+        self.assertTrue(0 < n.chain.height < 15, n.chain.height)
 
     def test_mining_with_no_threads_is_refused(self):
         for threads in (0, -1, 5000):
@@ -444,7 +534,14 @@ class LongLooks(Base):
         clock = patched(wallet, "steady", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
-        self.far, self.slow, self.few, self.gone, self.made, self.began = {}, {}, {}, {}, {}, self.now
+        self.far, self.slow, self.few, self.gone, self.made, self.began = (
+            {},
+            {},
+            {},
+            {},
+            {},
+            self.now,
+        )
         served = patched(wallet, "http_json", self.http)
         served.start()
         self.addCleanup(served.stop)
@@ -466,7 +563,9 @@ class LongLooks(Base):
         if self.now - self.began > self.gone.get(base, 10**9):
             raise OSError("no answer")
         few = self.few.get(base, 20)
-        return 200, {"headers": [h.encode().hex() for h in self.far[base][int(path):int(path) + few]]}
+        return 200, {
+            "headers": [h.encode().hex() for h in self.far[base][int(path) : int(path) + few]]
+        }
 
     def forget(self):
         for name in os.listdir(os.environ["HASHCHAIN_HOME"]):
@@ -474,10 +573,16 @@ class LongLooks(Base):
 
     def look(self, *urls, own=(), **more):
         said, self.began = [], self.now
-        effort._good.clear()                    # another run of the program
+        effort._good.clear()  # another run of the program
         try:
-            view = wallet.open_view(P, SimpleNamespace(urls=list(urls)), own=list(own), allow_stale=True,
-                                    say=said.append, **more)
+            view = wallet.open_view(
+                P,
+                SimpleNamespace(urls=list(urls)),
+                own=list(own),
+                allow_stale=True,
+                say=said.append,
+                **more,
+            )
             return view.height, said
         except wallet.Stop as stop:
             return str(stop), said
@@ -490,6 +595,7 @@ class LongLooks(Base):
             count.append(1)
             self.now += 1
             return real(*args, **more)
+
         patch = mock.patch.object(light, "check_header", one)
         patch.start()
         self.addCleanup(patch.stop)
@@ -501,7 +607,7 @@ class LongLooks(Base):
         done = self.dear()
         height, said = self.look("http://a", own=["http://a"])
         self.assertEqual(height, 400)
-        self.assertLessEqual(len(done), 405)        # each once
+        self.assertLessEqual(len(done), 405)  # each once
         self.assertIn("blocks so far", said[0])
 
     def test_the_first_look_at_ones_own_node_is_short(self):
@@ -516,9 +622,9 @@ class LongLooks(Base):
             self.assertEqual(self.look("http://a", own=["http://a"])[0], 300)
             self.assertEqual(len(done), first)
         marks = light.Marks(wallet.view_path(P) + ".work")
-        self.assertEqual(marks.names, set())        # it is not noted as checked
+        self.assertEqual(marks.names, set())  # it is not noted as checked
         self.forget()
-        self.assertEqual(self.look("http://a", "http://b")[0], 300)     # nobody's own: all of it
+        self.assertEqual(self.look("http://a", "http://b")[0], 300)  # nobody's own: all of it
         self.assertGreaterEqual(len(done), 340)
 
     def test_the_newest_of_it_are_checked(self):
@@ -526,10 +632,18 @@ class LongLooks(Base):
         real = self.chain(100)
         held = {h.hash: h for h in real}
         made = [real[-1]]
-        while len(made) < 21:                       # all rules kept but that the work is not done
+        while len(made) < 21:  # all rules kept but that the work is not done
             last = made[-1]
-            h = Header(P.chain_id, last.height + 1, last.hash, *[bytes(32)] * 3, last.timestamp + 1,
-                       compute_next_target(P, last, held.get), bytes(32), 0)
+            h = Header(
+                P.chain_id,
+                last.height + 1,
+                last.hash,
+                *[bytes(32)] * 3,
+                last.timestamp + 1,
+                compute_next_target(P, last, held.get),
+                bytes(32),
+                0,
+            )
             while effort.enough(h, P.memory_mb):
                 h = replace(h, nonce=h.nonce + 1)
             held[h.hash] = h
@@ -543,34 +657,52 @@ class LongLooks(Base):
         the work of the real chain, none of it done, and honest easy ones on
         top. Saved, that would be the heaviest chain for ever, and whoever
         asks two strangers from then on would never follow the real one."""
+
         def false(real, blocks, step, done=0, until=0):
             row, held = [*real], {h.hash: h for h in real}
             while blocks > 0 or row[-1].target < until:
                 blocks, last = blocks - 1, row[-1]
-                h = Header(P.chain_id, last.height + 1, last.hash, *[bytes(32)] * 3, last.timestamp + step,
-                           compute_next_target(P, last, held.get), bytes(32), 0)
+                h = Header(
+                    P.chain_id,
+                    last.height + 1,
+                    last.hash,
+                    *[bytes(32)] * 3,
+                    last.timestamp + step,
+                    compute_next_target(P, last, held.get),
+                    bytes(32),
+                    0,
+                )
                 while 0 <= blocks < done and not effort.enough(h, P.memory_mb):
                     h = replace(h, nonce=h.nonce + 1)
                 held[h.hash] = h
                 row.append(h)
             return row
+
         real = self.chain(300)
-        quick = false(real[:2], 500, 1)                                         # a second apart: ever harder, and not done
-        slow = false(quick, 1, 40 * P.block_seconds, until=real[1].target)      # then slow ones until they are easy again
-        lies = false(slow, 20, 40 * P.block_seconds, done=20)                   # and the newest are done
+        quick = false(real[:2], 500, 1)  # a second apart: ever harder, and not done
+        # then slow ones until they are easy again
+        slow = false(quick, 1, 40 * P.block_seconds, until=real[1].target)
+        lies = false(slow, 20, 40 * P.block_seconds, done=20)  # and the newest are done
         with mock.patch.multiple(light, AT_ONCE=50, RECENT=20):
             self.far["http://a"] = lies
-            self.assertGreater(sum(map(work_of, (h.target for h in lies))), 100 * sum(work_of(h.target) for h in real))
+            self.assertGreater(
+                sum(map(work_of, (h.target for h in lies))),
+                100 * sum(work_of(h.target) for h in real),
+            )
             self.assertTrue(all(effort.enough(h, P.memory_mb) for h in lies[-20:]))
             self.assertIn("not enough proof-of-work", self.look("http://a", own=["http://a"])[0])
             self.far["http://b"], self.far["http://c"] = real, real
             self.assertEqual(self.look("http://b", "http://c")[0], 300)
-            # And if none of it is drawn. A little false work is easily missed, and a little is enough.
+            # And if none of it is drawn. A little false work is easily missed, and a little is
+            # enough.
             self.forget()
-            with mock.patch.object(light, "DRAWN", 1), mock.patch.object(light.Drawn, "show", lambda *a: None):
+            with (
+                mock.patch.object(light, "DRAWN", 1),
+                mock.patch.object(light.Drawn, "show", lambda *a: None),
+            ):
                 self.assertEqual(self.look("http://a", own=["http://a"])[0], lies[-1].height)
                 self.assertTrue(light.LightClient.load(P, wallet.view_path(P)).sampled)
-                self.gone["http://a"] = -1                                      # that one is not there now
+                self.gone["http://a"] = -1  # that one is not there now
                 height, said = self.look("http://b", "http://c", "http://a", own=["http://a"])
                 self.assertEqual(height, 300)
                 self.assertIn("only some were checked for their work", " ".join(said))
@@ -582,16 +714,34 @@ class LongLooks(Base):
         goes on from there, and dies on the way. What is kept of that look
         has the false block below it, too."""
         real = self.chain(300)
-        bad = replace(real[100], nonce=next(n for n in range(10**6) if not effort.enough(replace(real[100], nonce=n), P.memory_mb)))
+        bad = replace(
+            real[100],
+            nonce=next(
+                n
+                for n in range(10**6)
+                if not effort.enough(replace(real[100], nonce=n), P.memory_mb)
+            ),
+        )
         row, held = [*real[:100], bad], {h.hash: h for h in [*real[:100], bad]}
         for h in range(101, 500):
-            header = Header(P.chain_id, h, row[-1].hash, *[bytes(32)] * 3, row[-1].timestamp + 2 * P.block_seconds,
-                            compute_next_target(P, row[-1], held.get), bytes(32), 0)
+            header = Header(
+                P.chain_id,
+                h,
+                row[-1].hash,
+                *[bytes(32)] * 3,
+                row[-1].timestamp + 2 * P.block_seconds,
+                compute_next_target(P, row[-1], held.get),
+                bytes(32),
+                0,
+            )
             while not effort.enough(header, P.memory_mb):
                 header = replace(header, nonce=header.nonce + 1)
             held[header.hash] = header
             row.append(header)
-        with mock.patch.multiple(light, AT_ONCE=50, RECENT=20, DRAWN=1), mock.patch.object(light.Drawn, "show", lambda *a: None):
+        with (
+            mock.patch.multiple(light, AT_ONCE=50, RECENT=20, DRAWN=1),
+            mock.patch.object(light.Drawn, "show", lambda *a: None),
+        ):
             self.far["http://a"], self.far["http://b"] = row[:300], row
             self.slow["http://b"], self.gone["http://b"] = 1, 4
             self.assertEqual(self.look("http://a", "http://b", own=["http://a"])[0], 299)
@@ -599,7 +749,9 @@ class LongLooks(Base):
             del self.gone["http://b"]
             self.far["http://c"] = real
             os.unlink(wallet.view_path(P))
-            self.assertIn("not enough proof-of-work", self.look("http://b", "http://a", own=["http://a"])[0])
+            self.assertIn(
+                "not enough proof-of-work", self.look("http://b", "http://a", own=["http://a"])[0]
+            )
 
     def test_nothing_unchecked_becomes_known_as_checked(self):
         """A mark is for a block and all before it. One set by a stranger on
@@ -610,7 +762,7 @@ class LongLooks(Base):
             self.look("http://a", "http://b", own=["http://a"])
             self.assertEqual(light.Marks(wallet.view_path(P) + ".work").names, set())
         self.forget()
-        self.look("http://a", own=["http://a"])                                 # and if all of it is, it need not be again
+        self.look("http://a", own=["http://a"])  # and if all of it is, it need not be again
         self.assertTrue(light.Marks(wallet.view_path(P) + ".work").names)
         done = self.count()
         os.unlink(wallet.view_path(P))
@@ -620,7 +772,8 @@ class LongLooks(Base):
     def test_the_lot_falls_by_the_work_that_is_claimed(self):
         easy, hard = self.chain(200)[1:], []
         for i in range(10):
-            hard.append(replace(easy[i], target=easy[i].target // 20))          # as much in ten as in the two hundred
+            # as much in ten as in the two hundred
+            hard.append(replace(easy[i], target=easy[i].target // 20))
         for order in (easy + hard, hard + easy, easy[:100] + hard + easy[100:]):
             found = 0
             for _ in range(20):
@@ -632,7 +785,11 @@ class LongLooks(Base):
             self.assertAlmostEqual(found / 20 / light.DRAWN, 0.5, delta=0.05)
 
     def test_what_was_looked_at_lightly_counts_for_ones_own_only(self):
-        self.far["http://a"], self.slow, self.gone = self.chain(300), {"http://a": 1}, {"http://a": 10}
+        self.far["http://a"], self.slow, self.gone = (
+            self.chain(300),
+            {"http://a": 1},
+            {"http://a": 10},
+        )
         with mock.patch.multiple(light, AT_ONCE=50, RECENT=20):
             self.assertIn("is kept", self.look("http://a", own=["http://a"])[0])
             self.slow, self.gone, done = {}, {}, self.count()
@@ -655,7 +812,9 @@ class LongLooks(Base):
         height, _ = self.look("http://a", "http://b", own=["http://a", "http://b"])
         self.assertEqual(height, 200)
         self.assertLess(self.now - self.began, 400)
-        self.assertIn("out of time", self.look("http://a", own=["http://a"], client=light.LightClient(P))[0])
+        self.assertIn(
+            "out of time", self.look("http://a", own=["http://a"], client=light.LightClient(P))[0]
+        )
         self.assertLess(self.now - self.began, 400)
 
     def test_and_one_that_must_be_quick_goes_on_the_next_time(self):
@@ -669,7 +828,9 @@ class LongLooks(Base):
                 self.dear()
                 answers = []
                 for _ in range(8):
-                    answers.append(self.look("http://a", own=["http://a"] * own, deadline=self.now + 100)[0])
+                    answers.append(
+                        self.look("http://a", own=["http://a"] * own, deadline=self.now + 100)[0]
+                    )
                     if answers[-1] == 300:
                         break
                 self.assertEqual(answers[-1], 300, answers)
@@ -678,8 +839,11 @@ class LongLooks(Base):
     def test_a_liar_s_chain_is_worked_through_once(self):
         """Second review, 6: also if one bad header stands at its end."""
         self.far["http://a"], lies = self.chain(200), self.chain(120, b"\1" * 32)
-        for end in ([], [replace(lies[-1], height=121, prev=bytes(32))], [replace(lies[-1], height=121, prev=lies[-1].hash,
-                                                                                 target=2**252 - 1)]):
+        for end in (
+            [],
+            [replace(lies[-1], height=121, prev=bytes(32))],
+            [replace(lies[-1], height=121, prev=lies[-1].hash, target=2**252 - 1)],
+        ):
             self.far["http://liar"] = lies + end
             self.forget()
             with mock.patch.object(light, "KEEP", 30):
@@ -695,8 +859,16 @@ class LongLooks(Base):
         self.far["http://a"] = real
         with mock.patch.object(light, "KEEP", 60):
             self.assertEqual(self.look("http://a", own=["http://a"])[0], 200)
-            tip = Header(P.chain_id, 201, real[200].hash, *[bytes(32)] * 3, real[200].timestamp + 1,
-                         compute_next_target(P, real[200], {h.hash: h for h in real}.get), bytes(32), 0)
+            tip = Header(
+                P.chain_id,
+                201,
+                real[200].hash,
+                *[bytes(32)] * 3,
+                real[200].timestamp + 1,
+                compute_next_target(P, real[200], {h.hash: h for h in real}.get),
+                bytes(32),
+                0,
+            )
             at = light.LightClient.load(P, wallet.view_path(P)).base + 2
             old = replace(tip, height=at + 1, prev=real[at].hash, timestamp=real[at].timestamp + 1)
             self.far["http://liar"] = real + [tip, old]
@@ -710,14 +882,20 @@ class LongLooks(Base):
         """Second review, 5: half of the new chain was kept as if it had
         been the wallet's all along. Without work that needs memory too."""
         old, new = self.chain(60, b"\1" * 32), self.chain(200)
-        for keep in (5000, 30):                 # (or so far ahead that no block of both is held)
+        for keep in (5000, 30):  # (or so far ahead that no block of both is held)
             for own in ([], ["http://a"]):
                 with self.subTest(keep=keep, own=own), mock.patch.object(light, "KEEP", keep):
                     self.forget()
                     self.far["http://a"], self.slow, self.gone = old, {}, {}
                     self.assertEqual(self.look("http://a", own=own)[0], 60)
-                    self.far["http://a"], self.slow, self.gone = new, {"http://a": 1}, {"http://a": 14}
-                    self.assertIn("run the command again to go on", self.look("http://a", own=own)[0])
+                    self.far["http://a"], self.slow, self.gone = (
+                        new,
+                        {"http://a": 1},
+                        {"http://a": 14},
+                    )
+                    self.assertIn(
+                        "run the command again to go on", self.look("http://a", own=own)[0]
+                    )
                     self.gone = {}
                     height, said = self.look("http://a", own=own)
                     self.assertEqual(height, 200)
@@ -729,10 +907,18 @@ class LongLooks(Base):
         wallet that had once been shown twenty blocks from scratch was lost."""
         few, many, real = self.chain(20, b"\1" * 32), self.chain(60, b"\1" * 32), self.chain(300)
         for urls, own in ((("http://a", "http://b"), ()), (("http://a",), ("http://a",))):
-            for lies, keep in ((few, 5000), (few, 30), (many, 30)):     # (the last: from further back than it remembers)
-                with self.subTest(own=own, keep=keep, lies=len(lies)), mock.patch.object(light, "KEEP", keep):
+            # (the last: from further back than it remembers)
+            for lies, keep in ((few, 5000), (few, 30), (many, 30)):
+                with (
+                    self.subTest(own=own, keep=keep, lies=len(lies)),
+                    mock.patch.object(light, "KEEP", keep),
+                ):
                     self.forget()
-                    self.slow, self.far = {}, {"http://a": lies, "http://b": real, "http://liar": lies}
+                    self.slow, self.far = {}, {
+                        "http://a": lies,
+                        "http://b": real,
+                        "http://liar": lies,
+                    }
                     self.assertEqual(self.look("http://a", own=own)[0], len(lies) - 1)
                     self.far["http://a"], self.slow = real, {"http://a": 20, "http://b": 20}
                     answers, warned = [], 0
@@ -745,8 +931,10 @@ class LongLooks(Base):
                     # (Of strangers' nodes, as far as both show it: here an answer has 20 headers.)
                     self.assertGreaterEqual(answers[-1], 300 if own else 288, answers)
                     self.assertGreater(len(answers), 1)
-                    self.assertEqual(warned, 1)                     # once, when it goes by the other
-                    self.assertFalse([n for n in os.listdir(os.environ["HASHCHAIN_HOME"]) if n.endswith(".part")])
+                    self.assertEqual(warned, 1)  # once, when it goes by the other
+                    self.assertFalse(
+                        [n for n in os.listdir(os.environ["HASHCHAIN_HOME"]) if n.endswith(".part")]
+                    )
 
     def test_a_liar_does_not_push_out_what_is_kept_of_an_honest_chain(self):
         real, lies = self.chain(300), self.chain(400, b"\1" * 32)
@@ -770,20 +958,28 @@ class LongLooks(Base):
             for at in (40, 25):
                 with self.subTest(keep=keep, at=at), mock.patch.object(light, "KEEP", keep):
                     self.forget()
-                    self.far = {"http://a": real[:41], "http://b": real, "http://liar": self.fork(real, at, 60)}
+                    self.far = {
+                        "http://a": real[:41],
+                        "http://b": real,
+                        "http://liar": self.fork(real, at, 60),
+                    }
                     self.assertEqual(self.look("http://a")[0], 40)
                     height, said = self.look("http://liar", "http://b")
                     self.assertEqual((height, said), (260, []))
                     self.forget()
                     self.assertEqual(self.look("http://a")[0], 40)
                     height, said = self.look("http://liar")
-                    self.assertEqual((height, any("has been replaced" in line for line in said)), (at + 60, at < 30), said)
+                    self.assertEqual(
+                        (height, any("has been replaced" in line for line in said)),
+                        (at + 60, at < 30),
+                        said,
+                    )
 
     def fork(self, real, at, blocks):
         """`real` up to `at`, and then so many of somebody else's."""
         ticks = itertools.count(real[at].timestamp + 5, 5)
         chain = Chain(P, clock=lambda: 10**9)
-        for header in real[1:at + 1]:
+        for header in real[1 : at + 1]:
             chain.add_block(self.made[header.hash])
         chain._clock = lambda: next(ticks)
         for _ in range(blocks):
@@ -808,11 +1004,19 @@ class LongLooks(Base):
         """Third review, 5: `--wait` looks again with the chain it had. Half
         of another was put into that, and so passed for the one it knew."""
         self.far["http://a"] = self.chain(40, b"\1" * 32)
-        client = wallet.open_view(P, SimpleNamespace(urls=["http://a"]), allow_stale=True, say=lambda text: None)
+        client = wallet.open_view(
+            P, SimpleNamespace(urls=["http://a"]), allow_stale=True, say=lambda text: None
+        )
         tip, self.far["http://a"] = client.tip, self.chain(200)
         self.slow, self.gone, self.began = {"http://a": 1}, {"http://a": 12}, self.now
         with self.assertRaises(wallet.Stop):
-            wallet.open_view(P, SimpleNamespace(urls=["http://a"]), allow_stale=True, client=client, say=lambda text: None)
+            wallet.open_view(
+                P,
+                SimpleNamespace(urls=["http://a"]),
+                allow_stale=True,
+                client=client,
+                say=lambda text: None,
+            )
         self.assertEqual(client.tip, tip)
         self.gone = {}
         height, said = self.look("http://a", client=client)
@@ -824,18 +1028,18 @@ class LongLooks(Base):
         client = light.LightClient(P)
         client.watch = 10
         with mock.patch.object(light, "KEEP", 20):
-            client.sync(lambda at: [h.encode() for h in real[at:at + 7]], whatever_its_work=True)
+            client.sync(lambda at: [h.encode() for h in real[at : at + 7]], whatever_its_work=True)
         self.assertGreater(client.base, 20)
         self.assertEqual(client.watched, real[10].hash)
         client.save_part(path)
-        load = lambda watch: light.LightClient.load_part(P, path, watch)     # noqa: E731
+        load = lambda watch: light.LightClient.load_part(P, path, watch)  # noqa: E731
         self.assertEqual((load(10).tip, load(10).watched), (real[60], real[10].hash))
         self.assertEqual((load(50).watched, load(70).watched), (real[50].hash, None))
-        self.assertIsNone(load(11))                 # let go of, and not noted
+        self.assertIsNone(load(11))  # let go of, and not noted
         whole = open(path, "rb").read()
         for at in (3, 20, 60, 200, len(whole) - 1):
             with open(path, "wb") as f:
-                f.write(whole[:at] + bytes([whole[at] ^ 1]) + whole[at + 1:])
+                f.write(whole[:at] + bytes([whole[at] ^ 1]) + whole[at + 1 :])
             self.assertIsNone(load(10), at)
         with open(path, "wb") as f:
             f.write(whole[:100])
@@ -845,8 +1049,12 @@ class LongLooks(Base):
         self.far["http://liar"], self.far["http://a"] = self.chain(80, b"\1" * 32), self.chain(200)
         with mock.patch.object(light, "KEEP", 30):
             self.look("http://liar")
-            with mock.patch.object(light.files, "open_ordinary", side_effect=OSError(28, "No space left")), \
-                    mock.patch.object(light.files, "replace", side_effect=OSError(28, "No space left")):
+            with (
+                mock.patch.object(
+                    light.files, "open_ordinary", side_effect=OSError(28, "No space left")
+                ),
+                mock.patch.object(light.files, "replace", side_effect=OSError(28, "No space left")),
+            ):
                 self.assertEqual(self.look("http://a", own=["http://a"])[0], 200)
 
     def test_what_was_kept_of_the_work(self):
@@ -857,7 +1065,7 @@ class LongLooks(Base):
             marks.add(name)
         marks.save()
         with open(path, "ab") as f:
-            f.write(b"cut short")                       # by a crash
+            f.write(b"cut short")  # by a crash
         marks = light.Marks(path)
         self.assertEqual(marks.names, set(names[:4]))
         marks.add(names[5])
@@ -865,7 +1073,7 @@ class LongLooks(Base):
         self.assertEqual(light.Marks(path).names, {*names[:4], names[5]})
         with mock.patch.object(light, "MARKS_MOST", 6 * 32):
             marks.add(names[6]), marks.add(names[7])
-            marks.save()                                # too many: it begins anew
+            marks.save()  # too many: it begins anew
         self.assertEqual(light.Marks(path).names, {names[6], names[7]})
 
 

@@ -23,7 +23,18 @@ from hashchain.chain import Chain, Invalid, address, mine
 from hashchain.encoding import H
 from hashchain.light import LightClient, Way
 from hashchain.node import Node
-from hashchain.notary import EVERY, MOST_WORDS, Book, Notaries, Roll, Statement, Word, circle_of, decode_all, most_common_needed
+from hashchain.notary import (
+    EVERY,
+    MOST_WORDS,
+    Book,
+    Notaries,
+    Roll,
+    Statement,
+    Word,
+    circle_of,
+    decode_all,
+    most_common_needed,
+)
 from .helpers import cli, patched
 from tests.helpers import PARAMS, fresh_wallet, key, side_block
 from tests.test_anchor import HONEST, THIEF, Steady, build
@@ -44,7 +55,11 @@ class RuleTests(unittest.TestCase):
         w = types.SimpleNamespace()
         w.count = rng.randrange(1, 8)
         w.needed = rng.randrange(w.count // 2 + 1, w.count + 1)
-        false = 2 * w.needed - w.count if broken == "too many" else rng.randrange(0, 2 * w.needed - w.count)
+        false = (
+            2 * w.needed - w.count
+            if broken == "too many"
+            else rng.randrange(0, 2 * w.needed - w.count)
+        )
         w.false = min(w.count, false)
         w.keys = [bytes([i]) * 32 for i in range(w.count)]
         w.who = [address(1, k) for k in w.keys]
@@ -66,7 +81,9 @@ class RuleTests(unittest.TestCase):
             return new
 
         def start(i):
-            w.books[i] = Book(w.disk[i], lambda kept: w.disk.__setitem__(i, json.loads(json.dumps(kept))))
+            w.books[i] = Book(
+                w.disk[i], lambda kept: w.disk.__setitem__(i, json.loads(json.dumps(kept)))
+            )
 
         def say(i, source, target):
             w.said.append(Statement(1, w.keys[i], w.circle, source, target))
@@ -79,17 +96,26 @@ class RuleTests(unittest.TestCase):
             book, target = w.books[i], block(tip)
             if source[0] >= target[0]:
                 return
-            if broken == "twice" and target[0] <= book.target and source[0] >= book.source \
-                    or broken == "from below" and target[0] > book.target and source[0] < book.source:
+            if (
+                broken == "twice"
+                and target[0] <= book.target
+                and source[0] >= book.source
+                or broken == "from below"
+                and target[0] > book.target
+                and source[0] < book.source
+            ):
                 say(i, source, target)
-            elif book.may_vote(source, target) and rng.random() < w.signs:      # (or it stopped before it signed)
+            # (or it stopped before it signed)
+            elif book.may_vote(source, target) and rng.random() < w.signs:
                 say(i, source, target)
+
         w.block, w.has, w.grow, w.vote = block, has, grow, vote
         for i in range(w.count - w.false):
             w.books.append(None), w.disk.append(None)
             start(i)
-        # Two branches. Which one a notary sees, and which of the agreed blocks on it that one has heard of, the evil
-        # one chooses each time. That covers whatever messages can do: come late, get lost, or be kept back.
+        # Two branches. Which one a notary sees, and which of the agreed blocks on it that one has
+        # heard of, the evil one chooses each time. That covers whatever messages can do: come late,
+        # get lost, or be kept back.
         tips = [0, 0]
         for _ in range(rng.randrange(6, 30)):
             side = rng.randrange(2)
@@ -99,13 +125,21 @@ class RuleTests(unittest.TestCase):
                 tips[side] = w.parent[tips[side]]
             tips[side] = grow(tips[side])
             tip = tips[side]
-            known = [a for a in map(block, w.parent) if (a in w.agreed or broken == "from any") and has(tip, a) and a != block(tip)]
+            known = [
+                a
+                for a in map(block, w.parent)
+                if (a in w.agreed or broken == "from any") and has(tip, a) and a != block(tip)
+            ]
             source = rng.choice(known[-2:] if rng.random() < 0.7 else known)
-            for i in rng.sample(range(len(w.books)), rng.randrange(len(w.books) + 1) if rng.random() < 0.6 else len(w.books)):
+            for i in rng.sample(
+                range(len(w.books)),
+                rng.randrange(len(w.books) + 1) if rng.random() < 0.6 else len(w.books),
+            ):
                 if rng.random() < 0.05:
                     start(i)
                 vote(i, tip, source, broken)
-            for i in range(len(w.books), w.count):  # the false ones say yes to everything, on both sides
+            # the false ones say yes to everything, on both sides
+            for i in range(len(w.books), w.count):
                 say(i, source, block(tip))
         return w
 
@@ -114,7 +148,11 @@ class RuleTests(unittest.TestCase):
         votes = {}
         for s in w.said:
             votes.setdefault((s.source, s.target), set()).add(s.pubkey)
-        return {a for (a, b), who in votes.items() if len(who) >= w.needed and b[0] == a[0] + EVERY and a[0]}
+        return {
+            a
+            for (a, b), who in votes.items()
+            if len(who) >= w.needed and b[0] == a[0] + EVERY and a[0]
+        }
 
     def parted(self, w) -> bool:
         finals = self.finals(w)
@@ -132,13 +170,15 @@ class RuleTests(unittest.TestCase):
             w = self.life(rng)
             self.assertFalse(self.parted(w), run_)
             got += len(self.finals(w)) > 1
-        self.assertGreater(got, RUNS // 20)         # (or nothing was tried)
+        self.assertGreater(got, RUNS // 20)  # (or nothing was tried)
 
     def test_each_part_of_the_rule_is_needed(self):
         """Without any one of them this same play finds two histories."""
         for broken in ("twice", "from below", "from any", "too many"):
             rng = random.Random(33)
-            self.assertTrue(any(self.parted(self.life(rng, broken)) for _ in range(40 * RUNS)), broken)
+            self.assertTrue(
+                any(self.parted(self.life(rng, broken)) for _ in range(40 * RUNS)), broken
+            )
 
     def test_honest_ones_never_get_stuck(self):
         """Whatever happened before: once all hear each other again and see
@@ -156,7 +196,8 @@ class RuleTests(unittest.TestCase):
             before = max([a[0] for a in self.finals(w)], default=0)
             tip = int.from_bytes(max(w.agreed)[1], "big")
             top, w.signs = max(book.target for book in w.books) // EVERY, 1.0
-            while w.height[tip] < top + 3:          # (the longest wait: until it is past all that was voted on)
+            # (the longest wait: until it is past all that was voted on)
+            while w.height[tip] < top + 3:
                 tip, begun = w.grow(tip), len(w.said)
                 for i in range(len(w.books)):
                     w.vote(i, tip, heard.agreed or w.block(0))
@@ -172,8 +213,12 @@ class RuleTests(unittest.TestCase):
         all, as above, hid that a proof whose votes came one by one could
         find no room, for good: nobody false, and 14 of 400 were stuck.)"""
         rng, clock = random.Random(33), [0.0]
-        with mock.patch.object(Statement, "holds", lambda s, chain_id: True), \
-                mock.patch.object(notary_module, "time", types.SimpleNamespace(monotonic=lambda: clock[0])):
+        with (
+            mock.patch.object(Statement, "holds", lambda s, chain_id: True),
+            mock.patch.object(
+                notary_module, "time", types.SimpleNamespace(monotonic=lambda: clock[0])
+            ),
+        ):
             for run_ in range(RUNS // 5):
                 count = rng.randrange(1, 9)
                 needed = rng.randrange(count // 2 + 1, count + 1)
@@ -184,7 +229,11 @@ class RuleTests(unittest.TestCase):
         keys = [bytes([i + 1]) * 32 for i in range(count)]
         who, honest = [address(1, k) for k in keys], range(count - false)
         circle, parent, height = circle_of(who, needed), {0: None}, {0: 0}
-        views, books, finals = [Notaries(b"", who, needed) for _ in honest], [Book(None, lambda kept: None) for _ in honest], set()
+        views, books, finals = (
+            [Notaries(b"", who, needed) for _ in honest],
+            [Book(None, lambda kept: None) for _ in honest],
+            set(),
+        )
 
         def block(b):
             return height[b] * EVERY, b.to_bytes(32, "big")
@@ -208,6 +257,7 @@ class RuleTests(unittest.TestCase):
             if has(tip, source) and target[0] > source[0] and books[i].may_vote(source, target):
                 return [Statement(1, keys[i], circle, source, target)]
             return []
+
         tips = [0, 0]
         for _ in range(rng.randrange(5, 60)):
             clock[0] += rng.choice((0, 1, 10, 50))
@@ -224,7 +274,11 @@ class RuleTests(unittest.TestCase):
             for k in range(len(honest), count):
                 for _ in range(rng.randrange(6)):
                     a, b = sorted(rng.sample(range(len(parent)), 2))
-                    target = block(b) if rng.random() < 0.7 else (rng.randrange(1, 400) * EVERY, bytes([rng.randrange(3)]) * 32)
+                    target = (
+                        block(b)
+                        if rng.random() < 0.7
+                        else (rng.randrange(1, 400) * EVERY, bytes([rng.randrange(3)]) * 32)
+                    )
                     source = rng.choice([block(a), *(v.agreed for v in views if v.agreed)])
                     if source[0] < target[0]:
                         for j in rng.sample(honest, rng.randrange(1, len(honest) + 1)):
@@ -239,10 +293,13 @@ class RuleTests(unittest.TestCase):
                 for i in honest:
                     for j in honest:
                         hear(i, views[j].brief())
+
         exchange()
         real = [b for b in parent if block(b) in finals]
         self.assertEqual(len(real), len(finals))
-        self.assertFalse([1 for a in real for b in real if height[a] <= height[b] and not has(b, block(a))], run_)
+        self.assertFalse(
+            [1 for a in real for b in real if height[a] <= height[b] and not has(b, block(a))], run_
+        )
         self.assertEqual(len({v.agreed for v in views}), 1, run_)
         before = max((h for h, _ in finals), default=0)
         tip = next(b for b in parent if block(b) == (views[0].agreed or block(0)))
@@ -270,6 +327,7 @@ class RuleTests(unittest.TestCase):
                 source = heard.agreed or block(0, 0)
                 if books[i].may_vote(source, target):
                     heard.add(Statement(1, keys[i], heard.circle, source, target))
+
         all_vote(block(1, 5), (0, 1))
         all_vote(block(2, 5), (2, 3))
         self.assertIsNone(heard.agreed)
@@ -281,11 +339,26 @@ class RuleTests(unittest.TestCase):
 _signed = {}
 
 
-def says(name: str, source: tuple, target: tuple, chain_id: bytes = None, names="abcd", needed=3, rules=None) -> Statement:
+def says(
+    name: str,
+    source: tuple,
+    target: tuple,
+    chain_id: bytes = None,
+    names="abcd",
+    needed=3,
+    rules=None,
+) -> Statement:
     """What that notary signed. (Signing takes a while: each once.)"""
     who, circle = key(name), circle_of(addresses(names), needed)
     chain_id = chain_id or PARAMS.chain_id
-    s = Statement(who.suite, who.pub, circle, source, target, rules=rules or (WALLET if chain_id == WALLET.chain_id else PARAMS).rules)
+    s = Statement(
+        who.suite,
+        who.pub,
+        circle,
+        source,
+        target,
+        rules=rules or (WALLET if chain_id == WALLET.chain_id else PARAMS).rules,
+    )
     if (s, chain_id) not in _signed:
         _signed[s, chain_id] = replace(s, sig=sig.sign(who.file, s.message(chain_id)))
     return _signed[s, chain_id]
@@ -295,11 +368,29 @@ def addresses(names) -> list:
     return [key(name).addr for name in names]
 
 
-def word(name: str, to: str, count: int, nonce=b"n", agreed=0, vote: Statement = None, chain_id=None, names="abcd", needed=3) -> Word:
+def word(
+    name: str,
+    to: str,
+    count: int,
+    nonce=b"n",
+    agreed=0,
+    vote: Statement = None,
+    chain_id=None,
+    names="abcd",
+    needed=3,
+) -> Word:
     """A question (`to` itself) or an answer of that notary, signed."""
     who = key(name)
-    w = Word(who.suite, who.pub, circle_of(addresses(names), needed), key(to).addr, count, nonce.ljust(32, b"."), agreed,
-             vote.encode() if vote else b"")
+    w = Word(
+        who.suite,
+        who.pub,
+        circle_of(addresses(names), needed),
+        key(to).addr,
+        count,
+        nonce.ljust(32, b"."),
+        agreed,
+        vote.encode() if vote else b"",
+    )
     return replace(w, sig=sig.sign(who.file, w.message(chain_id or PARAMS.chain_id)))
 
 
@@ -311,8 +402,17 @@ class BookTests(unittest.TestCase):
 
     def test_what_may_be_voted(self):
         book = Book(self.RECORD, lambda kept: None)
-        for source, target, may in ((5, 10, False), (5, 5, False), (0, 15, False), (15, 15, False), (5, 15, True), (10, 15, False),
-                                    (10, 20, True), (5, 25, False), (20, 25, True)):
+        for source, target, may in (
+            (5, 10, False),
+            (5, 5, False),
+            (0, 15, False),
+            (15, 15, False),
+            (5, 15, True),
+            (10, 15, False),
+            (10, 20, True),
+            (5, 25, False),
+            (20, 25, True),
+        ):
             self.assertEqual(book.may_vote((source, THIEF), (target, THIEF)), may, (source, target))
 
     def test_what_others_show_of_this_key_counts(self):
@@ -321,19 +421,28 @@ class BookTests(unittest.TestCase):
         book = Book(self.RECORD, kept.append)
         self.assertFalse(book.seen(says("a", (0, HONEST), (10, THIEF))))
         self.assertTrue(book.seen(says("a", (5, HONEST), (20, HONEST))))
-        self.assertEqual((book.source, book.target, book.vote[1], kept[-1]["votes"][-1][2][0]), (5, 20, (20, HONEST), 20))
+        self.assertEqual(
+            (book.source, book.target, book.vote[1], kept[-1]["votes"][-1][2][0]),
+            (5, 20, (20, HONEST), 20),
+        )
         self.assertTrue(book.seen(says("a", (10, HONEST), (15, HONEST))))
         self.assertEqual((book.source, book.target, book.vote[1]), (10, 20, (20, HONEST)))
         self.assertTrue(book.seen(says("a", (5, HONEST), (25, HONEST))))
         self.assertEqual((book.source, book.target, book.vote[0]), (10, 25, (5, HONEST)))
         again = Book(json.loads(json.dumps(kept[-1])), None)
-        self.assertEqual((again.source, again.target, again.vote), (book.source, book.target, book.vote))
+        self.assertEqual(
+            (again.source, again.target, again.vote), (book.source, book.target, book.vote)
+        )
 
     def test_nothing_changes_if_it_cannot_be_written(self):
         def full(entry):
             raise OSError(28, "No space left on device")
+
         book = Book(self.RECORD, full)
-        for act in (lambda: book.may_vote((10, THIEF), (20, THIEF)), lambda: book.seen(says("a", (10, HONEST), (20, HONEST)))):
+        for act in (
+            lambda: book.may_vote((10, THIEF), (20, THIEF)),
+            lambda: book.seen(says("a", (10, HONEST), (20, HONEST))),
+        ):
             with self.assertRaises(OSError):
                 act()
             self.assertEqual((book.source, book.target, book.vote[1]), (5, 10, (10, HONEST)))
@@ -349,32 +458,68 @@ class CountingTests(unittest.TestCase):
         come in any order, in parts, with forged ones among them, to nodes
         that keep few of them, and that tell each other the rest."""
         from checker import notaries as second
+
         rng, got, chain_id = random.Random(35), Counter(), bytes(range(32))
 
         def good(suite, pubkey, message, signature):
             return signature == H(b"test", pubkey + message) * 245 + bytes(16)
-        with mock.patch.object(sig, "verify", good), mock.patch.object(notary_module, "BURST", 10**9):
+
+        with (
+            mock.patch.object(sig, "verify", good),
+            mock.patch.object(notary_module, "BURST", 10**9),
+        ):
             for run_ in range(RUNS // 3):
                 count = rng.randrange(1, 8)
                 needed = rng.randrange(count // 2 + 1, count + 1)
-                keys = [H(b"key", bytes([i])) for i in range(count + 1)]        # (the last is a stranger)
+                keys = [H(b"key", bytes([i])) for i in range(count + 1)]  # (the last is a stranger)
                 who = [address(1, k) for k in keys[:-1]]
                 circles = [circle_of(who, needed)] * 30 + [bytes(32)]
-                likely = [((a, H(b"b", bytes([a, x]))), (b, H(b"b", bytes([b, y])))) for a, b, x, y in (
-                    (EVERY * rng.randrange(0, 8), EVERY * rng.randrange(0, 9), rng.random() < 0.1, rng.random() < 0.1) for _ in range(6))]
-                likely += [(b, (b[0] + EVERY, H(b"b", bytes([b[0] + EVERY, 0])))) for _, b in likely[:3]]
+                likely = [
+                    ((a, H(b"b", bytes([a, x]))), (b, H(b"b", bytes([b, y]))))
+                    for a, b, x, y in (
+                        (
+                            EVERY * rng.randrange(0, 8),
+                            EVERY * rng.randrange(0, 9),
+                            rng.random() < 0.1,
+                            rng.random() < 0.1,
+                        )
+                        for _ in range(6)
+                    )
+                ]
+                likely += [
+                    (b, (b[0] + EVERY, H(b"b", bytes([b[0] + EVERY, 0])))) for _, b in likely[:3]
+                ]
                 votes = []
                 for _ in range(rng.randrange(5, 25 * count)):
                     link = rng.choice(likely)
                     if rng.random() < 0.15:
-                        link = tuple((rng.randrange(0, 60), H(b"b", bytes([rng.randrange(60)]))) for _ in "ab")
+                        link = tuple(
+                            (rng.randrange(0, 60), H(b"b", bytes([rng.randrange(60)])))
+                            for _ in "ab"
+                        )
                     k = rng.choice(keys if rng.random() < 0.1 else keys[:-1])
                     s = Statement(1, k, rng.choice(circles), *link)
-                    votes.append(replace(s, sig=H(b"test", k + s.message(chain_id)) * 245 + bytes(16) if rng.random() < 0.97 else bytes(7856)))
+                    votes.append(
+                        replace(
+                            s,
+                            sig=(
+                                H(b"test", k + s.message(chain_id)) * 245 + bytes(16)
+                                if rng.random() < 0.97
+                                else bytes(7856)
+                            ),
+                        )
+                    )
                 # Later votes that come first, and leave little room for these.
-                full = [Statement(1, k, circles[0], (0, bytes(32)), (100 + EVERY * i, k)) for k in keys[:-1] for i in range(run_ % 2 * 10)]
-                full = [replace(s, sig=H(b"test", s.pubkey + s.message(chain_id)) * 245 + bytes(16)) for s in full]
-                if needed > 1:                      # (one alone is not enough for its own)
+                full = [
+                    Statement(1, k, circles[0], (0, bytes(32)), (100 + EVERY * i, k))
+                    for k in keys[:-1]
+                    for i in range(run_ % 2 * 10)
+                ]
+                full = [
+                    replace(s, sig=H(b"test", s.pubkey + s.message(chain_id)) * 245 + bytes(16))
+                    for s in full
+                ]
+                if needed > 1:  # (one alone is not enough for its own)
                     votes = full + votes
                 they = second.outcome(chain_id, who, needed, [s.encode() for s in votes], good)
                 if they.agreed_tie or they.final_tie:
@@ -386,7 +531,10 @@ class CountingTests(unittest.TestCase):
                         for n in nodes:
                             if rng.random() < 0.7:
                                 n.take([s], True)
-                nodes[0].take(sorted((s for s in votes if s.sig != bytes(7856)), key=lambda s: rng.random()), True)
+                nodes[0].take(
+                    sorted((s for s in votes if s.sig != bytes(7856)), key=lambda s: rng.random()),
+                    True,
+                )
                 nodes[0].take([s for s in votes if s.sig == bytes(7856)][:1], True)
                 for n in nodes[1:]:
                     n.take(decode_all([s.encode().hex() for s in nodes[0].brief()]), True)
@@ -396,7 +544,9 @@ class CountingTests(unittest.TestCase):
                 got["agreed"] += they.agreed is not None
                 got["final"] += they.final is not None
                 got["false"] += bool(nodes[0].foul)
-        self.assertGreater(min(got[x] for x in ("agreed", "final", "false", "tie")), RUNS // 300, got)
+        self.assertGreater(
+            min(got[x] for x in ("agreed", "final", "false", "tie")), RUNS // 300, got
+        )
 
     def test_a_proof_is_taken_as_one(self):
         """However little room and however few turns are left, also if parts of
@@ -404,8 +554,16 @@ class CountingTests(unittest.TestCase):
         real = build(PARAMS, 30, HONEST)
 
         def votes(source, target, names="abc"):
-            return [says(name, (source, real.main[source]), (target, real.main[target])) for name in names]
-        junk = [says(name, (0, real.main[0]), (1000 + 5 * i, bytes([i]) * 32)) for name in "ab" for i in range(notary_module.WAITING)]
+            return [
+                says(name, (source, real.main[source]), (target, real.main[target]))
+                for name in names
+            ]
+
+        junk = [
+            says(name, (0, real.main[0]), (1000 + 5 * i, bytes([i]) * 32))
+            for name in "ab"
+            for i in range(notary_module.WAITING)
+        ]
         for held in ("", "a", "c", "ac"):
             n = Notaries(PARAMS.chain_id, addresses("abcd"))
             n.take(votes(5, 10, held))
@@ -413,10 +571,14 @@ class CountingTests(unittest.TestCase):
             n._turns = {w: (0.0, time.monotonic()) for w in n.who}
             forged = votes(5, 10)
             forged[2] = replace(forged[2], target=(10, bytes(32)))
-            if "c" not in held:                 # (else the other two are enough with it)
+            if "c" not in held:  # (else the other two are enough with it)
                 n.take(forged, True)
             self.assertIsNone(n.agreed)
-            bad = [replace(s, sig=bytes(len(s.sig))) for s in votes(5, 10) if s.link not in n.votes[s.who]]
+            bad = [
+                replace(s, sig=bytes(len(s.sig)))
+                for s in votes(5, 10)
+                if s.link not in n.votes[s.who]
+            ]
             self.assertGreater(len(bad), 1)
             self.assertIsNotNone(n.take(bad, True)[1])
             self.assertIsNone(n.agreed)
@@ -433,20 +595,34 @@ class CountingTests(unittest.TestCase):
         # Also if a vote for it was here, and a higher proof in the same answer takes its place.
         n = Notaries(PARAMS.chain_id, addresses("abcd"))
         n.take(votes(10, 20) + votes(5, 10, "c"))
-        n.take([says(name, (0, real.main[0]), (1000 + 5 * i, H(b"junk", name.encode()))) for name in "abc"
-                for i in range(notary_module.WAITING - (name == "c"))])
+        n.take(
+            [
+                says(name, (0, real.main[0]), (1000 + 5 * i, H(b"junk", name.encode())))
+                for name in "abc"
+                for i in range(notary_module.WAITING - (name == "c"))
+            ]
+        )
         self.assertIn(votes(5, 10, "c")[0].link, n.votes[key("c").addr])
-        n.take(votes(20, 30) + votes(5, 10), True)      # (from 10 to 20 proves nothing any more, and takes up room)
+        # (from 10 to 20 proves nothing any more, and takes up room)
+        n.take(votes(20, 30) + votes(5, 10), True)
         self.assertEqual((n.agreed[0], n.signed and n.signed[0]), (30, 5))
         # And proofs that came so do not pile up.
         n = Notaries(PARAMS.chain_id, addresses("abcd"))
         for i in range(2, 20):
-            self.assertEqual(len(n.take([says(name, (0, real.main[0]), (5 * i, bytes([i]) * 32)) for name in "abc"], True)[0]), 3)
+            self.assertEqual(
+                len(
+                    n.take(
+                        [says(name, (0, real.main[0]), (5 * i, bytes([i]) * 32)) for name in "abc"],
+                        True,
+                    )[0]
+                ),
+                3,
+            )
         self.assertEqual({len(v) for w, v in n.votes.items() if v}, {notary_module.WAITING + 1})
 
     def test_how_many(self):
         self.assertEqual([most_common_needed(n) for n in range(1, 8)], [1, 2, 3, 3, 4, 5, 5])
-        for needed in (0, 1, 2, 5, -1):             # of four, two and two would be two histories
+        for needed in (0, 1, 2, 5, -1):  # of four, two and two would be two histories
             with self.assertRaises(ValueError):
                 self.notaries(needed)
         for who in ([], [bytes([i]) * 32 for i in range(17)]):
@@ -458,44 +634,64 @@ class CountingTests(unittest.TestCase):
         for name in "ab":
             self.assertTrue(n.add(says(name, (5, HONEST), (10, HONEST))))
             self.assertFalse(n.add(says(name, (5, HONEST), (10, HONEST))))
-        self.assertTrue(n.add(says("c", (5, HONEST), (10, THIEF))))     # another block, another beginning: neither counts for it
+        # another block, another beginning: neither counts for it
+        self.assertTrue(n.add(says("c", (5, HONEST), (10, THIEF))))
         self.assertTrue(n.add(says("d", GENESIS, (10, HONEST))))
         self.assertEqual((n.agreed, n.signed), (None, None))
         self.assertTrue(n.add(says("d", (5, HONEST), (10, HONEST))))
         self.assertEqual((n.agreed, n.signed), ((10, HONEST), (5, HONEST)))
-        for name in "abc":                          # not to the very next: agreed, and no more than that
+        for name in "abc":  # not to the very next: agreed, and no more than that
             n.add(says(name, (10, HONEST), (20, HONEST)))
         self.assertEqual((n.agreed, n.signed), ((20, HONEST), (5, HONEST)))
         for name in "abc":
             n.add(says(name, (20, HONEST), (30, HONEST)))
         self.assertEqual((n.agreed, n.signed), ((30, HONEST), (5, HONEST)))
-        for name in "abc":                          # these come late, and still say that 20 is final
+        for name in "abc":  # these come late, and still say that 20 is final
             n.add(says(name, (20, HONEST), (25, HONEST)))
         self.assertEqual((n.agreed, n.signed), ((30, HONEST), (20, HONEST)))
-        self.assertFalse(n.add(says("a", (5, HONEST), (15, THIEF))))    # what lies below is of no use any more
-        # Somebody else comes to the same from what this one has.
+        # what lies below is of no use any more Somebody else comes to the same from what this one
+        # has.
+        self.assertFalse(n.add(says("a", (5, HONEST), (15, THIEF))))
         other = self.notaries()
         other.take(decode_all(json.loads(json.dumps([s.encode().hex() for s in n.brief()]))))
         self.assertEqual((other.signed, other.agreed), (n.signed, n.agreed))
 
     def test_only_whoever_was_named_counts(self):
         n = self.notaries(2, "abc")
-        of = lambda name, *link, **more: says(name, *link, names="abc", needed=2, **more)       # noqa: E731
+        # noqa: E731
+        of = lambda name, *link, **more: says(name, *link, names="abc", needed=2, **more)
         link = (5, HONEST), (10, HONEST)
         good = of("a", *link)
-        for other in (of("d", *link), says("a", *link, names="abcd", needed=2), says("a", *link, names="abc", needed=3),
-                      of("a", (5, HONEST), (12, HONEST)), of("a", (6, HONEST), (10, HONEST)), of("a", (10, HONEST), (5, HONEST)),
-                      of("a", (5, HONEST), (2**63 + 2, HONEST))):
+        for other in (
+            of("d", *link),
+            says("a", *link, names="abcd", needed=2),
+            says("a", *link, names="abc", needed=3),
+            of("a", (5, HONEST), (12, HONEST)),
+            of("a", (6, HONEST), (10, HONEST)),
+            of("a", (10, HONEST), (5, HONEST)),
+            of("a", (5, HONEST), (2**63 + 2, HONEST)),
+        ):
             self.assertFalse(n.add(other))
-        for wrong in (replace(good, sig=good.sig[:-1] + bytes([good.sig[-1] ^ 1])), replace(good, target=(15, HONEST)),
-                      replace(good, target=(10, THIEF)), replace(good, source=(0, HONEST)),
-                      of("a", *link, chain_id=H(b"another", b"network")), replace(of("b", *link), pubkey=good.pubkey)):
+        for wrong in (
+            replace(good, sig=good.sig[:-1] + bytes([good.sig[-1] ^ 1])),
+            replace(good, target=(15, HONEST)),
+            replace(good, target=(10, THIEF)),
+            replace(good, source=(0, HONEST)),
+            of("a", *link, chain_id=H(b"another", b"network")),
+            replace(of("b", *link), pubkey=good.pubkey),
+        ):
             with self.assertRaises(Invalid):
                 n.add(wrong)
         self.assertEqual(n.all(), [])
         raw = good.encode()
         self.assertEqual(Statement.decode(raw), good)
-        for wrong in (raw[:-1], raw + b"x", b"", bytes([9]) + raw[1:], raw[:1] + bytes([4]) + raw[2:]):
+        for wrong in (
+            raw[:-1],
+            raw + b"x",
+            b"",
+            bytes([9]) + raw[1:],
+            raw[:1] + bytes([4]) + raw[2:],
+        ):
             with self.assertRaises(ValueError):
                 Statement.decode(wrong)
 
@@ -507,23 +703,30 @@ class CountingTests(unittest.TestCase):
             for name in "abc":
                 other = says(name, (5, THIEF), (10, THIEF), names=names, needed=needed)
                 self.assertFalse(n.add(other))
-                with self.assertRaises(Invalid):        # (nor if somebody writes our name on it)
+                with self.assertRaises(Invalid):  # (nor if somebody writes our name on it)
                     n.add(replace(other, circle=n.circle))
             self.assertEqual((n.agreed, n.signed, n.foul), (None, None, {}))
 
     def test_whoever_contradicts_itself_is_named(self):
-        for one, other in ((((5, HONEST), (10, HONEST)), ((5, HONEST), (10, THIEF))), (((5, HONEST), (20, HONEST)), ((10, HONEST), (15, HONEST))),
-                           (((10, HONEST), (15, HONEST)), ((5, HONEST), (20, HONEST)))):
+        for one, other in (
+            (((5, HONEST), (10, HONEST)), ((5, HONEST), (10, THIEF))),
+            (((5, HONEST), (20, HONEST)), ((10, HONEST), (15, HONEST))),
+            (((10, HONEST), (15, HONEST)), ((5, HONEST), (20, HONEST))),
+        ):
             n = self.notaries()
             n.add(says("a", *one))
             self.assertEqual(n.foul, {})
             self.assertTrue(n.add(says("a", *other)))
             self.assertEqual(list(n.foul), [key("a").addr])
-            other = self.notaries()                 # the proof of it goes on
+            other = self.notaries()  # the proof of it goes on
             other.take(n.brief())
             self.assertEqual(list(other.foul), list(n.foul))
-        n = self.notaries()                         # this is no contradiction
-        for link in (((5, HONEST), (10, HONEST)), ((5, HONEST), (15, HONEST)), ((15, HONEST), (20, HONEST))):
+        n = self.notaries()  # this is no contradiction
+        for link in (
+            ((5, HONEST), (10, HONEST)),
+            ((5, HONEST), (15, HONEST)),
+            ((15, HONEST), (20, HONEST)),
+        ):
             n.add(says("a", *link))
         self.assertEqual(n.foul, {})
 
@@ -536,8 +739,14 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(n.take(pair), (pair, None))
         self.assertEqual(n.take(pair), ([], None))
         self.assertEqual(list(n.foul), [key("a").addr])
-        for bad in ([pair[0], replace(says("b", GENESIS, (10, HONEST)), source=(5, HONEST))], [replace(pair[0], sig=pair[1].sig), pair[1]],
-                    [says("b", GENESIS, (10, HONEST)), replace(says("b", GENESIS, (10, HONEST)), target=(10, THIEF))]):
+        for bad in (
+            [pair[0], replace(says("b", GENESIS, (10, HONEST)), source=(5, HONEST))],
+            [replace(pair[0], sig=pair[1].sig), pair[1]],
+            [
+                says("b", GENESIS, (10, HONEST)),
+                replace(says("b", GENESIS, (10, HONEST)), target=(10, THIEF)),
+            ],
+        ):
             m = self.notaries()
             for name in "bcd":
                 m.add(says(name, (20, HONEST), (25, HONEST)))
@@ -547,23 +756,29 @@ class CountingTests(unittest.TestCase):
     def test_all_come_to_the_same_whatever_a_false_one_says(self):
         """The votes of a false one count, or who knows of it and who does not
         would go by different blocks, and honest ones wait for each other."""
-        votes = [says(name, GENESIS, (5, HONEST)) for name in "abc"] + [says("a", GENESIS, (5, THIEF))]
+        votes = [says(name, GENESIS, (5, HONEST)) for name in "abc"] + [
+            says("a", GENESIS, (5, THIEF))
+        ]
         for order in ((0, 1, 2, 3), (3, 0, 1, 2), (0, 3, 1, 2), (3, 2, 1, 0)):
             n = self.notaries()
             for i in order:
                 n.add(votes[i])
-            self.assertEqual((n.agreed, n.signed, list(n.foul)), ((5, HONEST), None, [key("a").addr]))
+            self.assertEqual(
+                (n.agreed, n.signed, list(n.foul)), ((5, HONEST), None, [key("a").addr])
+            )
 
     def test_the_proof_gets_through_beside_much_else_of_a_false_one(self):
         for false in "abcd":
             rest = [name for name in "abcd" if name != false][:2]
-            much = [says(false, GENESIS, (1000 + 5 * i, HONEST)) for i in range(8)] + [says(false, GENESIS, (1000, THIEF))]
+            much = [says(false, GENESIS, (1000 + 5 * i, HONEST)) for i in range(8)] + [
+                says(false, GENESIS, (1000, THIEF))
+            ]
             n, other = self.notaries(), self.notaries()
             n.take([says(name, GENESIS, (5, HONEST)) for name in (false, *rest)])
             for m in (n, other):
                 m.take(much)
             self.assertEqual((n.agreed, other.agreed), ((5, HONEST), None))
-            n.agreed = None                         # (counted once more, now that it is known to be false)
+            n.agreed = None  # (counted once more, now that it is known to be false)
             n._count(says(rest[0], GENESIS, (5, HONEST)))
             other.take(n.brief())
             self.assertEqual(other.agreed, (5, HONEST), false)
@@ -576,7 +791,7 @@ class CountingTests(unittest.TestCase):
                 n.add(replace(a, target=(height, HONEST)))
             self.assertLess(len(asked), 25)
             self.assertLessEqual(len(n.votes[key("a").addr]), notary_module.WAITING)
-            self.assertTrue(n.add(b))               # and it does not cost the others their turn
+            self.assertTrue(n.add(b))  # and it does not cost the others their turn
 
     def test_old_votes_said_again_cost_nothing(self):
         """Whoever collects what an honest one has said, and says it again
@@ -599,7 +814,9 @@ class CountingTests(unittest.TestCase):
         for height in range(15, 60, 5):
             n.take([says(name, (10, HONEST), (height, HONEST)) for name in "ad"])
         late, real = says("d", GENESIS, (10, HONEST)), Statement.holds
-        with mock.patch.object(Statement, "holds", lambda s, chain_id: checked.append(s) or real(s, chain_id)):
+        with mock.patch.object(
+            Statement, "holds", lambda s, chain_id: checked.append(s) or real(s, chain_id)
+        ):
             for hurried in (True, False):
                 self.assertFalse(n.add(late, hurried))
                 self.assertEqual(n.take([late], hurried), ([], None))
@@ -611,12 +828,23 @@ class CountingTests(unittest.TestCase):
                 n, cast = self.notaries(), []
                 for _ in range(150):
                     source = 5 * rng.randrange(12)
-                    vote = replace(says(rng.choice("abcd"), GENESIS, (5, HONEST)), source=(source, HONEST),
-                                   target=(source + 5 * rng.randrange(1, 4), rng.choice((HONEST, HONEST, THIEF))))
+                    vote = replace(
+                        says(rng.choice("abcd"), GENESIS, (5, HONEST)),
+                        source=(source, HONEST),
+                        target=(
+                            source + 5 * rng.randrange(1, 4),
+                            rng.choice((HONEST, HONEST, THIEF)),
+                        ),
+                    )
                     foul = len(n.foul)
                     cast.append(vote)
                     if n.add(vote, hurried=False):
-                        self.assertTrue(vote in n.all() or vote in n.carrying[vote.who].values() or len(n.foul) > foul, vote.link)
+                        self.assertTrue(
+                            vote in n.all()
+                            or vote in n.carrying[vote.who].values()
+                            or len(n.foul) > foul,
+                            vote.link,
+                        )
                         self.assertFalse(n.add(vote, hurried=False))
                 # However often all of it is said again, in whatever order, it comes to an end.
                 said, news = list(cast), []
@@ -644,18 +872,29 @@ class CountingTests(unittest.TestCase):
         a.take(pair)
         self.assertEqual(list(a.foul), [key("a").addr])
         for s in (20, 40, 60):
-            a.take([says(x, block(s), block(s + 5)) for x in "bcd"] + [says(x, block(s + 5), block(s + 20)) for x in "bc"])
+            a.take(
+                [says(x, block(s), block(s + 5)) for x in "bcd"]
+                + [says(x, block(s + 5), block(s + 20)) for x in "bc"]
+            )
             for told in (a.all(), a.brief()):
                 for hurried in (True, False):
                     b = self.notaries()
                     b.take(told, hurried)
-                    self.assertEqual((list(b.foul), b.signed, b.agreed), (list(a.foul), a.signed, a.agreed))
+                    self.assertEqual(
+                        (list(b.foul), b.signed, b.agreed), (list(a.foul), a.signed, a.agreed)
+                    )
                     self.assertEqual(b.digest(), a.digest())
 
     def test_the_highest_vote_of_each_is_told_first(self):
         n, block = self.notaries(), lambda h: (h, HONEST)
         n.take([says(x, block(10), block(15)) for x in "abc"])
-        n.take([says(x, block(15), block(20 + 5 * i)) for i in range(1, 8) for x in "abcd"[:2 if i > 1 else 4]])
+        n.take(
+            [
+                says(x, block(15), block(20 + 5 * i))
+                for i in range(1, 8)
+                for x in "abcd"[: 2 if i > 1 else 4]
+            ]
+        )
         size = len(says("a", block(10), block(15)).sig) + 200
         with mock.patch.object(notary_module, "MOST_AT_ONCE", 10 * size):
             told = n.brief()
@@ -669,19 +908,31 @@ class CountingTests(unittest.TestCase):
     def test_only_an_answer_of_a_notary_to_this_question_counts(self):
         roll, vote = Roll(self.notaries()), says("a", GENESIS, (25, HONEST))
         ask = word("a", "a", 7)
-        self.assertEqual(roll.take([word("b", "a", 7)]), ([], None))        # (no question yet)
+        self.assertEqual(roll.take([word("b", "a", 7)]), ([], None))  # (no question yet)
         good = word("b", "a", 7, agreed=5, vote=vote)
         self.assertEqual(Word.decode(good.encode()), good)
-        self.assertEqual(roll.take([good, ask]), ([ask, good], None))       # (in whatever order)
+        self.assertEqual(roll.take([good, ask]), ([ask, good], None))  # (in whatever order)
         self.assertEqual(roll.take([good, ask]), ([], None))
-        for other in (word("c", "a", 7, nonce=b"other"), word("c", "a", 6), word("e", "a", 7), word("c", "e", 7),
-                      word("c", "a", 7, names="abc"), word("b", "a", 7), word("a", "a", 7, nonce=b"other"), word("a", "a", 6),
-                      word("d", "d", 1, agreed=5)):
+        for other in (
+            word("c", "a", 7, nonce=b"other"),
+            word("c", "a", 6),
+            word("e", "a", 7),
+            word("c", "e", 7),
+            word("c", "a", 7, names="abc"),
+            word("b", "a", 7),
+            word("a", "a", 7, nonce=b"other"),
+            word("a", "a", 6),
+            word("d", "d", 1, agreed=5),
+        ):
             self.assertEqual(roll.take([other]), ([], None))
-        for bad in (replace(word("c", "a", 7), sig=good.sig), replace(word("c", "a", 7), agreed=10),
-                    word("c", "a", 7, chain_id=b"x" * 32), word("c", "a", 7, vote=says("b", GENESIS, (25, HONEST))),
-                    word("c", "a", 7, vote=replace(vote, target=(30, HONEST))),
-                    replace(word("d", "d", 1), sig=ask.sig)):
+        for bad in (
+            replace(word("c", "a", 7), sig=good.sig),
+            replace(word("c", "a", 7), agreed=10),
+            word("c", "a", 7, chain_id=b"x" * 32),
+            word("c", "a", 7, vote=says("b", GENESIS, (25, HONEST))),
+            word("c", "a", 7, vote=replace(vote, target=(30, HONEST))),
+            replace(word("d", "d", 1), sig=ask.sig),
+        ):
             news, wrong = roll.take([bad])
             self.assertEqual(news, [])
             self.assertIsInstance(wrong, Invalid)
@@ -691,9 +942,12 @@ class CountingTests(unittest.TestCase):
         roll = Roll(self.notaries())
         first, second = word("a", "a", 7), word("a", "a", 8, nonce=b"m")
         roll.take([first, word("b", "a", 7), word("b", "b", 3), word("a", "b", 3)])
-        self.assertEqual(roll.take([second]), ([], None))                   # (nobody asks as often as they like)
+        self.assertEqual(roll.take([second]), ([], None))  # (nobody asks as often as they like)
         self.assertTrue(roll.add(second, hurried=False))
-        self.assertEqual({(w.who, w.to) for w in roll.all()}, {(key(x).addr, key(y).addr) for x, y in ("aa", "bb", "ab")})
+        self.assertEqual(
+            {(w.who, w.to) for w in roll.all()},
+            {(key(x).addr, key(y).addr) for x, y in ("aa", "bb", "ab")},
+        )
         with mock.patch.object(notary_module, "ASK_PAUSE", 0):
             self.assertEqual(roll.take([word("a", "a", 9, nonce=b"k")])[1], None)
         self.assertEqual(roll.asked[key("a").addr].count, 9)
@@ -711,7 +965,8 @@ class CountingTests(unittest.TestCase):
         n = self.notaries()
         n.take([says("a", GENESIS, (2**62 - 2**62 % 5 + 5 * i, HONEST)) for i in range(8)])
         self.assertEqual(n.foul, {})
-        n.take([says("a", (5, HONEST), (10, HONEST))], hurried=True)       # (that one alone lies within the others)
+        # (that one alone lies within the others)
+        n.take([says("a", (5, HONEST), (10, HONEST))], hurried=True)
         self.assertEqual(list(n.foul), [key("a").addr])
 
     def test_the_vote_that_makes_enough_needs_no_turn(self):
@@ -733,8 +988,13 @@ class NodeTests(unittest.TestCase):
         Steady.now = 1_000_000
 
     def node(self, chain=None, folder=None, names="abcd", needed=None, **more) -> Node:
-        n = Node(more.pop("params", PARAMS), folder, clock=Steady(), notaries=Notaries(PARAMS.chain_id, addresses(names), needed) if names else None,
-                 **more)
+        n = Node(
+            more.pop("params", PARAMS),
+            folder,
+            clock=Steady(),
+            notaries=Notaries(PARAMS.chain_id, addresses(names), needed) if names else None,
+            **more,
+        )
         self.addCleanup(n.stop)
         for h in chain.main[1:] if chain else ():
             n.chain.add_block(chain.blocks[h])
@@ -758,7 +1018,9 @@ class NodeTests(unittest.TestCase):
         n.hear(self.votes(chain, height, height + EVERY, names))
 
     def votes(self, chain, source, target, names="abc") -> list:
-        return [says(name, (source, chain.main[source]), (target, chain.main[target])) for name in names]
+        return [
+            says(name, (source, chain.main[source]), (target, chain.main[target])) for name in names
+        ]
 
     def feed(self, n, chain) -> None:
         for h in chain.main[1:]:
@@ -783,10 +1045,11 @@ class NodeTests(unittest.TestCase):
         self.assertEqual((n.chain.settled, n.chain.firm), (0, 20))
         n._sync_round(f"http://127.0.0.1:{self.node(false, names=None).start()}")
         for h in false.main[11:]:
-            n.chain.add_block(false.blocks[h])      # (not even for a moment)
+            n.chain.add_block(false.blocks[h])  # (not even for a moment)
             self.assertEqual(n.chain.tip, real.tip)
         m = self.node(real)
-        m.hear(self.votes(real, 0, 20) + self.votes(false, 0, 40))          # (no honest one is barred from that)
+        # (no honest one is barred from that)
+        m.hear(self.votes(real, 0, 20) + self.votes(false, 0, 40))
         self.assertEqual(m.notaries.foul, {})
         self.assertEqual(m.chain.tip, real.tip)
         m._sync_round(f"http://127.0.0.1:{self.node(false, names=None).start()}")
@@ -795,8 +1058,8 @@ class NodeTests(unittest.TestCase):
     def test_what_they_have_not_signed_goes_by_work(self):
         real, false = self.chains()
         n = self.node(real)
-        self.settle(n, real, 20, "ab")              # not enough
-        self.settle(n, real, 5)                     # and before the two part
+        self.settle(n, real, 20, "ab")  # not enough
+        self.settle(n, real, 5)  # and before the two part
         self.assertEqual((n.chain.settled, n.chain.firm), (5, 10))
         self.feed(n, false)
         self.assertEqual(n.chain.tip, false.tip)
@@ -811,7 +1074,7 @@ class NodeTests(unittest.TestCase):
         self.settle(n, real, 20)
         self.assertEqual((n.chain.tip, n.chain.settled), (real.tip, 20))
         self.assertEqual(n.chain.state().root(), n.chain.headers[real.tip].state_root)
-        self.assertTrue(n.undone)                   # and says that history changed
+        self.assertTrue(n.undone)  # and says that history changed
         self.assertEqual(payment.nonce, 0)
 
     def test_a_block_that_is_not_here_yet_is_fetched_whatever_its_work(self):
@@ -861,7 +1124,8 @@ class NodeTests(unittest.TestCase):
                     self.feed(n, false)
                     self.assertEqual(n.chain.tip, real.tip)
                 n.stop()
-            n = self.node(folder=folder, names="efg")       # others are named now: what these said counts for nothing
+            # others are named now: what these said counts for nothing
+            n = self.node(folder=folder, names="efg")
             self.assertEqual(n.chain.settled, 0)
 
     def test_what_was_final_stays_so_after_a_restart(self):
@@ -881,7 +1145,8 @@ class NodeTests(unittest.TestCase):
             n = self.node(folder=folder)
             self.assertEqual((n.chain.settled, n.chain.tip), (20, real.main[25]))
             self.feed(n, real)
-            self.assertEqual((n.chain.settled, n.chain.firm), (40, 45))         # these blocks came after the word for them
+            # these blocks came after the word for them
+            self.assertEqual((n.chain.settled, n.chain.firm), (40, 45))
             n.stop()
             with mock.patch.object(Notaries, "take", lambda *_, **__: ([], None)):
                 self.assertEqual(self.node(folder=folder).chain.settled, 40)
@@ -915,6 +1180,7 @@ class NodeTests(unittest.TestCase):
             self.feed(n, real)
             self.settle(n, real, 40)
             return headers
+
         with mock.patch.object(n, "_peer_headers", slowly):
             n._learn(way, "http://127.0.0.1:9")
         self.assertIsNone(n.split)
@@ -938,7 +1204,7 @@ class NodeTests(unittest.TestCase):
         begin = Steady.now
         for at in (26, 27, 29):
             better = Chain(PARAMS, Steady())
-            for h in real.main[1:at + 1]:
+            for h in real.main[1 : at + 1]:
                 better.add_block(real.blocks[h])
             build(PARAMS, 25, THIEF, seconds=1, chain=better)
             n = self.node(real)
@@ -956,14 +1222,18 @@ class NodeTests(unittest.TestCase):
         good, late = self.node(real), self.node()
         url, get, asked = f"http://127.0.0.1:{good.start()}", good.handle_get, []
         good.handle_get = lambda path: (asked.append(path), get(path))[1]
-        with mock.patch.object(node_module, "SYNC_MAX_BLOCKS", 20), mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 30):
+        with (
+            mock.patch.object(node_module, "SYNC_MAX_BLOCKS", 20),
+            mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 30),
+        ):
             for i in range(8):
                 self.settle(good, real, 60 + 5 * i)
                 late._rests.clear()
                 late._heard_all.clear()
                 late._sync_round(url)
                 self.assertGreaterEqual(late.chain.height, min(120, 20 * (i + 1)))
-                if late.chain.height < 60:              # (once a goal is reached, the way to the next one is new)
+                # (once a goal is reached, the way to the next one is new)
+                if late.chain.height < 60:
                     self.assertEqual((late._way.goal[0], late._way.low), (60 + 5 * i + 5, 1))
         self.assertEqual(late.chain.tip, real.tip)
 
@@ -974,12 +1244,13 @@ class NodeTests(unittest.TestCase):
             return height, chain.main[height]
 
         def learn(way, chain, low, high):
-            way.add([chain.headers[h] for h in chain.main[low:high + 1]])
+            way.add([chain.headers[h] for h in chain.main[low : high + 1]])
+
         for below, met in ((named(real, 30), True), (named(false, 30), False)):
             old = Way(below)
             learn(old, real if met else false, 5, 30)
             self.assertEqual(old.low, 5)
-            between = Way(named(false, 40), old)            # (one that leads nowhere does not hide the first)
+            between = Way(named(false, 40), old)  # (one that leads nowhere does not hide the first)
             learn(between, false, 38, 40)
             way = Way(named(real, 50), between)
             learn(way, real, 40, 50)
@@ -987,7 +1258,7 @@ class NodeTests(unittest.TestCase):
             learn(way, real, 25, 39)
             self.assertEqual(way.low, 5 if met else 25)
             self.assertEqual(way.next, real.main[way.low - 1])
-            self.assertEqual([way.at(h) for h in range(way.low, 51)], real.main[way.low:51])
+            self.assertEqual([way.at(h) for h in range(way.low, 51)], real.main[way.low : 51])
         # The later one stands right after the earlier: nothing is asked again.
         way = Way(named(real, 31), old := Way(named(real, 30)))
         learn(old, real, 1, 30)
@@ -1004,7 +1275,7 @@ class NodeTests(unittest.TestCase):
 
     def test_votes_push_no_block_out(self):
         box = net.Outbox("http://127.0.0.1:9")
-        box._running = True                         # (nobody sends anything)
+        box._running = True  # (nobody sends anything)
         box.put("/block", {})
         for _ in range(50):
             box.put("/notary", {})
@@ -1024,10 +1295,16 @@ class NodeTests(unittest.TestCase):
         names._hear_from(url, named.handle_get("/status")[1])
         for n in (named, names):
             self.assertEqual((n.chain.settled, n.chain.firm), (10, 15))
-            self.assertEqual({(w.who, w.to) for w in n.roll.all()}, {(key(x).addr, key(y).addr) for x, y in ("aa", "bb", "ca")})
-        self.assertEqual({(s.who, s.link) for s in named.notaries.all()}, {(s.who, s.link) for s in names.notaries.all()})
+            self.assertEqual(
+                {(w.who, w.to) for w in n.roll.all()},
+                {(key(x).addr, key(y).addr) for x, y in ("aa", "bb", "ca")},
+            )
+        self.assertEqual(
+            {(s.who, s.link) for s in named.notaries.all()},
+            {(s.who, s.link) for s in names.notaries.all()},
+        )
         with mock.patch.object(node_module, "http_json", side_effect=AssertionError):
-            names._hear_from(url, named.handle_get("/status")[1])           # (nothing is left to say)
+            names._hear_from(url, named.handle_get("/status")[1])  # (nothing is left to say)
             # Nor is there with one that goes by others, or by nobody.
             for names_ in ("bcde", None):
                 names._hear_from(url, self.node(real, names=names_).handle_get("/status")[1])
@@ -1035,18 +1312,44 @@ class NodeTests(unittest.TestCase):
     def test_what_strangers_say_of_questions(self):
         n, m = self.node(), self.node(names=None)
         ask = word("a", "a", 1)
-        self.assertEqual(n.handle_post("/words", {"words": [ask.encode().hex()], "have": None}, "192.0.2.1"), (200, {"news": 1}))
-        self.assertEqual(n.handle_post("/words", {"words": [], "have": [ask.id, "x"]}, "192.0.2.1"), (200, {"words": [], "lacks": ["x"]}))
-        self.assertEqual(n.handle_post("/words", {"words": [], "have": []}, "192.0.2.1")[1]["words"], [ask.encode().hex()])
-        self.assertEqual(m.handle_post("/words", {"words": [ask.encode().hex()], "have": []}, "192.0.2.1"), (200, {"words": [], "lacks": []}))
-        self.assertEqual(m.handle_post("/words", {"words": [ask.encode().hex()], "have": None}, "192.0.2.1"), (200, {"news": 0}))
-        for bad in ({}, {"words": []}, {"words": 1, "have": None}, {"words": ["zz"], "have": None}, {"words": [], "have": [1]},
-                    {"words": [], "have": ["x"] * (MOST_WORDS + 1)}, {"words": [], "have": "x"}, {"words": ["00"], "have": []},
-                    {"words": [replace(ask, sig=bytes(len(ask.sig)), count=2).encode().hex()], "have": None}):
+        self.assertEqual(
+            n.handle_post("/words", {"words": [ask.encode().hex()], "have": None}, "192.0.2.1"),
+            (200, {"news": 1}),
+        )
+        self.assertEqual(
+            n.handle_post("/words", {"words": [], "have": [ask.id, "x"]}, "192.0.2.1"),
+            (200, {"words": [], "lacks": ["x"]}),
+        )
+        self.assertEqual(
+            n.handle_post("/words", {"words": [], "have": []}, "192.0.2.1")[1]["words"],
+            [ask.encode().hex()],
+        )
+        self.assertEqual(
+            m.handle_post("/words", {"words": [ask.encode().hex()], "have": []}, "192.0.2.1"),
+            (200, {"words": [], "lacks": []}),
+        )
+        self.assertEqual(
+            m.handle_post("/words", {"words": [ask.encode().hex()], "have": None}, "192.0.2.1"),
+            (200, {"news": 0}),
+        )
+        for bad in (
+            {},
+            {"words": []},
+            {"words": 1, "have": None},
+            {"words": ["zz"], "have": None},
+            {"words": [], "have": [1]},
+            {"words": [], "have": ["x"] * (MOST_WORDS + 1)},
+            {"words": [], "have": "x"},
+            {"words": ["00"], "have": []},
+            {
+                "words": [replace(ask, sig=bytes(len(ask.sig)), count=2).encode().hex()],
+                "have": None,
+            },
+        ):
             with mock.patch.object(notary_module, "ASK_PAUSE", 0):
                 try:
                     status = n.handle_post("/words", bad, "192.0.2.1")[0]
-                except (KeyError, TypeError, ValueError):       # (answered with a 400: see net.py)
+                except (KeyError, TypeError, ValueError):  # (answered with a 400: see net.py)
                     status = 400
                 self.assertGreaterEqual(status, 400, bad)
         self.assertEqual(n.roll.all(), [ask])
@@ -1081,20 +1384,27 @@ class NodeTests(unittest.TestCase):
         n = self.node(real)
         good, wrong = self.votes(real, 20, 25, "ab")
         wrong = replace(wrong, target=(25, THIEF))
-        status, _ = n.handle_post("/notary", {"statements": [good.encode().hex(), wrong.encode().hex()]}, "9.9.9.9")
+        status, _ = n.handle_post(
+            "/notary", {"statements": [good.encode().hex(), wrong.encode().hex()]}, "9.9.9.9"
+        )
         self.assertEqual(status, 400)
-        self.assertEqual(n.notaries.all(), [good])          # what was good before it counts
+        self.assertEqual(n.notaries.all(), [good])  # what was good before it counts
         self.assertEqual(n._strikes["9.9.9.9"][0], 1)
         for junk in (None, "x", [1], ["zz"], ["00"] * 10_000, {"a": 1}):
-            with self.assertRaises(ValueError):         # (which net.py answers with 400)
+            with self.assertRaises(ValueError):  # (which net.py answers with 400)
                 n.handle_post("/notary", {"statements": junk}, "9.9.9.9")
-        self.assertEqual(self.node(names=None).handle_post("/notary", {"statements": [good.encode().hex()]}, "9.9.9.9"), (200, {"news": 0}))
+        self.assertEqual(
+            self.node(names=None).handle_post(
+                "/notary", {"statements": [good.encode().hex()]}, "9.9.9.9"
+            ),
+            (200, {"news": 0}),
+        )
 
     def test_two_histories_signed(self):
         """More of them are false than can be borne. The node stays with what
         was settled first, and says so."""
         real, false = self.chains()
-        for known in (True, False):                 # whether it holds the other one already
+        for known in (True, False):  # whether it holds the other one already
             n = self.node(real)
             self.settle(n, real, 20)
             if known:
@@ -1104,7 +1414,7 @@ class NodeTests(unittest.TestCase):
                 n._sync_round(f"http://127.0.0.1:{self.node(false, names=None).start()}")
             self.assertEqual((n.chain.tip, n.chain.settled), (real.tip, 20))
             self.assertIn("Honest ones never do that", n.troubles()["notary_error"])
-            self.assertIsNone(n._wanted())          # nor does it go on asking for the other
+            self.assertIsNone(n._wanted())  # nor does it go on asking for the other
             self.settle(n, real, 25)
             self.assertEqual(n.chain.settled, 20)
 
@@ -1112,7 +1422,7 @@ class NodeTests(unittest.TestCase):
         real, false = self.chains()
         n = self.node(real)
         parent, others = real.main[26], []
-        for _ in range(12):                         # a third branch, after what they signed, heavier than the real one
+        for _ in range(12):  # a third branch, after what they signed, heavier than the real one
             Steady.now += 1
             block = side_block(n.chain, parent, bytes([3]) * 32)
             n.chain.add_block(block)
@@ -1128,7 +1438,7 @@ class NodeTests(unittest.TestCase):
     def test_an_anchor_and_notaries_together(self):
         real, false = self.chains()
         n = self.node(params=replace(PARAMS, anchor=(15, real.main[15])))
-        self.settle(n, false, 40)                   # they and the anchor say different things
+        self.settle(n, false, 40)  # they and the anchor say different things
         for chain in (false, real, false):
             for _ in range(2):
                 n._sync_round(f"http://127.0.0.1:{self.node(chain, names=None).start()}")
@@ -1139,7 +1449,9 @@ class NodeTests(unittest.TestCase):
         for chain in (false, real):
             for _ in range(2):
                 n._sync_round(f"http://127.0.0.1:{self.node(chain, names=None).start()}")
-        self.assertEqual((n.chain.tip, n.chain.settled, n.troubles()["notary_error"]), (real.tip, 20, None))
+        self.assertEqual(
+            (n.chain.tip, n.chain.settled, n.troubles()["notary_error"]), (real.tip, 20, None)
+        )
 
 
 WALLET = cli.cli_params("wallet-test", 4, 10)
@@ -1162,7 +1474,9 @@ class CommandTests(unittest.TestCase):
         for what in (patched(cli, "CATCH_UP", 0),):
             what.start()
             self.addCleanup(what.stop)
-        self.named = [x for name in "abcd" for x in ("--notary", cli.format_address(key(name).addr))]
+        self.named = [
+            x for name in "abcd" for x in ("--notary", cli.format_address(key(name).addr))
+        ]
 
     def grow(self, chain, count, miner, begin, end):
         for i in range(1, count + 1):
@@ -1170,7 +1484,14 @@ class CommandTests(unittest.TestCase):
             chain.add_block(mine(chain.build_block(miner), 0, 10**7))
 
     def node(self, chain, notaries=True) -> Node:
-        n = Node(WALLET, notaries=Notaries(WALLET.chain_id, addresses("abcd"), None, WALLET.edition_at) if notaries else None)
+        n = Node(
+            WALLET,
+            notaries=(
+                Notaries(WALLET.chain_id, addresses("abcd"), None, WALLET.edition_at)
+                if notaries
+                else None
+            ),
+        )
         self.addCleanup(n.stop)
         for h in chain.main[1:]:
             n.chain.add_block(chain.blocks[h])
@@ -1185,16 +1506,31 @@ class CommandTests(unittest.TestCase):
 
     def said(self, chain, height, names="abc") -> list:
         """Votes that make the block of that height final."""
-        return [says(name, (height, chain.main[height]), (height + 5, chain.main[height + 5]), WALLET.chain_id) for name in names]
+        return [
+            says(
+                name,
+                (height, chain.main[height]),
+                (height + 5, chain.main[height + 5]),
+                WALLET.chain_id,
+            )
+            for name in names
+        ]
 
     def balance(self, *nodes, named=True, who=HONEST, extra=()):
         urls = [x for n in nodes for x in ("--node", n.url)]
-        return run(*(self.named if named else ()), "verify-balance", cli.format_address(who), *urls, *extra, trust=False)
+        return run(
+            *(self.named if named else ()),
+            "verify-balance",
+            cli.format_address(who),
+            *urls,
+            *extra,
+            trust=False,
+        )
 
     def test_a_wallet_goes_by_what_they_signed(self):
         good, liar = self.node(self.real), self.node(self.false, notaries=False)
         good.hear(self.said(self.real, 25))
-        out, code = self.balance(liar, named=False)     # (without them: the one with more work)
+        out, code = self.balance(liar, named=False)  # (without them: the one with more work)
         self.assertIn("as of height 49", out)
         out, code = self.balance(good, liar)
         self.assertIsNone(code)
@@ -1241,7 +1577,11 @@ class CommandTests(unittest.TestCase):
             self.assertNotIn("(final)", out)
             # Nor is half a look at that chain gone on with, from before.
             path, half = wallet.view_path(params), LightClient(params)
-            half.sync(lambda height: [self.false.headers[h].encode() for h in self.false.main[height:height + 500]])
+            half.sync(
+                lambda height: [
+                    self.false.headers[h].encode() for h in self.false.main[height : height + 500]
+                ]
+            )
             self.assertGreater(half.base, 25)
             os.unlink(path) if os.path.exists(path) else None
             half.watch, half.watched = 0, None
@@ -1252,14 +1592,23 @@ class CommandTests(unittest.TestCase):
         good, liar = self.node(self.real), self.node(self.false, notaries=False)
         good.hear(self.said(self.real, 25))
         self.balance(good)
-        out, code = run("--anchor", f"5:{self.real.main[5].hex()}", "verify-balance", cli.format_address(HONEST), "--node", liar.url,
-                        trust=False)
+        out, code = run(
+            "--anchor",
+            f"5:{self.real.main[5].hex()}",
+            "verify-balance",
+            cli.format_address(HONEST),
+            "--node",
+            liar.url,
+            trust=False,
+        )
         self.assertIn("not the one that your notaries signed", out + str(code))
 
     def test_two_commands_at_once_lose_nothing(self):
         """The slower one heard less."""
         params, said = replace(WALLET, notaries=(tuple(addresses("abcd")), 3)), []
-        slow, quick = (Notaries(WALLET.chain_id, *params.notaries, WALLET.edition_at) for _ in range(2))
+        slow, quick = (
+            Notaries(WALLET.chain_id, *params.notaries, WALLET.edition_at) for _ in range(2)
+        )
         path = wallet._said_path(params, slow)
         for signers, height in ((quick, 25), (slow, 15)):
             signers.take(self.said(self.real, height))
@@ -1267,7 +1616,9 @@ class CommandTests(unittest.TestCase):
             wallet._keep_said(signers, path, said.append)
         votes, had = wallet._read_said(path, WALLET.edition_at)
         self.assertEqual((had, slow.signed), ((25, self.real.main[25]), (25, self.real.main[25])))
-        with mock.patch.object(files, "replace", side_effect=OSError(28, "No space left on device")):
+        with mock.patch.object(
+            files, "replace", side_effect=OSError(28, "No space left on device")
+        ):
             wallet._keep_said(quick, path, said.append)
         self.assertEqual(len(said), 1)
         self.assertIn("cannot be kept", said[0])
@@ -1280,7 +1631,9 @@ class CommandTests(unittest.TestCase):
         n.hear(self.said(n.chain, 35))
         send = (*self.named, "send", alice.file, cli.format_address(THIEF), 100000, "--node", n.url)
         run(*send, trust=False)
-        self.assertTrue(n.submit_block(mine(n.chain.build_block(THIEF, n.pool.payments()), 0, 10**7)))
+        self.assertTrue(
+            n.submit_block(mine(n.chain.build_block(THIEF, n.pool.payments()), 0, 10**7))
+        )
         self.assertEqual(n.pool.payments(), [])
         out, code = run(*send, trust=False)
         self.assertIn("may well be mined already, in a block after 35", str(code))
@@ -1298,13 +1651,18 @@ class CommandTests(unittest.TestCase):
         for chain, final in ((self.real, 25), (self.false, 0)):
             c = LightClient(replace(WALLET, signed=(25, self.real.main[25])))
             c._set([chain.headers[h] for h in chain.main], 0)
-            self.assertEqual((c.final, c.confirmed(3).height), (final, max(final, chain.height - 3)))
+            self.assertEqual(
+                (c.final, c.confirmed(3).height), (final, max(final, chain.height - 3))
+            )
 
     def test_each_set_of_notaries_has_its_own_view(self):
         who = tuple(addresses("abc"))
-        paths = [wallet.view_path(replace(WALLET, notaries=n)) for n in (None, (who, 2), (who, 3), (who[:2], 2), (who[::-1], 2))]
+        paths = [
+            wallet.view_path(replace(WALLET, notaries=n))
+            for n in (None, (who, 2), (who, 3), (who[:2], 2), (who[::-1], 2))
+        ]
         self.assertEqual(len(set(paths)), 4)
-        self.assertEqual(paths[1], paths[4])        # (whatever the order they are named in)
+        self.assertEqual(paths[1], paths[4])  # (whatever the order they are named in)
 
     def test_a_node_that_knows_it_is_wrong_vouches_for_nothing(self):
         """The wallet names nobody, but its own node does."""
@@ -1323,7 +1681,10 @@ class CommandTests(unittest.TestCase):
             behind.add_block(self.real.blocks[h])
         ask = (*self.named, "verify-balance", cli.format_address(HONEST), "--trust-node")
         final = self.said(self.real, 25)
-        agreed = [says(name, (0, self.real.main[0]), (25, self.real.main[25]), WALLET.chain_id) for name in "abc"]
+        agreed = [
+            says(name, (0, self.real.main[0]), (25, self.real.main[25]), WALLET.chain_id)
+            for name in "abc"
+        ]
         for catches_up, votes in ((True, agreed), (False, agreed), (True, final), (False, final)):
             fresh_wallet()
             n, slept = self.node(behind), []
@@ -1331,16 +1692,21 @@ class CommandTests(unittest.TestCase):
 
             def then(seconds):
                 if threading.current_thread() is not threading.main_thread():
-                    return real_sleep(seconds)          # (a thread of the node)
+                    return real_sleep(seconds)  # (a thread of the node)
                 slept.append(seconds)
                 if catches_up:
                     for h in self.real.main[21:]:
                         n.submit_block(self.real.blocks[h], relay=False)
                 real_sleep(0.05)
+
             with patched(cli, "CATCH_UP", 3), mock.patch.object(cli.time, "sleep", then):
                 out, _ = run(*ask, n.url, trust=False)
             self.assertEqual(out.count("waiting a few seconds"), 1)
-            said = [line for line in out.split("\n") if line.startswith(("NOTE: " + wallet.UNSURE, "NOTE: the chain shown has"))]
+            said = [
+                line
+                for line in out.split("\n")
+                if line.startswith(("NOTE: " + wallet.UNSURE, "NOTE: the chain shown has"))
+            ]
             self.assertEqual(bool(said), not catches_up, out)
             self.assertEqual(len(said), len(set(said)))
             self.assertEqual("NOT VOUCHED" in out, not catches_up)
@@ -1350,24 +1716,40 @@ class CommandTests(unittest.TestCase):
         n, alice = self.node(self.real), key("alice")
         for _ in range(3):
             n.submit_block(mine(n.chain.build_block(alice.addr), 0, 10**7))
+
         def soon():
             while not n.pool.payments():
                 time.sleep(0.05)
             while n.chain.height < 40:
                 n.submit_block(mine(n.chain.build_block(THIEF, n.pool.payments()), 0, 10**7))
             n.hear(self.said(n.chain, 35))
+
         helper = threading.Thread(target=soon)
         helper.start()
         self.addCleanup(helper.join)
-        out, code = run(*self.named, "send", alice.file, cli.format_address(THIEF), 100000, "--trust-node", n.url,
-                        "--wait", 40, "--wait-confirmations", 500, trust=False)
+        out, code = run(
+            *self.named,
+            "send",
+            alice.file,
+            cli.format_address(THIEF),
+            100000,
+            "--trust-node",
+            n.url,
+            "--wait",
+            40,
+            "--wait-confirmations",
+            500,
+            trust=False,
+        )
         self.assertIn("it is final", out + str(code))
 
     def test_naming_them(self):
         a, b = (cli.format_address(key(n).addr) for n in "ab")
         good = self.node(self.real)
         ask = ("balance", cli.format_address(HONEST), "--node", good.url)
-        self.assertIn("half", run("--notary", a, "--notary", b, "--notaries-needed", 1, *ask)[1] or "")
+        self.assertIn(
+            "half", run("--notary", a, "--notary", b, "--notaries-needed", 1, *ask)[1] or ""
+        )
         self.assertIsNone(wallet.notaries_of(WALLET))
         out, code = run("--notary", a, "--notary", b, *ask)
         self.assertIn("2 of these 2", out)
@@ -1383,8 +1765,21 @@ class CommandTests(unittest.TestCase):
         self.assertIn("cannot be read", run(*ask)[1])
 
     def sign(self, name, n, *extra, first=True, named=None, alone=True):
-        return run(*(self.named if named is None else named), "notary", key(name).file, "--depth", 3, "--time", 1, "--trust-node", n.url,
-                   *(["--first-time"] if first else []), *(["--alone"] if alone else []), *extra, trust=False)
+        return run(
+            *(self.named if named is None else named),
+            "notary",
+            key(name).file,
+            "--depth",
+            3,
+            "--time",
+            1,
+            "--trust-node",
+            n.url,
+            *(["--first-time"] if first else []),
+            *(["--alone"] if alone else []),
+            *extra,
+            trust=False,
+        )
 
     def record(self, name) -> str:
         path = key(name).file + ".notary"
@@ -1412,25 +1807,39 @@ class CommandTests(unittest.TestCase):
         self.assertIn("signed block 25", self.sign("a", n)[0])
         n.stop()
         other = "--forget-node", n.url
-        self.assertIn("signed block 50", self.sign("a", m, *other, first=False)[0])     # (from the first block of all, so nothing is spanned)
+        # (from the first block of all, so nothing is spanned)
+        self.assertIn("signed block 50", self.sign("a", m, *other, first=False)[0])
         self.assertEqual(m.notaries.foul, {})
         self.assertIsNone(m.notaries.agreed)
-        m.hear([says(name, (0, self.false.main[0]), (55, self.false.main[55]), WALLET.chain_id) for name in "bcd"])
-        self.assertNotIn("signed block", self.sign("a", m, first=False)[0])       # (nothing is 3 deep after 55 yet)
+        m.hear(
+            [
+                says(name, (0, self.false.main[0]), (55, self.false.main[55]), WALLET.chain_id)
+                for name in "bcd"
+            ]
+        )
+        # (nothing is 3 deep after 55 yet)
+        self.assertNotIn("signed block", self.sign("a", m, first=False)[0])
         self.grow_node(m, 10)
         self.assertIn("from block 55 on", self.sign("a", m, first=False)[0])
 
     def test_a_notary_whose_node_lags_or_errs_stays_silent(self):
         m = self.node(self.false)
         self.record("a")
-        self.passes_on(m, self.said(self.real, 25))                         # it shows another chain than was agreed on
+        self.passes_on(m, self.said(self.real, 25))  # it shows another chain than was agreed on
         out, _ = self.sign("a", m)
         self.assertIn("cannot sign now", out)
         self.assertNotIn("signed block", out)
         fresh_wallet()
-        with open(key("a").file + ".notary", "w") as f:                     # this key voted from 40 on, and nobody knows more of it
-            json.dump({f"{WALLET.chain_id.hex()}.{circle_of(addresses('abcd'), 3).hex()}": {
-                "votes": [[4, [40, "00" * 32], [45, "00" * 32]]]}}, f)
+        # this key voted from 40 on, and nobody knows more of it
+        with open(key("a").file + ".notary", "w") as f:
+            json.dump(
+                {
+                    f"{WALLET.chain_id.hex()}.{circle_of(addresses('abcd'), 3).hex()}": {
+                        "votes": [[4, [40, "00" * 32], [45, "00" * 32]]]
+                    }
+                },
+                f,
+            )
         out, _ = self.sign("a", self.node(self.false), first=False)
         self.assertIn("has voted from block 40 on", out)
         self.assertNotIn("signed block", out)
@@ -1438,14 +1847,18 @@ class CommandTests(unittest.TestCase):
     def test_a_notary_finds_the_last_agreed_block_however_old(self):
         """They were silent for longer than headers are kept here. A node that
         shows another history must not get it to vote from a block that is not in it."""
-        votes = [says(name, (0, self.real.main[0]), (15, self.real.main[15]), WALLET.chain_id) for name in "bcd"]
+        votes = [
+            says(name, (0, self.real.main[0]), (15, self.real.main[15]), WALLET.chain_id)
+            for name in "bcd"
+        ]
         with mock.patch.object(light, "KEEP", 12):
             for chain, may in ((self.real, True), (self.false, False)):
                 fresh_wallet()
                 path = self.record("a")
                 n = self.node(chain)
                 n.notaries.take(votes)
-                n._settle, n._lacking_signed = (lambda: []), (lambda: None)     # (a node that says all is well)
+                # (a node that says all is well)
+                n._settle, n._lacking_signed = (lambda: []), (lambda: None)
                 out, _ = self.sign("a", n)
                 self.assertEqual("from block 15 on" in out, may, out)
                 self.assertEqual("signed block" in out, may)
@@ -1465,14 +1878,31 @@ class CommandTests(unittest.TestCase):
             f.write("{nonsense")
         self.assertIn("cannot be read", self.sign("a", n)[1])
         x = "00" * 32
-        for wrong in ({}, [], {"votes": []}, {"votes": None}, *({"votes": [vote]} for vote in (
-                [3, [0, x], [5, "00"]], [3, [5, x], [5, x]], [3, [0, x]], [3, [0, x], None], ["3", [0, x], [5, x]], [3, [0, x], ["5", x]]))):
+        for wrong in (
+            {},
+            [],
+            {"votes": []},
+            {"votes": None},
+            *(
+                {"votes": [vote]}
+                for vote in (
+                    [3, [0, x], [5, "00"]],
+                    [3, [5, x], [5, x]],
+                    [3, [0, x]],
+                    [3, [0, x], None],
+                    ["3", [0, x], [5, x]],
+                    [3, [0, x], ["5", x]],
+                )
+            ),
+        ):
             with open(path, "w") as f:
                 json.dump({name: wrong}, f)
             self.assertIn("makes no sense", str(self.sign("a", n, first=False)[1]), wrong)
         self.assertIn("has a record already", self.sign("a", n)[1])
         os.unlink(path)
-        with mock.patch.object(files, "replace", side_effect=OSError(28, "No space left on device")):
+        with mock.patch.object(
+            files, "replace", side_effect=OSError(28, "No space left on device")
+        ):
             self.sign("a", n)
         self.assertEqual(n.notaries.all(), [])
         # The record is lost, but the node still has what this key said.
@@ -1484,7 +1914,12 @@ class CommandTests(unittest.TestCase):
     def test_only_its_own_node_and_only_once(self):
         n = self.node(self.real)
         self.record("a")
-        self.assertIn("--trust-node", run(*self.named, "notary", key("a").file, "--node", n.url, "--first-time", trust=False)[1])
+        self.assertIn(
+            "--trust-node",
+            run(*self.named, "notary", key("a").file, "--node", n.url, "--first-time", trust=False)[
+                1
+            ],
+        )
         wallet.remember_notaries(WALLET, None)
         self.assertIn("name them all here", self.sign("a", n, named=())[1])
         wallet.remember_notaries(WALLET, (tuple(addresses("bcd")), 3))
@@ -1492,8 +1927,21 @@ class CommandTests(unittest.TestCase):
         wallet.remember_notaries(WALLET, None)
         fresh_wallet()
         # Its own node is away, and somebody else's shows a chain.
-        out, _ = run(*self.named, "notary", key("a").file, "--depth", 3, "--time", 1, "--first-time", "--trust-node",
-                     "http://127.0.0.1:9", "--node", self.node(self.false).url, trust=False)
+        out, _ = run(
+            *self.named,
+            "notary",
+            key("a").file,
+            "--depth",
+            3,
+            "--time",
+            1,
+            "--first-time",
+            "--trust-node",
+            "http://127.0.0.1:9",
+            "--node",
+            self.node(self.false).url,
+            trust=False,
+        )
         self.assertIn("your own node does not answer", out)
         self.assertNotIn("signed block", out)
         lock = os.open(key("a").file + ".notary.lock", os.O_RDWR | os.O_CREAT)
@@ -1507,13 +1955,21 @@ class CommandTests(unittest.TestCase):
     def test_it_does_not_end_over_a_passing_fault(self):
         n = self.node(self.real)
         self.record("a")
-        real, left = sig.sign, [subprocess.TimeoutExpired("openssl", 1), sig.SignatureError("no OpenSSL"), KeyError("x")]
+        real, left = sig.sign, [
+            subprocess.TimeoutExpired("openssl", 1),
+            sig.SignatureError("no OpenSSL"),
+            KeyError("x"),
+        ]
 
         def sign(*args, **more):
             if left:
                 raise left.pop()
             return real(*args, **more)
-        with mock.patch.object(sig, "sign", sign), mock.patch.object(cli.time, "sleep", lambda s: real_sleep(0.05)):
+
+        with (
+            mock.patch.object(sig, "sign", sign),
+            mock.patch.object(cli.time, "sleep", lambda s: real_sleep(0.05)),
+        ):
             out, code = self.sign("a", n, "--time", 3)
         self.assertIsNone(code, out)
         for name in ("TimeoutExpired", "SignatureError", "KeyError"):
@@ -1531,27 +1987,43 @@ class CommandTests(unittest.TestCase):
             for w in words:
                 if w.asks and n.roll.asked.get(w.who) == w:
                     for name in names:
-                        a = Word(key(name).suite, key(name).pub, w.circle, w.to, w.count, w.nonce, agreed, vote.encode() if vote else b"")
-                        hear([replace(a, sig=sig.sign(key(name).file, a.message(WALLET.chain_id)))], source)
+                        a = Word(
+                            key(name).suite,
+                            key(name).pub,
+                            w.circle,
+                            w.to,
+                            w.count,
+                            w.nonce,
+                            agreed,
+                            vote.encode() if vote else b"",
+                        )
+                        hear(
+                            [replace(a, sig=sig.sign(key(name).file, a.message(WALLET.chain_id)))],
+                            source,
+                        )
             return news
+
         n.hear_words = answer
 
     def test_all_put_back_from_a_copy(self):
         """The record, the wallet and the node's folder of one moment. Only
         other notaries know what this key has signed since."""
         self.record("a")
-        pause = mock.patch.object(notary_module, "ASK_PAUSE", 0.0)          # (it starts four times here within seconds)
+        # (it starts four times here within seconds)
+        pause = mock.patch.object(notary_module, "ASK_PAUSE", 0.0)
         pause.start()
         self.addCleanup(pause.stop)
         real = self.real
-        cast = says("a", (15, real.main[15]), (25, real.main[25]), WALLET.chain_id)         # (after the copy was made)
+        # (after the copy was made)
+        cast = says("a", (15, real.main[15]), (25, real.main[25]), WALLET.chain_id)
         n, judge = self.node(real), self.node(real)
         n.hear(self.said(real, 5))
         judge.hear([*self.said(real, 5), *self.said(real, 10), cast])
         out, _ = self.sign("a", n, alone=False)
         self.assertIn("0 of the 2 needed have answered. Not yet: ", out)
         self.assertIn(cli.format_address(key("b").addr), out)
-        # A neighbour that has the same, for it has all of it from here, says nothing. Nor does one of two who are needed.
+        # A neighbour that has the same, for it has all of it from here, says nothing. Nor does one
+        # of two who are needed.
         new = self.node(real)
         for _ in range(2):
             new._hear_from(n.url, n.handle_get("/status")[1])
@@ -1560,7 +2032,8 @@ class CommandTests(unittest.TestCase):
         self.answers(n, "b", 15, cast)
         out, _ = self.sign("a", n, "--time", 6, first=False, alone=False)
         self.assertEqual(len(n.roll.answers), 1)
-        self.assertIn("0 of the 2 needed", out)                             # (that one knows of a later agreed block than is known here)
+        # (that one knows of a later agreed block than is known here)
+        self.assertIn("0 of the 2 needed", out)
         self.assertNotIn("1 of the 2 needed", out)
         n.hear(self.said(real, 10))
         out, _ = self.sign("a", n, "--time", 12, first=False, alone=False)
@@ -1574,7 +2047,10 @@ class CommandTests(unittest.TestCase):
         self.assertIn("signed block 30", out)
         judge.hear(n.notaries.all())
         self.assertEqual(judge.notaries.foul, {})
-        self.assertIn((15, 30), {(s.source[0], s.target[0]) for s in judge.notaries.all() if s.who == key("a").addr})
+        self.assertIn(
+            (15, 30),
+            {(s.source[0], s.target[0]) for s in judge.notaries.all() if s.who == key("a").addr},
+        )
 
     def test_a_record_that_was_put_back_needs_an_answer_of_all(self):
         """Two of three answer, and neither knows of a vote that made nothing
@@ -1592,32 +2068,39 @@ class CommandTests(unittest.TestCase):
         shutil.copy2(path, copy_)
         self.grow_node(n, 5)
         self.answers(n, "bc", 10)
-        out, _ = self.sign("a", n, "--time", 10, first=False, alone=False)      # (an ordinary restart)
+        out, _ = self.sign("a", n, "--time", 10, first=False, alone=False)  # (an ordinary restart)
         self.assertIn("signed block 30", out)
-        for how in (lambda: shutil.copyfile(copy_, path), lambda: os.replace(shutil.copy2(copy_, copy_ + "2"), path)):
+        for how in (
+            lambda: shutil.copyfile(copy_, path),
+            lambda: os.replace(shutil.copy2(copy_, copy_ + "2"), path),
+        ):
             how()
             self.grow_node(n, 5)
-            for _ in range(2):                                              # (the doubt outlasts a restart, though it writes there)
+            for _ in range(2):  # (the doubt outlasts a restart, though it writes there)
                 out, _ = self.sign("a", n, "--time", 5, first=False, alone=False)
                 self.assertIn("is not the file that was written here last", out)
-                self.assertIn(cli.format_address(key("d").addr), out[out.index("Not yet"):])
-                self.assertNotIn(cli.format_address(key("c").addr), out[out.rindex("Not yet"):])
+                self.assertIn(cli.format_address(key("d").addr), out[out.index("Not yet") :])
+                self.assertNotIn(cli.format_address(key("c").addr), out[out.rindex("Not yet") :])
                 self.assertNotRegex(out, r":\d\d signed block")
         self.answers(n, "d", 10)
         out, _ = self.sign("a", n, "--time", 12, first=False, alone=False)
         self.assertRegex(out, r":\d\d signed block")
         with open(path) as f:
             self.assertNotIn("doubt", json.load(f))
-        shutil.copy2(path, copy_)                                           # (the same to the last byte and the same date)
+        shutil.copy2(path, copy_)  # (the same to the last byte and the same date)
         os.replace(copy_, path)
-        self.assertIn("is not the file that was written here last",
-                      self.sign("a", self.node(real), "--forget-node", n.url, first=False, alone=False)[0])
+        self.assertIn(
+            "is not the file that was written here last",
+            self.sign("a", self.node(real), "--forget-node", n.url, first=False, alone=False)[0],
+        )
         self.assertEqual(n.notaries.foul, {})
 
     def test_it_names_its_own_node_if_that_is_the_cause(self):
         n = self.node(self.real, notaries=False)
         self.record("a")
-        self.assertIn("your own node does not go by these notaries", self.sign("a", n, alone=False)[0])
+        self.assertIn(
+            "your own node does not go by these notaries", self.sign("a", n, alone=False)[0]
+        )
 
     def test_an_old_question_of_its_own_is_no_other_program(self):
         n = self.node(self.real)
@@ -1637,6 +2120,7 @@ class CommandTests(unittest.TestCase):
                 if len(seen) == 1:
                     n.roll.add(old, hurried=False)
             real_sleep(0.05)
+
         self.grow_node(n, 5)
         with mock.patch.object(cli.time, "sleep", then):
             out, _ = self.sign("a", n, "--time", 6, first=False)
@@ -1651,8 +2135,8 @@ class CommandTests(unittest.TestCase):
         vote = says("b", (25, self.real.main[25]), (30, self.real.main[30]), WALLET.chain_id)
         n.hear([vote])
         n.hear_words([word("b", "b", 5, chain_id=WALLET.chain_id)])
-        self.sign("a", n, alone=False)                                      # (it answers though it may not sign yet)
-        answer, = (w for w in n.roll.all() if not w.asks)
+        self.sign("a", n, alone=False)  # (it answers though it may not sign yet)
+        (answer,) = (w for w in n.roll.all() if not w.asks)
         self.assertEqual((answer.who, answer.to, answer.agreed), (key("a").addr, key("b").addr, 25))
         self.assertEqual(Statement.decode(answer.vote), vote)
         # The same key is started once more, somewhere else, while this one runs.
@@ -1660,13 +2144,14 @@ class CommandTests(unittest.TestCase):
         seen = []
 
         def then(s):
-            # (The node's own threads sleep too. Were it told by one of them before the command has asked, the command
-            # would be the later start of the two.)
+            # (The node's own threads sleep too. Were it told by one of them before the command has
+            # asked, the command would be the later start of the two.)
             if threading.current_thread() is threading.main_thread():
                 seen.append(s)
                 if len(seen) == 1:
                     n.roll.add(later, hurried=False)
             real_sleep(0.05)
+
         self.grow_node(n, 5)
         with mock.patch.object(cli.time, "sleep", then):
             out, _ = self.sign("a", n, "--time", 6, first=False)
@@ -1677,8 +2162,15 @@ class CommandTests(unittest.TestCase):
         answer. It went on as if nothing were known."""
         for keep in (20, 5000):
             fresh_wallet()
-            with mock.patch.object(light, "KEEP", keep), patched(wallet, "host_of", lambda url: url):
-                good, *bad = self.node(self.real), self.node(self.false, notaries=False), self.node(self.false, notaries=False)
+            with (
+                mock.patch.object(light, "KEEP", keep),
+                patched(wallet, "host_of", lambda url: url),
+            ):
+                good, *bad = (
+                    self.node(self.real),
+                    self.node(self.false, notaries=False),
+                    self.node(self.false, notaries=False),
+                )
                 good.hear(self.said(self.real, 25))
                 self.balance(good)
                 real, left = sig.verify, [1]
@@ -1688,19 +2180,24 @@ class CommandTests(unittest.TestCase):
                         left.pop()
                         raise sig.CannotCheck("too busy")
                     return real(*args, **more)
+
                 with mock.patch.object(sig, "verify", verify):
                     out, code = self.balance(*bad, who=THIEF)
                 self.assertIn("cannot be checked just now", str(code))
                 self.assertNotIn("balance:", out)
-                self.assertIn("not the one that your notaries signed", str(self.balance(*bad, who=THIEF)[1]))
+                self.assertIn(
+                    "not the one that your notaries signed", str(self.balance(*bad, who=THIEF)[1])
+                )
                 self.assertIn("up to block 25", self.balance(good, *bad)[0])
 
     def test_what_was_final_is_not_held_of_the_chain_that_replaced_it(self):
         c = LightClient(replace(WALLET, signed=(20, self.real.main[20])))
-        shown = lambda chain: lambda height: [chain.headers[h].encode() for h in chain.main[height:height + 500]]
+        shown = lambda chain: lambda height: [
+            chain.headers[h].encode() for h in chain.main[height : height + 500]
+        ]
         c.sync(shown(self.real))
         self.assertEqual(c.held, (20, self.real.main[20]))
-        c.params = WALLET                                                   # (what is final is not known today)
+        c.params = WALLET  # (what is final is not known today)
         c.sync(shown(self.false))
         self.assertEqual(c.tip.hash, self.false.tip)
         self.assertIsNone(c.held)
@@ -1715,28 +2212,50 @@ class CommandTests(unittest.TestCase):
         params = replace(WALLET, notaries=(tuple(sorted(addresses("abcd"))), 3))
         with mock.patch.object(light, "KEEP", 80):
             n = self.node(real)
-            look = lambda n, client=None: wallet.open_view(params, wallet.Nodes([n.url], [n.url]), [n.url], False, client, None, lambda text: None)
+            look = lambda n, client=None: wallet.open_view(
+                params,
+                wallet.Nodes([n.url], [n.url]),
+                [n.url],
+                False,
+                client,
+                None,
+                lambda text: None,
+            )
             self.assertEqual(look(n).vouched, "your own node")
             n, client = self.node(short), None
             n.hear(self.said(real, 5))
             for _ in range(4):
                 client = look(n, client)
-                self.assertEqual((client.vouched, client.anchored, client.height), ("your own node", True, 126))
+                self.assertEqual(
+                    (client.vouched, client.anchored, client.height), ("your own node", True, 126)
+                )
 
     def test_a_deceived_wallet_is_told_though_the_look_begins_anew(self):
         for keep in (5000, 30):
             fresh_wallet()
-            with mock.patch.object(light, "KEEP", keep), patched(wallet, "host_of", lambda url: url):
-                good, *bad = self.node(self.real), self.node(self.false, notaries=False), self.node(self.false, notaries=False)
+            with (
+                mock.patch.object(light, "KEEP", keep),
+                patched(wallet, "host_of", lambda url: url),
+            ):
+                good, *bad = (
+                    self.node(self.real),
+                    self.node(self.false, notaries=False),
+                    self.node(self.false, notaries=False),
+                )
                 self.assertIn("two nodes on different hosts", self.balance(*bad)[0])
                 good.hear(self.said(self.real, 20))
-                self.assertIn("another that replaced it" if keep == 30 else "has been replaced by another", self.balance(good)[0])
+                self.assertIn(
+                    "another that replaced it" if keep == 30 else "has been replaced by another",
+                    self.balance(good)[0],
+                )
 
     def test_what_cannot_be_read_stops_and_says_so(self):
         good, liar = self.node(self.real), self.node(self.false, notaries=False)
         good.hear(self.said(self.real, 25))
         self.balance(good)
-        path, = (os.path.join(wallet.home(), f) for f in os.listdir(wallet.home()) if f.endswith(".said"))
+        (path,) = (
+            os.path.join(wallet.home(), f) for f in os.listdir(wallet.home()) if f.endswith(".said")
+        )
         with open(path) as f:
             kept = json.load(f)
         kept["statements"][0] = kept["statements"][0][:-4] + "0000"
@@ -1745,7 +2264,18 @@ class CommandTests(unittest.TestCase):
         self.assertIn(f"{path} cannot be read", str(self.balance(liar)[1]))
         with open(path, "rb+") as f:
             f.truncate(os.path.getsize(path) - 5)
-        for out, code in (self.balance(liar), run("--notary", "none", "verify-balance", cli.format_address(HONEST), "--node", liar.url, trust=False)):
+        for out, code in (
+            self.balance(liar),
+            run(
+                "--notary",
+                "none",
+                "verify-balance",
+                cli.format_address(HONEST),
+                "--node",
+                liar.url,
+                trust=False,
+            ),
+        ):
             self.assertIn(f"{path} cannot be read", str(code))
             self.assertNotIn("balance:", out)
         self.assertEqual(wallet.notaries_of(WALLET)[1], 3)
@@ -1765,40 +2295,71 @@ class CommandTests(unittest.TestCase):
                     super().__init__(*args, **more)
                     made.append(self)
                     raise wallet.Stop("enough")
+
             with patched(cli, "Node", Made):
                 out, code = run(*options, "node", "--data", folder, trust=False)
             for n in made:
                 n.stop()
             return made[0] if made else None, out, str(code)
-        for options, kept in (((), 25), (("--anchor", "none"), None), (("--anchor", f"15:{real.main[15].hex()}"), 15)):
+
+        for options, kept in (
+            ((), 25),
+            (("--anchor", "none"), None),
+            (("--anchor", f"15:{real.main[15].hex()}"), 15),
+        ):
             fresh_wallet()
             with tempfile.TemporaryDirectory() as folder:
-                n = Node(WALLET, folder, notaries=Notaries(WALLET.chain_id, addresses("abcd"), None, WALLET.edition_at))
+                n = Node(
+                    WALLET,
+                    folder,
+                    notaries=Notaries(WALLET.chain_id, addresses("abcd"), None, WALLET.edition_at),
+                )
                 for h in real.main[1:]:
                     n.chain.add_block(real.blocks[h])
                 n.hear(self.said(real, 25))
                 n.stop()
                 self.assertIsNone(wallet.last_final(WALLET, (tuple(addresses("abcd")), 3)))
                 n, out, _ = start(*options)
-                self.assertEqual(wallet.anchor_of(WALLET), (kept, real.main[kept]) if kept else None)
+                self.assertEqual(
+                    wallet.anchor_of(WALLET), (kept, real.main[kept]) if kept else None
+                )
                 self.assertEqual("stays so" in out, kept == 25)
                 self.assertEqual(n.params.anchor, wallet.anchor_of(WALLET))
         # Damaged: nothing is lost without a word. Of another network: nothing is taken from it.
         fresh_wallet()
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "notary.dat")
-            votes = self.said(real, 25)                                     # (one vote damaged: the others show that it is of this network)
+            # (one vote damaged: the others show that it is of this network)
+            votes = self.said(real, 25)
             for spoilt, kept in ((1, (25, real.main[25])), (3, None)):
                 with open(path, "w") as f:
-                    json.dump({"statements": [(replace(v, sig=bytes(len(v.sig))) if i < spoilt else v).encode().hex() for i, v in enumerate(votes)],
-                               "final": [25, real.main[25].hex(), 4]}, f)
+                    json.dump(
+                        {
+                            "statements": [
+                                (replace(v, sig=bytes(len(v.sig))) if i < spoilt else v)
+                                .encode()
+                                .hex()
+                                for i, v in enumerate(votes)
+                            ],
+                            "final": [25, real.main[25].hex(), 4],
+                        },
+                        f,
+                    )
                 _, _, code = start()
                 self.assertEqual(wallet.anchor_of(WALLET), kept)
                 self.assertEqual("cannot be read" in code, kept is None)
                 fresh_wallet()
             with open(path, "w") as f:
-                json.dump({"statements": [v.encode().hex() for v in votes], "final": [25, real.main[25].hex(), 4]}, f)
-            with patched(wallet, "remember_anchor", side_effect=PermissionError(13, "Permission denied")):
+                json.dump(
+                    {
+                        "statements": [v.encode().hex() for v in votes],
+                        "final": [25, real.main[25].hex(), 4],
+                    },
+                    f,
+                )
+            with patched(
+                wallet, "remember_anchor", side_effect=PermissionError(13, "Permission denied")
+            ):
                 self.assertIn("cannot be kept (Permission denied)", start()[2])
             with open(path, "w") as f:
                 f.write("{")
@@ -1807,7 +2368,10 @@ class CommandTests(unittest.TestCase):
             self.assertIn("cannot be read", code)
             other = [says(name, (25, HONEST), (30, HONEST)) for name in "abc"]
             with open(path, "w") as f:
-                json.dump({"statements": [v.encode().hex() for v in other], "final": [25, HONEST.hex()]}, f)
+                json.dump(
+                    {"statements": [v.encode().hex() for v in other], "final": [25, HONEST.hex()]},
+                    f,
+                )
             start()
             self.assertIsNone(wallet.anchor_of(WALLET))
 
@@ -1815,13 +2379,23 @@ class CommandTests(unittest.TestCase):
         """What was kept of a rival's chain begins above the final block, so
         nobody can see there that it does not have that one."""
         with mock.patch.object(light, "KEEP", 20):
-            good, *bad = self.node(self.real), self.node(self.false, notaries=False), self.node(self.false, notaries=False)
+            good, *bad = (
+                self.node(self.real),
+                self.node(self.false, notaries=False),
+                self.node(self.false, notaries=False),
+            )
             busy = [True]
             for n in bad:
+
                 def handle(path, get=n.handle_get):
-                    if busy[0] and path.startswith("/headers/from/") and int(path.split("/")[-1]) > self.false.height:
+                    if (
+                        busy[0]
+                        and path.startswith("/headers/from/")
+                        and int(path.split("/")[-1]) > self.false.height
+                    ):
                         return 503, {"error": "busy"}
                     return get(path)
+
                 n.handle_get = handle
             with patched(wallet, "host_of", lambda url: url):
                 self.assertIn("What was looked at is kept", str(self.balance(*bad)[1]))
@@ -1837,25 +2411,51 @@ class CommandTests(unittest.TestCase):
             n = self.node(self.real)
             n.hear(self.said(self.real, 25))
             for _ in range(2):
-                self.assertIn("as of height", run(*self.named, "verify-balance", cli.format_address(HONEST), "--trust-node", n.url,
-                                                  trust=False)[0])
+                self.assertIn(
+                    "as of height",
+                    run(
+                        *self.named,
+                        "verify-balance",
+                        cli.format_address(HONEST),
+                        "--trust-node",
+                        n.url,
+                        trust=False,
+                    )[0],
+                )
                 self.grow_node(n, 40)
             asked, get = [], n.handle_get
             n.handle_get = lambda path: (asked.append(path), get(path))[1]
-            out, code = run("verify-balance", cli.format_address(HONEST), "--trust-node", n.url, trust=False)
+            out, code = run(
+                "verify-balance", cli.format_address(HONEST), "--trust-node", n.url, trust=False
+            )
             self.assertIsNone(code, out)
             self.assertNotIn("/headers/from/1", asked)
-            self.assertFalse([p for p in asked if p.startswith("/headers/from/") and int(p.split("/")[-1]) < 50], asked)
+            self.assertFalse(
+                [p for p in asked if p.startswith("/headers/from/") and int(p.split("/")[-1]) < 50],
+                asked,
+            )
             # The same if all of it is seen in one look.
             fresh_wallet()
             for _ in range(2):
-                out, code = run(*self.named, "verify-balance", cli.format_address(HONEST), "--trust-node", n.url, trust=False)
+                out, code = run(
+                    *self.named,
+                    "verify-balance",
+                    cli.format_address(HONEST),
+                    "--trust-node",
+                    n.url,
+                    trust=False,
+                )
                 self.assertIn("your own node shows", out + str(code))
 
     def test_the_own_node_is_on_a_branch_that_they_left(self):
         n, real = self.node(self.false), self.real
         for a, b in ((5, 10), (10, 25)):
-            n.hear([says(name, (a, real.main[a]), (b, real.main[b]), WALLET.chain_id) for name in "abc"])
+            n.hear(
+                [
+                    says(name, (a, real.main[a]), (b, real.main[b]), WALLET.chain_id)
+                    for name in "abc"
+                ]
+            )
         self.assertTrue(n.handle_get("/status")[1]["astray"])
         ask = ("verify-balance", cli.format_address(THIEF), "--trust-node", n.url)
         for named in (self.named, (), ("--notary", "none"), ("--anchor", "none")):
@@ -1864,8 +2464,17 @@ class CommandTests(unittest.TestCase):
         # The node goes by nobody, and has no doubts. The wallet heard of it elsewhere.
         fresh_wallet()
         plain, other = self.node(self.false, notaries=False), self.node(real)
-        other.hear([says(name, (0, real.main[0]), (25, real.main[25]), WALLET.chain_id) for name in "abc"])
-        ask = ("verify-balance", cli.format_address(THIEF), "--trust-node", plain.url, "--node", other.url)
+        other.hear(
+            [says(name, (0, real.main[0]), (25, real.main[25]), WALLET.chain_id) for name in "abc"]
+        )
+        ask = (
+            "verify-balance",
+            cli.format_address(THIEF),
+            "--trust-node",
+            plain.url,
+            "--node",
+            other.url,
+        )
         self.assertNotIn("your own node shows", run(*self.named, *ask, trust=False)[0])
 
     def test_junk_of_two_false_ones_does_not_blind_a_wallet(self):
@@ -1875,17 +2484,24 @@ class CommandTests(unittest.TestCase):
 
         def says_(name, source, target):
             return says(name, source, target, WALLET.chain_id, names=names, needed=5)
+
         liar, good = (Node(WALLET, notaries=Notaries(WALLET.chain_id, who)) for _ in range(2))
         for n, chain in ((liar, self.false), (good, self.real)):
             for h in chain.main[1:]:
                 n.chain.add_block(chain.blocks[h])
             self.addCleanup(n.stop)
             n.url = f"http://127.0.0.1:{n.start()}"
-        liar.hear([says_(name, first, (1000 + 5 * i, bytes([i]) * 32)) for name in "fg" for i in range(8)])
+        liar.hear(
+            [says_(name, first, (1000 + 5 * i, bytes([i]) * 32)) for name in "fg" for i in range(8)]
+        )
         good.hear([says_(name, first, (20, self.real.main[20])) for name in "abcfg"])
-        good.hear([says_(name, (20, self.real.main[20]), (25, self.real.main[25])) for name in "abcfg"])
+        good.hear(
+            [says_(name, (20, self.real.main[20]), (25, self.real.main[25])) for name in "abcfg"]
+        )
         run(*named, "verify-balance", cli.format_address(HONEST), "--node", liar.url, trust=False)
-        out, code = run(*named, "verify-balance", cli.format_address(HONEST), "--node", good.url, trust=False)
+        out, code = run(
+            *named, "verify-balance", cli.format_address(HONEST), "--node", good.url, trust=False
+        )
         self.assertIn("as of height 20 (final)", out + str(code))
 
     def test_nothing_is_lost_between_two_sets(self):
@@ -1910,17 +2526,44 @@ class CommandTests(unittest.TestCase):
             wallet.remember_anchor(WALLET, (before, self.real.main[before]))
             self.balance(good)
             self.assertEqual(wallet.last_final(WALLET, wallet.notaries_of(WALLET))[0], 20)
-            out, _ = run("verify-balance", cli.format_address(HONEST), "--node", good.url, trust=False)
-            self.assertIn("signed, up to block 20" + (", and on block 23, which you named" if before == 23 else "\n"), out)
+            out, _ = run(
+                "verify-balance", cli.format_address(HONEST), "--node", good.url, trust=False
+            )
+            self.assertIn(
+                "signed, up to block 20"
+                + (", and on block 23, which you named" if before == 23 else "\n"),
+                out,
+            )
             self.assertNotIn("NOT VOUCHED", out)
-            out, _ = run("--notary", "none", "verify-balance", cli.format_address(HONEST), "--node", good.url, trust=False)
+            out, _ = run(
+                "--notary",
+                "none",
+                "verify-balance",
+                cli.format_address(HONEST),
+                "--node",
+                good.url,
+                trust=False,
+            )
             self.assertEqual(wallet.anchor_of(WALLET)[0], after)
             self.assertEqual("stays so" in out, after == 20)
         # Who names an anchor in the same breath, or none, is taken at that word.
-        for said, after in (("none", None), (f"5:{self.real.main[5].hex()}", (5, self.real.main[5]))):
+        for said, after in (
+            ("none", None),
+            (f"5:{self.real.main[5].hex()}", (5, self.real.main[5])),
+        ):
             fresh_wallet()
             self.balance(good)
-            out, _ = run("--notary", "none", "--anchor", said, "verify-balance", cli.format_address(HONEST), "--node", good.url, trust=False)
+            out, _ = run(
+                "--notary",
+                "none",
+                "--anchor",
+                said,
+                "verify-balance",
+                cli.format_address(HONEST),
+                "--node",
+                good.url,
+                trust=False,
+            )
             self.assertEqual(wallet.anchor_of(WALLET), after)
             self.assertNotIn("stays so", out)
 
@@ -1950,25 +2593,48 @@ class CommandTests(unittest.TestCase):
         good.hear(self.said(self.real, 20, "abc"))
         out, code = run(*ask)
         self.assertIsNone(code)
-        lines = {name: next(line for line in out.splitlines() if cli.format_address(key(name).addr) in line) for name in "abcd"}
-        self.assertTrue(all("last signed block 25" in lines[name] and "away" not in lines[name] for name in "abc"), out)
+        lines = {
+            name: next(
+                line for line in out.splitlines() if cli.format_address(key(name).addr) in line
+            )
+            for name in "abcd"
+        }
+        self.assertTrue(
+            all(
+                "last signed block 25" in lines[name] and "away" not in lines[name]
+                for name in "abc"
+            ),
+            out,
+        )
         self.assertIn("away", lines["d"])
         self.assertIn("if one more is away, nothing becomes final any more", out)
         self.assertIn(f"newest block final: 20, {self.real.main[20].hex()}", out)
-        good.hear([says("d", (0, chain.main[0]), (25, chain.main[25]), WALLET.chain_id) for chain in (self.real, self.false)])
+        good.hear(
+            [
+                says("d", (0, chain.main[0]), (25, chain.main[25]), WALLET.chain_id)
+                for chain in (self.real, self.false)
+            ]
+        )
         out, _ = run(*ask)
         self.assertIn("1 more may be away", out)
         self.assertEqual(out.count("HAS SIGNED TWO HISTORIES"), 1)
         # Two of four are too few, and whoever signed long ago is away.
         other = self.node(self.real)
-        other.hear([says(name, (0, self.real.main[0]), (25, self.real.main[25]), WALLET.chain_id) for name in "ab"])
+        other.hear(
+            [
+                says(name, (0, self.real.main[0]), (25, self.real.main[25]), WALLET.chain_id)
+                for name in "ab"
+            ]
+        )
         fresh_wallet()
         out, _ = run(*self.named, "notaries", "--node", other.url)
         self.assertEqual((out.count("last signed block 25"), out.count("<- away")), (2, 2), out)
         self.assertIn("too few of them sign", out)
         self.grow_node(other, 35)
         out, _ = run("notaries", "--node", other.url)
-        self.assertEqual((out.count("last signed block 25   <- away"), out.count("<- away")), (2, 4), out)
+        self.assertEqual(
+            (out.count("last signed block 25   <- away"), out.count("<- away")), (2, 4), out
+        )
 
     def test_waiting_until_it_is_final(self):
         n, alice = self.node(self.real), key("alice")
@@ -1986,6 +2652,7 @@ class CommandTests(unittest.TestCase):
             self.grow_node(n, 5)
             if signs:
                 n.hear(self.said(n.chain, n.chain.height - 5))
+
         for signs, says_ in ((False, "NOT FINAL after"), (True, "it is final")):
             helper = threading.Thread(target=mines, args=(signs,))
             helper.start()

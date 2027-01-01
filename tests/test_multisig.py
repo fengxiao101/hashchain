@@ -13,9 +13,20 @@ from unittest import mock
 
 from hashchain import wallet
 from hashchain import sig
-from hashchain.chain import (MAX_SIGNERS, MULTI_SUITE, Invalid, Tx, address, apply_tx,
-                             encode_multi_sig, encode_policy, mine, parse_policy,
-                             tx_signature_checks, verify_tx)
+from hashchain.chain import (
+    MAX_SIGNERS,
+    MULTI_SUITE,
+    Invalid,
+    Tx,
+    address,
+    apply_tx,
+    encode_multi_sig,
+    encode_policy,
+    mine,
+    parse_policy,
+    tx_signature_checks,
+    verify_tx,
+)
 from hashchain.encoding import DecodeError, H
 from hashchain.node import Node
 from .helpers import cli, patched
@@ -51,12 +62,12 @@ class MultiSigRules(unittest.TestCase):
     def setUp(self):
         fresh_wallet()
         self.chain = new_chain()
-        extend(self.chain, self.shared)             # the shared account earns a block reward
+        extend(self.chain, self.shared)  # the shared account earns a block reward
         self.state = self.chain.state().copy()
 
     def accepted(self, tx):
         apply_tx(self.state.copy(), tx, PARAMS, height=2)
-        self.assertEqual(Tx.decode(tx.encode()), tx)        # and it survives the wire
+        self.assertEqual(Tx.decode(tx.encode()), tx)  # and it survives the wire
 
     def refused(self, tx, why="bad signature"):
         root = self.state.root()
@@ -100,14 +111,17 @@ class MultiSigRules(unittest.TestCase):
 
     def test_signatures_cannot_be_moved_to_another_payment(self):
         tx = spend(self.policy, (self.a, self.b))
-        for other in (replace(tx, outputs=((self.outsider.addr, 500),)),
-                      replace(tx, outputs=((MINER, 501),)),
-                      replace(tx, fee=2),
-                      replace(tx, outputs=tx.outputs + ((self.outsider.addr, 1),))):
+        for other in (
+            replace(tx, outputs=((self.outsider.addr, 500),)),
+            replace(tx, outputs=((MINER, 501),)),
+            replace(tx, fee=2),
+            replace(tx, outputs=tx.outputs + ((self.outsider.addr, 1),)),
+        ):
             self.refused(other)
         self.refused(replace(tx, nonce=1), "wrong nonce")
         # Or to another network.
         from hashchain.chain import Params
+
         elsewhere = Params(name="elsewhere", difficulty_bits=4)
         self.refused(replace(tx, chain_id=elsewhere.chain_id), "another chain")
 
@@ -119,9 +133,14 @@ class MultiSigRules(unittest.TestCase):
         checks = tx_signature_checks(tx)
         index = parse_policy(self.policy)[1].index((self.a.suite, self.a.pub))
         swapped = b""
-        for position, (_, pk, s) in zip(sorted(i for i in range(3)
-                                               if parse_policy(self.policy)[1][i][1] in
-                                               (self.a.pub, self.b.pub)), checks):
+        for position, (_, pk, s) in zip(
+            sorted(
+                i
+                for i in range(3)
+                if parse_policy(self.policy)[1][i][1] in (self.a.pub, self.b.pub)
+            ),
+            checks,
+        ):
             swapped += bytes([position]) + (own.sig if position == index else s)
         self.refused(replace(tx, sig=swapped))
         # ...and her signature for the shared account must not spend her own.
@@ -137,15 +156,20 @@ class MultiSigRules(unittest.TestCase):
         self.assertNotEqual(address(MULTI_SUITE, loose), self.shared)
         self.refused(spend(loose, (self.a,)), "insufficient balance")
         # Dropping or adding an owner likewise.
-        for other in (encode_policy(2, members(self.a, self.b)),
-                      encode_policy(2, members(self.a, self.b, self.c, self.outsider))):
+        for other in (
+            encode_policy(2, members(self.a, self.b)),
+            encode_policy(2, members(self.a, self.b, self.c, self.outsider)),
+        ):
             self.assertNotEqual(address(MULTI_SUITE, other), self.shared)
         # A shared account's address never equals a single key's.
         self.assertNotEqual(self.shared, self.a.addr)
 
     def test_one_policy_per_set_of_owners(self):
-        orders = [members(self.a, self.b, self.c), members(self.c, self.a, self.b),
-                  members(self.b, self.c, self.a)]
+        orders = [
+            members(self.a, self.b, self.c),
+            members(self.c, self.a, self.b),
+            members(self.b, self.c, self.a),
+        ]
         self.assertEqual(len({encode_policy(2, order) for order in orders}), 1)
         # Bytes in any other order are not a policy at all.
         m, owners = parse_policy(self.policy)
@@ -160,19 +184,27 @@ class MultiSigRules(unittest.TestCase):
         with self.assertRaises(ValueError):
             encode_policy(3, [a, b])
         with self.assertRaises(ValueError):
-            encode_policy(2, [a, a, b])                             # the same key twice
+            encode_policy(2, [a, a, b])  # the same key twice
         with self.assertRaises(ValueError):
-            encode_policy(1, [(4, bytes(40))])                      # an experimental key
+            encode_policy(1, [(4, bytes(40))])  # an experimental key
         with self.assertRaises(ValueError):
-            encode_policy(1, [(5, self.policy)])                    # a policy inside a policy
+            encode_policy(1, [(5, self.policy)])  # a policy inside a policy
         with self.assertRaises(ValueError):
             encode_policy(1, [(1, bytes(31))])
         with self.assertRaises(ValueError):
             encode_policy(1, [(1, bytes([i]) * 32) for i in range(MAX_SIGNERS + 1)])
         encode_policy(MAX_SIGNERS, [(1, bytes([i]) * 32) for i in range(MAX_SIGNERS)])
-        for junk in (b"", b"\x01", b"\x00\x01" + bytes(33), b"\x02\x01" + bytes(33),
-                     self.policy + b"\x00", self.policy[:-1], b"\x01\x09" + bytes(33 * 9),
-                     b"\x01\x01\x04" + bytes(40), b"\x01\x02\x01" + bytes(32) + b"\x01" + bytes(32)):
+        for junk in (
+            b"",
+            b"\x01",
+            b"\x00\x01" + bytes(33),
+            b"\x02\x01" + bytes(33),
+            self.policy + b"\x00",
+            self.policy[:-1],
+            b"\x01\x09" + bytes(33 * 9),
+            b"\x01\x01\x04" + bytes(40),
+            b"\x01\x02\x01" + bytes(32) + b"\x01" + bytes(32),
+        ):
             self.assertIsNone(parse_policy(junk))
 
     def test_signature_sets_out_of_order_or_out_of_range(self):
@@ -222,11 +254,13 @@ class MultiSigRules(unittest.TestCase):
     def test_tokens_and_escrow_work_from_a_shared_account(self):
         from hashchain.chain import ISSUE, TRANSFER
         from hashchain.encoding import H
+
         issue = spend(self.policy, (self.a, self.b), outputs=(), action=(ISSUE, b"gold", 100))
         extend(self.chain, MINER, [issue])
         token = H(b"token", issue.txid)
-        pay = spend(self.policy, (self.b, self.c), nonce=1, outputs=((MINER, 40),),
-                    action=(TRANSFER, token))
+        pay = spend(
+            self.policy, (self.b, self.c), nonce=1, outputs=((MINER, 40),), action=(TRANSFER, token)
+        )
         extend(self.chain, MINER, [pay])
         self.assertEqual(self.chain.token_balance(token, MINER), 40)
         self.assertEqual(self.chain.token_balance(token, self.shared), 60)
@@ -260,7 +294,9 @@ class MultiSigWallet(unittest.TestCase):
         self.assertTrue(self.node.submit_block(block, relay=False))
 
     def test_two_owners_pay_and_one_cannot(self):
-        out, stop = run("multisig-draft", self.policy, self.draft, self.dave, 7000, "--node", self.url)
+        out, stop = run(
+            "multisig-draft", self.policy, self.draft, self.dave, 7000, "--node", self.url
+        )
         self.assertIsNone(stop, out)
         self.assertIn("0 of the 2 needed", out)
         out, stop = run("multisig-send", self.draft, "--node", self.url)
@@ -284,8 +320,15 @@ class MultiSigWallet(unittest.TestCase):
         signed by two, and sent. What signers see says what it is worth."""
         from hashchain.chain import ISSUE
         from hashchain.state import pool_key, share_key, token_balance_key
-        issue = spend(cli._policy(self.policy), (self.keys[0], self.keys[1]), outputs=(), fee=900,
-                      action=(ISSUE, b"gold", 10**9), params=self.params)
+
+        issue = spend(
+            cli._policy(self.policy),
+            (self.keys[0], self.keys[1]),
+            outputs=(),
+            fee=900,
+            action=(ISSUE, b"gold", 10**9),
+            params=self.params,
+        )
         self.node.submit_tx(issue)
         self.mine(self.shared)
         token, state = H(b"token", issue.txid), lambda: self.node.chain.state()
@@ -302,6 +345,7 @@ class MultiSigWallet(unittest.TestCase):
             self.mine()
             self.assertEqual(len(self.node.pool), 0)
             return said
+
         said = through("multisig-pool-deposit", 10**7, 2 * 10**7, "--open")
         self.assertIn("0.5 coin for one of the token", said)
         self.assertEqual(state()[pool_key(token)][:2], (10**7, 2 * 10**7))
@@ -314,13 +358,37 @@ class MultiSigWallet(unittest.TestCase):
         through("multisig-pool-withdraw")
         self.assertNotIn(share_key(token, self.shared), state())
         # A second one for the same pool is pointed out, as for people.
-        out, stop = run("multisig-trade", self.policy, self.draft, token.hex(), "--sell-token", 10**5 + 1, "--yes",
-                        "--least", 1, "--node", self.url)
+        out, stop = run(
+            "multisig-trade",
+            self.policy,
+            self.draft,
+            token.hex(),
+            "--sell-token",
+            10**5 + 1,
+            "--yes",
+            "--least",
+            1,
+            "--node",
+            self.url,
+        )
         self.assertIsNone(stop, out)
-        self.assertIn("or the same pool", run("multisig-sign", self.keys[0].file, self.draft, "--yes")[0])
+        self.assertIn(
+            "or the same pool", run("multisig-sign", self.keys[0].file, self.draft, "--yes")[0]
+        )
         # A draft with a trade and a payment hidden in it is none.
-        out, stop = run("multisig-trade", self.policy, self.draft, token.hex(), "--sell-token", 9**5, "--yes",
-                        "--least", 1, "--node", self.url)
+        out, stop = run(
+            "multisig-trade",
+            self.policy,
+            self.draft,
+            token.hex(),
+            "--sell-token",
+            9**5,
+            "--yes",
+            "--least",
+            1,
+            "--node",
+            self.url,
+        )
         self.assertIsNone(stop, out)
         tx, policy, _ = cli._read_draft(self.draft)
         cli._write_draft(self.draft, replace(tx, outputs=((MINER, 5000),)), {})
@@ -329,15 +397,28 @@ class MultiSigWallet(unittest.TestCase):
     def pool_and_draft(self, *argv):
         """A pool at 1:1 that is 70 blocks old, and a draft for it."""
         from hashchain.chain import DEPOSIT, ISSUE
+
         owners = cli._policy(self.policy), (self.keys[0], self.keys[1])
-        issue = spend(*owners, outputs=(), fee=900, action=(ISSUE, b"gold", 10**9), params=self.params)
+        issue = spend(
+            *owners, outputs=(), fee=900, action=(ISSUE, b"gold", 10**9), params=self.params
+        )
         token = H(b"token", issue.txid)
         self.node.submit_tx(issue)
-        self.node.submit_tx(spend(*owners, nonce=1, outputs=(), fee=900, params=self.params,
-                                  action=(DEPOSIT, token, 10**7, 10**7, 1)))
+        self.node.submit_tx(
+            spend(
+                *owners,
+                nonce=1,
+                outputs=(),
+                fee=900,
+                params=self.params,
+                action=(DEPOSIT, token, 10**7, 10**7, 1),
+            )
+        )
         for _ in range(70):
             self.mine(self.shared)
-        out, stop = run(argv[0], self.policy, self.draft, token.hex(), *argv[1:], "--node", self.url)
+        out, stop = run(
+            argv[0], self.policy, self.draft, token.hex(), *argv[1:], "--node", self.url
+        )
         self.assertIsNone(stop, out)
         return token
 
@@ -356,17 +437,33 @@ class MultiSigWallet(unittest.TestCase):
         self.assertIsNone(stop)
         self.assertIn("it accepts 1, 0.0001% of that", out)
         self.assertIn("WARNING: that is little", out)
-        self.assertIn("takes as little as 1,", run("multisig-send", self.draft, "--node", self.url)[1])
+        self.assertIn(
+            "takes as little as 1,", run("multisig-send", self.draft, "--node", self.url)[1]
+        )
 
     def test_a_draft_is_held_against_the_price_of_the_day_it_is_sent(self):
         """Signing takes hours. Meanwhile the token has become dearer, and
         the least that the draft takes is a present to whoever sees it."""
         from hashchain.chain import ORDER, sign_tx
+
         token = self.pool_and_draft("multisig-trade", "--sell-token", 10**5)
         self.assertIsNone(self.signed_by_two()[1])
         self.mine(key("dave").addr)
-        self.node.submit_tx(sign_tx(Tx(self.params.chain_id, 1, key("dave").pub, 0, 900, (), b"",
-                                       (ORDER, token, True, 5 * 10**5, 1)), key("dave").file))
+        self.node.submit_tx(
+            sign_tx(
+                Tx(
+                    self.params.chain_id,
+                    1,
+                    key("dave").pub,
+                    0,
+                    900,
+                    (),
+                    b"",
+                    (ORDER, token, True, 5 * 10**5, 1),
+                ),
+                key("dave").file,
+            )
+        )
         self.mine()
         out, stop = run("multisig-send", self.draft, "--node", self.url)
         self.assertIn("Make a new one at the price of today", stop or out)
@@ -389,12 +486,20 @@ class MultiSigWallet(unittest.TestCase):
 
     def test_a_trade_of_nothing_is_no_draft(self):
         from hashchain.chain import DEPOSIT, ORDER, WITHDRAW
+
         token = self.pool_and_draft("multisig-trade", "--sell-token", 10**5)
         tx, _, _ = cli._read_draft(self.draft)
-        for action in ((ORDER, token, True, 5, 0), (ORDER, token, False, 0, 5), (DEPOSIT, token, 5, 0, 1),
-                       (DEPOSIT, token, 0, 5, 1), (WITHDRAW, token, 0, 1, 1)):
+        for action in (
+            (ORDER, token, True, 5, 0),
+            (ORDER, token, False, 0, 5),
+            (DEPOSIT, token, 5, 0, 1),
+            (DEPOSIT, token, 0, 5, 1),
+            (WITHDRAW, token, 0, 1, 1),
+        ):
             cli._write_draft(self.draft, replace(tx, action=action), {})
-            self.assertIn("trades nothing", run("multisig-sign", self.keys[0].file, self.draft, "--yes")[1])
+            self.assertIn(
+                "trades nothing", run("multisig-sign", self.keys[0].file, self.draft, "--yes")[1]
+            )
 
     # ---- the record of a shared account (O-list, stage 10) ----
 
@@ -403,9 +508,11 @@ class MultiSigWallet(unittest.TestCase):
 
     def full(self, amount=7000, *more):
         """Draft, sign twice. Returns the first refusal, or None."""
-        for command in (("multisig-draft", self.policy, self.draft, self.dave, amount, "--node", self.url),
-                        ("multisig-sign", self.keys[0].file, self.draft, "--yes"),
-                        ("multisig-sign", self.keys[2].file, self.draft, "--yes")):
+        for command in (
+            ("multisig-draft", self.policy, self.draft, self.dave, amount, "--node", self.url),
+            ("multisig-sign", self.keys[0].file, self.draft, "--yes"),
+            ("multisig-sign", self.keys[2].file, self.draft, "--yes"),
+        ):
             out, stop = run(*command, *more)
             if stop:
                 return stop
@@ -413,8 +520,19 @@ class MultiSigWallet(unittest.TestCase):
 
     def test_a_lock_that_nobody_new_could_claim_is_no_draft(self):
         """All its owners signed, and only then did a node refuse it."""
-        out, stop = run("multisig-lock", self.policy, self.draft, self.dave, 30_999, "--hash", "ab" * 32,
-                        "--blocks", 40, "--node", self.url)
+        out, stop = run(
+            "multisig-lock",
+            self.policy,
+            self.draft,
+            self.dave,
+            30_999,
+            "--hash",
+            "ab" * 32,
+            "--blocks",
+            40,
+            "--node",
+            self.url,
+        )
         self.assertIn("must hold at least 31000 coin", stop)
         self.assertFalse(os.path.exists(self.draft))
 
@@ -422,16 +540,19 @@ class MultiSigWallet(unittest.TestCase):
         """The attack: a node takes the payment and answers nothing. The
         owners draft it again; it gets the next number, and both are paid."""
         from unittest import mock
+
         self.assertIsNone(self.full())
         real = wallet.Nodes.offer
-        with mock.patch.object(wallet.Nodes, "offer", lambda n, tx: (real(n, tx), ("unclear", ""))[1]):
+        with mock.patch.object(
+            wallet.Nodes, "offer", lambda n, tx: (real(n, tx), ("unclear", ""))[1]
+        ):
             out, stop = run("multisig-send", self.draft, "--node", self.url)
         self.assertIn("UNCERTAIN", stop)
         self.assertIn("already on record: number 0, not mined yet", self.full())
-        self.mine()                                             # it was taken after all
+        self.mine()  # it was taken after all
         self.assertEqual(self.paid(), 7000)
         self.assertIn("already on record: number 0, and it was mined", self.full())
-        self.assertIsNone(self.full(7000, "--again"))           # meant, so allowed
+        self.assertIsNone(self.full(7000, "--again"))  # meant, so allowed
         out, stop = run("multisig-send", self.draft, "--node", self.url, "--again")
         self.assertIsNone(stop, out)
         self.mine()
@@ -440,7 +561,7 @@ class MultiSigWallet(unittest.TestCase):
     def test_two_drafts_with_one_number_pay_once(self):
         self.assertIsNone(self.full())
         first = open(self.draft).read()
-        self.mine()                                             # so that the second expires later
+        self.mine()  # so that the second expires later
         self.assertIsNone(self.full())
         self.assertNotEqual(first, open(self.draft).read())
         out, stop = run("multisig-send", self.draft, "--node", self.url)
@@ -469,8 +590,18 @@ class MultiSigWallet(unittest.TestCase):
         self.assertIsNone(run("multisig-send", self.draft, "--node", self.url)[1])
         self.mine()
         carol = self.keys[2]
-        self.assertIsNone(run("multisig-draft", self.policy, self.draft, self.dave, 7000, "--again",
-                              "--node", self.url)[1])
+        self.assertIsNone(
+            run(
+                "multisig-draft",
+                self.policy,
+                self.draft,
+                self.dave,
+                7000,
+                "--again",
+                "--node",
+                self.url,
+            )[1]
+        )
         self.assertIsNone(run("multisig-pending", self.policy, "--node", self.url)[1])
         out, stop = run("multisig-sign", carol.file, self.draft, "--yes", "--chain-height", 5000)
         self.assertIn("already on record: number 0", stop)
@@ -480,10 +611,14 @@ class MultiSigWallet(unittest.TestCase):
     def test_what_was_mined_is_remembered_as_long_as_a_draft_may_live(self):
         shared = wallet.Shared(bytes.fromhex(self.policy), PARAMS)
         with shared.record() as record:
-            tx = Tx(PARAMS.chain_id, MULTI_SUITE, bytes.fromhex(self.policy), 0, 900, ((MINER, 1000),))
+            tx = Tx(
+                PARAMS.chain_id, MULTI_SUITE, bytes.fromhex(self.policy), 0, 900, ((MINER, 1000),)
+            )
             record.entries = [wallet.Entry(tx, "settled", 0, (), (5, b""), 5)]
             for height, kept in ((1000, 1), (5 + wallet.DRAFT_EXPIRES_IN, 1), (3000, 0)):
-                record.settle(mock.Mock(height=height, base=0, params=mock.Mock(notaries=None)), 1, None)
+                record.settle(
+                    mock.Mock(height=height, base=0, params=mock.Mock(notaries=None)), 1, None
+                )
                 self.assertEqual(len(record.entries), kept, height)
 
     def test_a_co_signer_who_signed_the_same_before_is_stopped(self):
@@ -492,8 +627,18 @@ class MultiSigWallet(unittest.TestCase):
         self.assertIsNone(self.full())
         self.assertIsNone(run("multisig-send", self.draft, "--node", self.url)[1])
         carol = self.keys[2]
-        self.assertIsNone(run("multisig-draft", self.policy, self.draft, self.dave, 7000, "--again",
-                              "--node", self.url)[1])
+        self.assertIsNone(
+            run(
+                "multisig-draft",
+                self.policy,
+                self.draft,
+                self.dave,
+                7000,
+                "--again",
+                "--node",
+                self.url,
+            )[1]
+        )
         out, stop = run("multisig-sign", carol.file, self.draft, "--yes")
         self.assertIn("already on record: number 0", stop)
         self.assertEqual(json.load(open(self.draft))["signatures"], {})
@@ -518,12 +663,25 @@ class MultiSigWallet(unittest.TestCase):
     def owner(self, i, *argv):
         """A command run by owner `i` on their own machine."""
         from unittest import mock
-        with mock.patch.dict(os.environ, {"HASHCHAIN_HOME": os.path.join(self.tmp.name, f"home{i}")}):
+
+        with mock.patch.dict(
+            os.environ, {"HASHCHAIN_HOME": os.path.join(self.tmp.name, f"home{i}")}
+        ):
             return run(*argv)
 
     def make(self, by, to_and_amounts, expires_in, *more):
-        out, stop = self.owner(by, "multisig-draft", self.policy, self.draft, *to_and_amounts,
-                               "--expires-in", expires_in, "--node", self.url, *more)
+        out, stop = self.owner(
+            by,
+            "multisig-draft",
+            self.policy,
+            self.draft,
+            *to_and_amounts,
+            "--expires-in",
+            expires_in,
+            "--node",
+            self.url,
+            *more,
+        )
         self.assertIsNone(stop, out)
 
     def test_an_owner_who_sends_late_is_not_told_that_it_failed(self):
@@ -532,10 +690,13 @@ class MultiSigWallet(unittest.TestCase):
         and said "never can be mined, send it again". It was paid twice."""
         self.make(0, (self.dave, 7000), 200)
         for i in (0, 1):
-            self.assertIsNone(self.owner(i, "multisig-sign", self.keys[i].file, self.draft, "--yes")[1])
+            self.assertIsNone(
+                self.owner(i, "multisig-sign", self.keys[i].file, self.draft, "--yes")[1]
+            )
         self.assertIsNone(self.owner(0, "multisig-send", self.draft, "--node", self.url)[1])
         self.mine()
         from unittest import mock
+
         with patched(wallet, "LOOK_BACK", 5):
             for _ in range(20):
                 self.mine()
@@ -555,15 +716,28 @@ class MultiSigWallet(unittest.TestCase):
         eve = cli.format_address(key("eve").addr)
         ways = {
             "the second ends much later": ((self.dave, 7000), 20, (self.dave, 7000), 180),
-            "the same people in another order": ((self.dave, 7000, eve, 8000), 60, (eve, 8000, self.dave, 7000), 60),
-            "the amount in two parts": ((self.dave, 7000), 60, (self.dave, 3000, self.dave, 4000), 60)}
+            "the same people in another order": (
+                (self.dave, 7000, eve, 8000),
+                60,
+                (eve, 8000, self.dave, 7000),
+                60,
+            ),
+            "the amount in two parts": (
+                (self.dave, 7000),
+                60,
+                (self.dave, 3000, self.dave, 4000),
+                60,
+            ),
+        }
         for n, (way, (first, ends, second, later)) in enumerate(ways.items()):
             with self.subTest(way):
                 self.make(3 + n, first, ends)
                 bob = ("multisig-sign", self.keys[1].file, self.draft, "--yes")
                 self.assertIsNone(self.owner(10 + n, *bob)[1])
                 self.owner(3 + n, "multisig-sign", self.keys[0].file, self.draft, "--yes")
-                self.assertIsNone(self.owner(3 + n, "multisig-send", self.draft, "--node", self.url)[1])
+                self.assertIsNone(
+                    self.owner(3 + n, "multisig-send", self.draft, "--node", self.url)[1]
+                )
                 self.make(3 + n, second, later, "--again")
                 out, stop = self.owner(10 + n, *bob)
                 self.assertIn("already on record", stop or out)
@@ -581,12 +755,12 @@ class MultiSigWallet(unittest.TestCase):
         self.make(0, (self.dave, 7000), 50, "--again")
         out, stop = self.owner(1, *bob)
         self.assertIsNone(stop, "last month's stopped this month's: " + str(stop))
-        self.make(0, (self.dave, 6000), 50)                 # takes the number, so the next has another
+        self.make(0, (self.dave, 6000), 50)  # takes the number, so the next has another
         self.owner(0, "multisig-sign", self.keys[0].file, self.draft, "--yes")
         self.make(2, (self.dave, 7000), 50, "--again")
         tx = cli._read_draft(self.draft)[0]
         self.assertEqual(tx.nonce, 0)
-        moved = replace(tx, nonce=1)                        # a hostile owner numbers it as they like
+        moved = replace(tx, nonce=1)  # a hostile owner numbers it as they like
         cli._write_draft(self.draft, moved, {})
         out, stop = self.owner(1, *bob)
         self.assertIn("already on record", stop or out)
@@ -594,20 +768,24 @@ class MultiSigWallet(unittest.TestCase):
     def test_an_owner_who_only_signs_can_go_on_signing(self):
         """7 of the review: the 65th signature was refused for ever."""
         from unittest import mock
+
         with patched(wallet, "MAX_REMEMBERED", 4):
             drafter = os.path.join(self.tmp.name, "home0", "shared-" + self.shared.hex() + ".sent")
 
             def sign(amount, *more):
-                if os.path.exists(drafter):                 # only the one who signs is looked at here
+                if os.path.exists(drafter):  # only the one who signs is looked at here
                     os.unlink(drafter)
                 self.make(0, (self.dave, amount), 5, "--again")
-                return self.owner(1, "multisig-sign", self.keys[1].file, self.draft, "--yes", *more)[1]
+                return self.owner(
+                    1, "multisig-sign", self.keys[1].file, self.draft, "--yes", *more
+                )[1]
+
             for amount in range(7000, 7004):
                 self.assertIsNone(sign(amount))
             self.assertIn("multisig-pending", sign(7004))
             for _ in range(20):
                 self.mine()
-            self.assertIn("--chain-height", sign(7005))         # it cannot know that time has passed
+            self.assertIn("--chain-height", sign(7005))  # it cannot know that time has passed
             self.assertIsNone(sign(7006, "--chain-height", self.node.chain.height))
             self.assertIsNone(self.owner(1, "multisig-pending", self.policy, "--node", self.url)[1])
             self.assertIsNone(sign(7007))
@@ -616,9 +794,12 @@ class MultiSigWallet(unittest.TestCase):
         """9 of the review: "sending the same draft again is safe", and then
         it was refused as a second payment."""
         from unittest import mock
+
         self.assertIsNone(self.full())
         with mock.patch.object(wallet.Nodes, "offer", lambda n, tx: ("unclear", "")):
-            self.assertIn("same draft again is safe", run("multisig-send", self.draft, "--node", self.url)[1])
+            self.assertIn(
+                "same draft again is safe", run("multisig-send", self.draft, "--node", self.url)[1]
+            )
         out, stop = run("multisig-send", self.draft, "--node", self.url)
         self.assertIsNone(stop, out)
         self.assertEqual(len(self.node.pool), 1)
@@ -626,7 +807,9 @@ class MultiSigWallet(unittest.TestCase):
     def test_a_refused_rival_leaves_the_first_one_waiting(self):
         self.assertIsNone(self.full(7000))
         second = self.draft + "2"
-        self.assertIsNone(run("multisig-draft", self.policy, second, self.dave, 8000, "--node", self.url)[1])
+        self.assertIsNone(
+            run("multisig-draft", self.policy, second, self.dave, 8000, "--node", self.url)[1]
+        )
         for k in (self.keys[0], self.keys[2]):
             self.assertIsNone(run("multisig-sign", k.file, second, "--yes")[1])
         self.assertIsNone(run("multisig-send", self.draft, "--node", self.url)[1])
@@ -649,6 +832,7 @@ class MultiSigWallet(unittest.TestCase):
         Every use of the network there would fail this test."""
         import socket
         from unittest import mock
+
         out, stop = run("multisig-new", 1, run("pubkey", self.keys[0].file)[0].splitlines()[0])
         self.assertIsNone(stop, out)
         policy, account = out.split("policy:")[1].split()[0], out.split("address:")[1].split()[0]
@@ -656,9 +840,13 @@ class MultiSigWallet(unittest.TestCase):
         out, stop = run("multisig-draft", policy, self.draft, self.dave, 7000, "--node", self.url)
         self.assertIsNone(stop, out)
         offline = os.path.join(self.tmp.name, "offline-home")
-        with mock.patch.dict(os.environ, {"HASHCHAIN_HOME": offline}), \
-                mock.patch.object(socket, "socket", side_effect=AssertionError("went online")), \
-                mock.patch.object(socket, "create_connection", side_effect=AssertionError("went online")):
+        with (
+            mock.patch.dict(os.environ, {"HASHCHAIN_HOME": offline}),
+            mock.patch.object(socket, "socket", side_effect=AssertionError("went online")),
+            mock.patch.object(
+                socket, "create_connection", side_effect=AssertionError("went online")
+            ),
+        ):
             out, stop = run("multisig-sign", self.keys[0].file, self.draft, "--yes")
             self.assertIsNone(stop, out)
             self.assertIn(f"pays 7000 coin to {self.dave}", out)
@@ -669,13 +857,18 @@ class MultiSigWallet(unittest.TestCase):
         self.assertEqual(self.paid(), 7000)
         # The online machine, taken over, changes a payment before it is
         # carried across: what is shown is what would be signed.
-        self.assertIsNone(run("multisig-draft", policy, self.draft, self.address, 9000, "--node", self.url)[1])
+        self.assertIsNone(
+            run("multisig-draft", policy, self.draft, self.address, 9000, "--node", self.url)[1]
+        )
         with mock.patch.dict(os.environ, {"HASHCHAIN_HOME": offline}):
             out, _ = run("multisig-sign", self.keys[0].file, self.draft, "--yes")
         self.assertIn(f"pays 9000 coin to {self.address}", out)
         # Asked for the first payment once more, the offline one remembers it.
-        self.assertIsNone(run("multisig-draft", policy, self.draft, self.dave, 7000, "--again",
-                              "--node", self.url)[1])
+        self.assertIsNone(
+            run(
+                "multisig-draft", policy, self.draft, self.dave, 7000, "--again", "--node", self.url
+            )[1]
+        )
         with mock.patch.dict(os.environ, {"HASHCHAIN_HOME": offline}):
             out, stop = run("multisig-sign", self.keys[0].file, self.draft, "--yes")
         self.assertIn("already on record", stop)
@@ -689,8 +882,21 @@ class MultiSigWallet(unittest.TestCase):
         """Drafted online, signed twice where no network can be used, sent."""
         import socket
         from unittest import mock
-        out, stop = run("multisig-lock", self.policy, self.draft, recipient or self.dave, 5_000_000,
-                        "--hash", self.HASH, "--blocks", blocks, "--node", self.url, *more)
+
+        out, stop = run(
+            "multisig-lock",
+            self.policy,
+            self.draft,
+            recipient or self.dave,
+            5_000_000,
+            "--hash",
+            self.HASH,
+            "--blocks",
+            blocks,
+            "--node",
+            self.url,
+            *more,
+        )
         self.assertIsNone(stop, out)
         for i in (0, 2):
             with mock.patch.object(socket, "socket", side_effect=AssertionError("went online")):
@@ -709,7 +915,7 @@ class MultiSigWallet(unittest.TestCase):
         escrow = self.lock_offline(blocks=20)
         self.assertLess(self.node.chain.account(self.shared)[0], before - 5_000_000)
         self.assertIsNotNone(self.node.chain.escrow(bytes.fromhex(escrow)))
-        eve = key("eve")                                    # an everyday key with a little coin
+        eve = key("eve")  # an everyday key with a little coin
         self.mine(eve.addr)
         for _ in range(20):
             self.mine()
@@ -722,13 +928,25 @@ class MultiSigWallet(unittest.TestCase):
     def test_an_offline_account_is_paid_by_a_claim_sent_with_any_key(self):
         dave, eve = key("dave"), key("eve")
         self.mine(dave.addr), self.mine(eve.addr)
-        out, stop = run("lock", dave.file, self.address, 5_000_000, "--hash", self.HASH, "--blocks", 40,
-                        "--node", self.url)
+        out, stop = run(
+            "lock",
+            dave.file,
+            self.address,
+            5_000_000,
+            "--hash",
+            self.HASH,
+            "--blocks",
+            40,
+            "--node",
+            self.url,
+        )
         self.assertIsNone(stop, out)
         self.mine()
         escrow = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
         held = self.node.chain.account(self.shared)[0]
-        out, stop = run("claim", eve.file, escrow, self.SECRET.hex(), "--wait", 0, "--node", self.url)
+        out, stop = run(
+            "claim", eve.file, escrow, self.SECRET.hex(), "--wait", 0, "--node", self.url
+        )
         self.assertIsNone(stop, out)
         self.assertIn("NOT this key", out)
         self.mine()
@@ -736,19 +954,53 @@ class MultiSigWallet(unittest.TestCase):
 
     def test_a_lock_is_not_signed_twice_or_sent_on_other_terms(self):
         self.lock_offline()
-        out, stop = run("multisig-lock", self.policy, self.draft, self.dave, 5_000_000, "--hash", self.HASH,
-                        "--blocks", 90, "--node", self.url)
+        out, stop = run(
+            "multisig-lock",
+            self.policy,
+            self.draft,
+            self.dave,
+            5_000_000,
+            "--hash",
+            self.HASH,
+            "--blocks",
+            90,
+            "--node",
+            self.url,
+        )
         self.assertIn("already on record", stop)
-        out, stop = run("multisig-lock", self.policy, self.draft, self.dave, 5_000_000, "--hash", self.HASH,
-                        "--blocks", 90, "--node", self.url, "--again")
+        out, stop = run(
+            "multisig-lock",
+            self.policy,
+            self.draft,
+            self.dave,
+            5_000_000,
+            "--hash",
+            self.HASH,
+            "--blocks",
+            90,
+            "--node",
+            self.url,
+            "--again",
+        )
         self.assertIsNone(stop, out)
         out, stop = self.owner(0, "multisig-sign", self.keys[0].file, self.draft, "--yes")
         self.assertIn("already on record", stop)
         # The online machine, taken over, puts in another hash: whoever knows
         # its secret could take this and give away nothing.
         other = hashlib.sha256(b"x" * 32).hexdigest()
-        out, stop = run("multisig-lock", self.policy, self.draft, self.dave, 5_000_000, "--hash", other,
-                        "--blocks", 90, "--node", self.url)
+        out, stop = run(
+            "multisig-lock",
+            self.policy,
+            self.draft,
+            self.dave,
+            5_000_000,
+            "--hash",
+            other,
+            "--blocks",
+            90,
+            "--node",
+            self.url,
+        )
         self.assertIsNone(stop, out)
         out, stop = self.owner(0, "multisig-sign", self.keys[0].file, self.draft, "--yes")
         self.assertIn(other, out)
@@ -757,11 +1009,24 @@ class MultiSigWallet(unittest.TestCase):
         # A lock that also pays somebody is no lock this wallet will show.
         tx = cli._read_draft(self.draft)[0]
         cli._write_draft(self.draft, replace(tx, outputs=((key("eve").addr, 9000),)), {})
-        self.assertIn("not a", self.owner(0, "multisig-sign", self.keys[0].file, self.draft, "--yes")[1])
+        self.assertIn(
+            "not a", self.owner(0, "multisig-sign", self.keys[0].file, self.draft, "--yes")[1]
+        )
 
     def test_a_lock_that_took_too_long_to_sign_is_not_mined(self):
-        out, stop = run("multisig-lock", self.policy, self.draft, self.dave, 5_000_000, "--hash", self.HASH,
-                        "--blocks", 12, "--node", self.url)
+        out, stop = run(
+            "multisig-lock",
+            self.policy,
+            self.draft,
+            self.dave,
+            5_000_000,
+            "--hash",
+            self.HASH,
+            "--blocks",
+            12,
+            "--node",
+            self.url,
+        )
         self.assertIsNone(stop, out)
         tx = cli._read_draft(self.draft)[0]
         self.assertEqual(tx.expires, tx.action[5] - 1)
@@ -785,18 +1050,19 @@ class MultiSigWallet(unittest.TestCase):
             draft = json.load(f)
         body = bytes.fromhex(draft["body"])
         position = body.rindex((7000).to_bytes(8, "big"))
-        draft["body"] = (body[:position] + (9000).to_bytes(8, "big") + body[position + 8:]).hex()
+        draft["body"] = (body[:position] + (9000).to_bytes(8, "big") + body[position + 8 :]).hex()
         with open(self.draft, "w") as f:
             json.dump(draft, f)
         out, stop = run("multisig-sign", self.keys[1].file, self.draft, "--yes")
-        self.assertIn("pays 9000 coin", out)                # shown what it really does
-        self.assertIn("0 of the 2 needed", out)             # and the first signature no longer counts
+        self.assertIn("pays 9000 coin", out)  # shown what it really does
+        self.assertIn("0 of the 2 needed", out)  # and the first signature no longer counts
         out, stop = run("multisig-send", self.draft, "--node", self.url)
         self.assertIn("1 more valid signatures", stop)
         self.assertEqual(self.node.pool.items, {})
 
     def test_signing_asks_first_and_declining_signs_nothing(self):
         from unittest import mock
+
         run("multisig-draft", self.policy, self.draft, self.dave, 7000, "--node", self.url)
         before = open(self.draft).read()
         with mock.patch("builtins.input", return_value="no"):
@@ -820,8 +1086,18 @@ class MultiSigWallet(unittest.TestCase):
         self.assertEqual(left, [])
 
     def test_co_signer_is_stopped_by_an_absurd_fee(self):
-        out, stop = run("multisig-draft", self.policy, self.draft, self.dave, 7000,
-                        "--fee", 40_000_000, "--allow-high-fee", "--node", self.url)
+        out, stop = run(
+            "multisig-draft",
+            self.policy,
+            self.draft,
+            self.dave,
+            7000,
+            "--fee",
+            40_000_000,
+            "--allow-high-fee",
+            "--node",
+            self.url,
+        )
         self.assertIsNone(stop, out)
         out, stop = run("multisig-sign", self.keys[0].file, self.draft, "--yes")
         self.assertIn("Not signed", stop)
@@ -831,20 +1107,40 @@ class MultiSigWallet(unittest.TestCase):
         self.assertIsNone(stop, out)
 
     def test_junk_and_foreign_drafts(self):
-        for content in ("", "[]", "{}", '{"body": "zz", "signatures": {}}', "[" * 100_000,
-                        '{"body": "00", "signatures": {"x": "00"}}'):
+        for content in (
+            "",
+            "[]",
+            "{}",
+            '{"body": "zz", "signatures": {}}',
+            "[" * 100_000,
+            '{"body": "00", "signatures": {"x": "00"}}',
+        ):
             with open(self.draft, "w") as f:
                 f.write(content)
-            for command in (("multisig-sign", self.keys[0].file, self.draft, "--yes"),
-                            ("multisig-send", self.draft, "--node", self.url)):
+            for command in (
+                ("multisig-sign", self.keys[0].file, self.draft, "--yes"),
+                ("multisig-send", self.draft, "--node", self.url),
+            ):
                 out, stop = run(*command)
                 self.assertIn("not a transaction draft", stop)
         # A draft for another network is refused by name.
         run("multisig-draft", self.policy, self.draft, self.dave, 7000, "--node", self.url)
         from unittest import mock
         import sys
-        other = ["hashchain", "--network", "other", "--bits", "4", "--memory", "0",
-                 "multisig-sign", self.keys[0].file, self.draft, "--yes"]
+
+        other = [
+            "hashchain",
+            "--network",
+            "other",
+            "--bits",
+            "4",
+            "--memory",
+            "0",
+            "multisig-sign",
+            self.keys[0].file,
+            self.draft,
+            "--yes",
+        ]
         with mock.patch.object(sys, "argv", other):
             with self.assertRaisesRegex(SystemExit, "different network"):
                 cli.main()

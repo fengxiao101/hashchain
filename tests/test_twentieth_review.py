@@ -22,7 +22,7 @@ from tests.helpers import Clock, Key, fresh_wallet, key
 from tests.test_wallet import MINER, PARAMS, mine_on, run
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-A, B = "http://127.0.0.1:1", "http://10.0.0.2:2"            # two hosts, as far as the wallet can tell
+A, B = "http://127.0.0.1:1", "http://10.0.0.2:2"  # two hosts, as far as the wallet can tell
 
 
 def grow(params, start, n, mark, step=10, edition=None):
@@ -30,9 +30,16 @@ def grow(params, start, n, mark, step=10, edition=None):
     out, held = list(start), {h.hash: h for h in start}
     for _ in range(n):
         last = out[-1]
-        h = replace(last, height=last.height + 1, prev=last.hash, timestamp=last.timestamp + step, miner=mark.ljust(32, b"\0"),
-                    nonce=0, edition=edition or params.edition_at(last.height + 1),
-                    target=compute_next_target(params, last, held.get))
+        h = replace(
+            last,
+            height=last.height + 1,
+            prev=last.hash,
+            timestamp=last.timestamp + step,
+            miner=mark.ljust(32, b"\0"),
+            nonce=0,
+            edition=edition or params.edition_at(last.height + 1),
+            target=compute_next_target(params, last, held.get),
+        )
         while int.from_bytes(h.hash, "big") > h.target:
             h = replace(h, nonce=h.nonce + 1)
         held[h.hash] = h
@@ -45,7 +52,7 @@ class View(unittest.TestCase):
 
     def setUp(self):
         fresh_wallet()
-        self.shown = {}                     # url -> what answers "from this height on"
+        self.shown = {}  # url -> what answers "from this height on"
         patch = patched(wallet, "http_json", self.http)
         patch.start()
         self.addCleanup(patch.stop)
@@ -55,13 +62,26 @@ class View(unittest.TestCase):
         if not path:
             return 404, {}
         answer = self.shown[base](int(path))
-        return answer if isinstance(answer, tuple) else (200, {"headers": [h.encode().hex() for h in answer]})
+        return (
+            answer
+            if isinstance(answer, tuple)
+            else (200, {"headers": [h.encode().hex() for h in answer]})
+        )
 
     def look(self, params, urls, own=(), stale=True, client=None):
         said = []
         try:
-            return wallet.open_view(params, wallet.Nodes(urls, list(own)), list(own), stale, client,
-                                    say=lambda *x: said.append(x[0])), said
+            return (
+                wallet.open_view(
+                    params,
+                    wallet.Nodes(urls, list(own)),
+                    list(own),
+                    stale,
+                    client,
+                    say=lambda *x: said.append(x[0]),
+                ),
+                said,
+            )
         except wallet.Stop as stop:
             return stop, said
 
@@ -79,8 +99,9 @@ class View(unittest.TestCase):
             asked.add(at)
             if at > forks_at and min(asked) <= forks_at:
                 raise OSError("hung up")
-            return fork[at:forks_at + 1]
-        self.shown = {A: lambda at: chain[at:at + 500], B: b}
+            return fork[at : forks_at + 1]
+
+        self.shown = {A: lambda at: chain[at : at + 500], B: b}
         self.look(params, [A, B])
         self.assertEqual(len(self.parts()), 1)
         step[0] = 1
@@ -126,7 +147,8 @@ class View(unittest.TestCase):
                 raise ValueError("Expecting ',' delimiter")
             if trouble[0] == "changed" and at >= 1500:
                 return other[at:]
-            return chain[at:at + (100 if trouble[0] == "changed" else 500)]
+            return chain[at : at + (100 if trouble[0] == "changed" else 500)]
+
         self.shown = {A: show}
         for own in ([], [A]):
             fresh_wallet()
@@ -139,7 +161,8 @@ class View(unittest.TestCase):
             asked, trouble[0] = [], None
             self.shown = {A: lambda at: asked.append(at) or show(at)}
             self.assertEqual(self.look(params, [A], own)[0].height, 1500)
-            self.assertGreaterEqual(sorted(asked)[1], 1000)     # (the first is where the two chains part)
+            # (the first is where the two chains part)
+            self.assertGreaterEqual(sorted(asked)[1], 1000)
             self.assertEqual(self.parts(), [])
 
     def test_it_is_said_to_be_kept_only_if_it_is(self):
@@ -149,7 +172,8 @@ class View(unittest.TestCase):
         def show(at):
             if at >= 400:
                 raise OSError("gone")
-            return chain[at:at + 200]
+            return chain[at : at + 200]
+
         self.shown = {A: show}
         with mock.patch.object(light.files, "replace", side_effect=OSError("disk full")):
             stop = str(self.look(params, [A])[0])
@@ -162,8 +186,8 @@ class View(unittest.TestCase):
         params = Params(name="t", difficulty_bits=4)
         known = grow(params, [Chain(params).genesis.header], 300, b"A")
         other, now = grow(params, known[:151], 250, b"B"), [known]
-        self.shown = {A: lambda at: now[0][at:at + 500]}
-        for keeps in (False, True):         # by commands one after the other, and by one that goes on
+        self.shown = {A: lambda at: now[0][at : at + 500]}
+        for keeps in (False, True):  # by commands one after the other, and by one that goes on
             fresh_wallet()
             now[0] = known
             client, _ = self.look(params, [A], [A])
@@ -181,10 +205,10 @@ class View(unittest.TestCase):
     def test_a_view_of_too_few_blocks_is_not_used(self):
         params = Params(name="t", difficulty_bits=4)
         chain = grow(params, [Chain(params).genesis.header], 300, b"A")
-        self.shown = {A: lambda at: chain[at:at + 500]}
+        self.shown = {A: lambda at: chain[at : at + 500]}
         for few in (1, 5, 18, 19):
             client = light.LightClient(params)
-            client._set(chain[100:100 + few], sum(work_of(h.target) for h in chain[1:101]))
+            client._set(chain[100 : 100 + few], sum(work_of(h.target) for h in chain[1:101]))
             client.save(wallet.view_path(params), True)
             self.assertEqual(self.look(params, [A], [A])[0].height, 300)
 
@@ -203,7 +227,10 @@ class Undone(test_undone.Undone):
         status = self.node.handle_get("/status")[1]
         self.assertNotIn(first.txid.hex(), status["undone"])
         self.assertIn("/undone/ID", status["history_error"])
-        self.assertEqual(self.node.handle_get("/undone/" + first.txid.hex()), (200, {"deep": 3, "waiting": False}))
+        self.assertEqual(
+            self.node.handle_get("/undone/" + first.txid.hex()),
+            (200, {"deep": 3, "waiting": False}),
+        )
         self.assertEqual(self.node.handle_get("/undone/" + second.txid.hex())[1]["deep"], 0)
 
     def test_what_is_mined_after_all_is_not_named_any_more(self):
@@ -235,10 +262,11 @@ class Rests(unittest.TestCase):
             tally["headers"] = 400
             effort._mine.spent = effort.spent() + 1.5
             return True
+
         with mock.patch.object(n, "_sync_from", look):
             self.assertTrue(n._visit_once("http://x", 1.0))
         self.assertGreater(n._rests["http://x"][0] - time.monotonic(), 13)
-        with mock.patch.object(n, "_sync_from", lambda peer, tally: True):      # and none for no work
+        with mock.patch.object(n, "_sync_from", lambda peer, tally: True):  # and none for no work
             n._rests.clear()
             n._visit_once("http://x", 1.0)
         self.assertEqual(n._rests, {})
@@ -251,33 +279,80 @@ class Costs(test_wallet.SwapTool):
         return [x for n in numbers for x in (cli.format_address(H(b"nobody", bytes([n]))), amount)]
 
     def opens_four(self):
-        out, stop = run("send", self.alice.file, *self.new(1, 2, 3, 4), "--fee", 2000, "--allow-high-fee", "--node", self.url_a)
+        out, stop = run(
+            "send",
+            self.alice.file,
+            *self.new(1, 2, 3, 4),
+            "--fee",
+            2000,
+            "--allow-high-fee",
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
         return self.a.chain.account(self.alice.addr)[0] - 4 * 11_000 - 2000
 
     def test_what_waiting_payments_burn_is_not_spent_twice(self):
         left, bob = self.opens_four(), cli.format_address(MINER)
-        mine_on(self.b)                             # (nothing on A)
+        mine_on(self.b)  # (nothing on A)
         for amount in (left - 10_000 - 2000 + 1, left):
-            out, stop = run("send", self.alice.file, bob, amount, "--fee", 2000, "--allow-high-fee", "--node", self.url_a)
+            out, stop = run(
+                "send",
+                self.alice.file,
+                bob,
+                amount,
+                "--fee",
+                2000,
+                "--allow-high-fee",
+                "--node",
+                self.url_a,
+            )
             self.assertIn("insufficient balance", stop)
             self.assertIn("Nothing was sent", stop)
-        out, stop = run("send", self.alice.file, bob, left - 10_000 - 2000, "--fee", 2000, "--allow-high-fee", "--node", self.url_a)
+        out, stop = run(
+            "send",
+            self.alice.file,
+            bob,
+            left - 10_000 - 2000,
+            "--fee",
+            2000,
+            "--allow-high-fee",
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
         mine_on(self.a)
         self.assertEqual(self.a.chain.account(self.alice.addr), (0, 2))
 
     def test_those_that_are_opened_by_then_cost_nothing(self):
         left = self.opens_four()
-        out, stop = run("send", self.alice.file, *self.new(1, 2, 3, 4, amount=(left - 2000) // 4), "--fee", 2000, "--allow-high-fee", "--node",
-                        self.url_a)
+        out, stop = run(
+            "send",
+            self.alice.file,
+            *self.new(1, 2, 3, 4, amount=(left - 2000) // 4),
+            "--fee",
+            2000,
+            "--allow-high-fee",
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
         mine_on(self.a)
         self.assertLess(self.a.chain.account(self.alice.addr)[0], 4)
 
     def claimed(self, who, amount):
-        out, stop = run("lock", self.alice.file, cli.format_address(who.addr), amount, "--hash",
-                        cli.hashlib.sha256(self.SECRET).hexdigest(), "--blocks", 100, "--node", self.url_a)
+        out, stop = run(
+            "lock",
+            self.alice.file,
+            cli.format_address(who.addr),
+            amount,
+            "--hash",
+            cli.hashlib.sha256(self.SECRET).hexdigest(),
+            "--blocks",
+            100,
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
         mine_on(self.a)
         self.escrow = out.split("escrow id: ")[1][:64]
@@ -289,7 +364,9 @@ class Costs(test_wallet.SwapTool):
             who = Key(f"new{suite}", suite)
             out, stop = self.claimed(who, 31_000)
             self.assertIsNone(stop, out)
-            self.assertIn("besides the fee it costs 10000 coin, once: to open an account for this key", out)
+            self.assertIn(
+                "besides the fee it costs 10000 coin, once: to open an account for this key", out
+            )
             raised, fees = 0, [self.a.pool.payments()[0].fee]
             while True:
                 out, stop = run("bump", who.file, 0, "--node", self.url_a)
@@ -301,7 +378,12 @@ class Costs(test_wallet.SwapTool):
             self.assertIn("at the most", stop)
             self.assertNotIn("refused", stop)
             self.assertEqual(self.a.pool.payments()[0].fee, fees[-1])
-            self.assertIn("at the most", run("bump", who.file, 0, "--fee", 40_000, "--allow-high-fee", "--node", self.url_a)[1])
+            self.assertIn(
+                "at the most",
+                run("bump", who.file, 0, "--fee", 40_000, "--allow-high-fee", "--node", self.url_a)[
+                    1
+                ],
+            )
             mine_on(self.a)
             self.assertEqual(self.a.chain.account(who.addr), (21_000 - fees[-1], 1))
 
@@ -309,17 +391,38 @@ class Costs(test_wallet.SwapTool):
         who = Key("empty")
         run("send", self.alice.file, cli.format_address(who.addr), 3000, "--node", self.url_a)
         mine_on(self.a)
-        run("send", who.file, cli.format_address(self.alice.addr), 1000, "--fee", 2000, "--allow-high-fee", "--node", self.url_a)
+        run(
+            "send",
+            who.file,
+            cli.format_address(self.alice.addr),
+            1000,
+            "--fee",
+            2000,
+            "--allow-high-fee",
+            "--node",
+            self.url_a,
+        )
         mine_on(self.a)
         self.assertEqual(self.a.chain.account(who.addr), (0, 1))
         return who
 
     def test_an_empty_account_can_claim_and_be_empty_again(self):
         who = self.empty()
-        out, stop = run("lock", self.alice.file, cli.format_address(who.addr), 1800, "--hash", "ab" * 32, "--blocks", 100, "--node",
-                        self.url_a)
-        self.assertIn("the fee of their claim comes out of the escrow", stop)       # (little is not locked for such a one,
-        with patched(wallet, "CLAIM_ROOM", 0):                            # but others may do it)
+        out, stop = run(
+            "lock",
+            self.alice.file,
+            cli.format_address(who.addr),
+            1800,
+            "--hash",
+            "ab" * 32,
+            "--blocks",
+            100,
+            "--node",
+            self.url_a,
+        )
+        self.assertIn("the fee of their claim comes out of the escrow", stop)
+        # (little is not locked for such a one, but others may do it)
+        with patched(wallet, "CLAIM_ROOM", 0):
             out, stop = self.claimed(who, 1800)
         self.assertIsNone(stop, out)
         self.assertNotIn("besides the fee", out)
@@ -328,12 +431,33 @@ class Costs(test_wallet.SwapTool):
         self.assertGreaterEqual(self.a.chain.account(who.addr)[0], 0)
 
     def test_a_claim_for_another_says_all_that_it_costs(self):
-        out, stop = run("lock", self.alice.file, cli.format_address(self.bob.addr), 500_000, "--hash",
-                        cli.hashlib.sha256(self.SECRET).hexdigest(), "--blocks", 100, "--node", self.url_a)
+        out, stop = run(
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            500_000,
+            "--hash",
+            cli.hashlib.sha256(self.SECRET).hexdigest(),
+            "--blocks",
+            100,
+            "--node",
+            self.url_a,
+        )
         mine_on(self.a)
-        out, stop = run("claim", self.alice.file, out.split("escrow id: ")[1][:64], self.SECRET.hex(), "--node", self.url_a)
+        out, stop = run(
+            "claim",
+            self.alice.file,
+            out.split("escrow id: ")[1][:64],
+            self.SECRET.hex(),
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
-        self.assertIn("it costs 10000 coin, once: to open an account for " + cli.format_address(self.bob.addr), out)
+        self.assertIn(
+            "it costs 10000 coin, once: to open an account for "
+            + cli.format_address(self.bob.addr),
+            out,
+        )
         self.assertIn("this key only pays the costs", out)
 
 
@@ -341,26 +465,47 @@ class SharedCosts(test_shared_swap.SharedSwap):
     def test_a_draft_counts_what_waiting_ones_burn(self):
         def draft(name, *pay):
             path = self.draft + name
-            out, stop = run("multisig-draft", self.policy, path, *pay, "--fee", 40_000, "--allow-high-fee", "--node", self.url_b,
-                            base=self.BASE_B)
+            out, stop = run(
+                "multisig-draft",
+                self.policy,
+                path,
+                *pay,
+                "--fee",
+                40_000,
+                "--allow-high-fee",
+                "--node",
+                self.url_b,
+                base=self.BASE_B,
+            )
             return path, out, stop
 
         def pays(numbers, amount=1000):
-            return [x for n in numbers for x in (cli.format_address(H(b"nobody", bytes([n]))), amount)]
+            return [
+                x for n in numbers for x in (cli.format_address(H(b"nobody", bytes([n]))), amount)
+            ]
+
         path, out, stop = draft("1", *pays(range(4)))
         self.assertIsNone(stop, out)
         for k in self.owners:
-            out, stop = run("multisig-sign", k.file, path, "--yes", "--allow-high-fee", base=self.BASE_B)
-            self.assertIn("10000 coin more for each of them that holds nothing yet: up to 40000", out)
+            out, stop = run(
+                "multisig-sign", k.file, path, "--yes", "--allow-high-fee", base=self.BASE_B
+            )
+            self.assertIn(
+                "10000 coin more for each of them that holds nothing yet: up to 40000", out
+            )
         self.assertIsNone(run("multisig-send", path, "--node", self.url_b, base=self.BASE_B)[1])
         left = self.b.chain.account(self.shared)[0] - 4 * 11_000 - 40_000
         self.assertIn("insufficient balance", draft("2", *pays([9], left - 40_000 - 10_000 + 1))[2])
         self.assertIsNone(draft("2", *pays([9], left - 40_000 - 10_000))[2])
-        self.assertIsNone(draft("3", *pays(range(5)))[2])           # four of them are there by then
+        self.assertIsNone(draft("3", *pays(range(5)))[2])  # four of them are there by then
 
 
 # Only what is new here: the tests of the classes they build on run where they are written.
-for made, base in ((Costs, test_wallet.SwapTool), (SharedCosts, test_shared_swap.SharedSwap), (Undone, test_undone.Undone)):
+for made, base in (
+    (Costs, test_wallet.SwapTool),
+    (SharedCosts, test_shared_swap.SharedSwap),
+    (Undone, test_undone.Undone),
+):
     for name in dir(base):
         if name.startswith("test_"):
             setattr(made, name, None)
@@ -383,12 +528,31 @@ class NodeReader(unittest.TestCase):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        return subprocess.run([sys.executable, "-W", "ignore", "-m", "checker.from_node", f"http://127.0.0.1:{server.server_port}",
-                               "--network", "reader", "--bits", "4", "--memory", "0"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        return subprocess.run(
+            [
+                sys.executable,
+                "-W",
+                "ignore",
+                "-m",
+                "checker.from_node",
+                f"http://127.0.0.1:{server.server_port}",
+                "--network",
+                "reader",
+                "--bits",
+                "4",
+                "--memory",
+                "0",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
 
     def setUp(self):
         self.params = cli.cli_params("reader", 4, 10)
@@ -398,7 +562,7 @@ class NodeReader(unittest.TestCase):
             self.long.add_block(block)
             if n < 30:
                 self.short.add_block(block)
-        for _ in range(5):                          # another end, which loses
+        for _ in range(5):  # another end, which loses
             self.short.add_block(mine(self.short.build_block(bytes(32)), 0, 10**6))
 
     @staticmethod
@@ -407,8 +571,17 @@ class NodeReader(unittest.TestCase):
         if kind == "status":
             return {"tip": chain.tip.hex()}
         if kind == "headers":
-            return {"headers": [chain.headers[h].encode().hex() for h in chain.main[int(last):int(last) + most]]}
-        return {"block": chain.blocks[bytes.fromhex(last)].encode().hex()} if bytes.fromhex(last) in chain.blocks else {}
+            return {
+                "headers": [
+                    chain.headers[h].encode().hex()
+                    for h in chain.main[int(last) : int(last) + most]
+                ]
+            }
+        return (
+            {"block": chain.blocks[bytes.fromhex(last)].encode().hex()}
+            if bytes.fromhex(last) in chain.blocks
+            else {}
+        )
 
     def test_an_honest_node_whose_last_blocks_change_meanwhile(self):
         asked = [0]
@@ -416,21 +589,31 @@ class NodeReader(unittest.TestCase):
         def get(path):
             asked[0] += path.startswith("/headers")
             return self.shows(self.short if asked[0] < 5 else self.long, path, 8)
+
         done = self.serve(get)
         self.assertIn("40 blocks with 0 payments: every rule kept", done.stdout, done.stderr)
         self.assertIn(self.long.tip.hex(), done.stdout)
         self.assertEqual(done.returncode, 0)
 
     def test_nothing_shown_is_not_found_good(self):
-        for show in ([], [1, 2], list(range(1, 20))):       # none; the same two each time; and not up to its tip
+        # none; the same two each time; and not up to its tip
+        for show in ([], [1, 2], list(range(1, 20))):
+
             def get(path, show=show):
                 if path.startswith("/headers"):
                     at = int(path.split("/")[-1])
                     shown = show if len(show) == 2 else [h for h in show if h >= at]
-                    return {"headers": [self.long.headers[self.long.main[h]].encode().hex() for h in shown]}
+                    return {
+                        "headers": [
+                            self.long.headers[self.long.main[h]].encode().hex() for h in shown
+                        ]
+                    }
                 return self.shows(self.long, path)
+
             done = self.serve(get)
-            self.assertEqual((done.returncode, "every rule kept" in done.stdout), (2, False), done.stdout)
+            self.assertEqual(
+                (done.returncode, "every rule kept" in done.stdout), (2, False), done.stdout
+            )
 
     def test_a_node_that_goes_by_the_lighter_of_two(self):
         tip, shown = self.long.tip, set()
@@ -440,6 +623,7 @@ class NodeReader(unittest.TestCase):
                 return {"tip": self.long.main[20].hex()}
             shown.add(path.split("/")[-1])
             return self.shows(self.long, path)
+
         done = self.serve(get)
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("a chain with more work: " + tip.hex(), done.stdout)

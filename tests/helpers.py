@@ -8,17 +8,30 @@ from dataclasses import replace
 from unittest import mock
 
 from hashchain import sig
-from hashchain.chain import (Block, Chain, Header, Params, Tx, address, mine,
-                             sign_tx, state_root, tx_root, witness_commitment)
+from hashchain.chain import (
+    Block,
+    Chain,
+    Header,
+    Params,
+    Tx,
+    address,
+    mine,
+    sign_tx,
+    state_root,
+    tx_root,
+    witness_commitment,
+)
 
 PARAMS = Params(name="test", difficulty_bits=4)
 
 # The fee floor is a node policy added later. Most tests assert exact
 # balances with a fee of 1, so it is off here and tested on its own.
 from hashchain.node import Node  # noqa: E402
+
 Node.MIN_FEE_RATE = 0
 # So is the rule that a payment must have some blocks left to live.
 from hashchain import pool  # noqa: E402
+
 pool.MIN_LIFE = 1
 _dir = tempfile.mkdtemp(prefix="hashchain-test-")
 atexit.register(shutil.rmtree, _dir, ignore_errors=True)
@@ -31,14 +44,19 @@ def _parts(of) -> list:
     """The files that a name of the wallet, or of the command line, can be in."""
     import importlib
     import pkgutil
+
     package = importlib.import_module("hashchain.commands") if of is cli else of
-    parts = [importlib.import_module(f"{package.__name__}.{m.name}") for m in pkgutil.iter_modules(package.__path__)]
+    parts = [
+        importlib.import_module(f"{package.__name__}.{m.name}")
+        for m in pkgutil.iter_modules(package.__path__)
+    ]
     return parts + [importlib.import_module("hashchain.__main__") if of is cli else package]
 
 
 class patched:
-    """`mock.patch.object` for the wallet and for the command line, which have many parts: each of them that has the name gets the other value.
-    With `mock.patch.object(wallet, ...)` only the list of names would have it, no part would go by it, and the test would pass without a test."""
+    """`mock.patch.object` for the wallet and for the command line, which have many parts: each of
+    them that has the name gets the other value. With `mock.patch.object(wallet, ...)` only the list
+    of names would have it, no part would go by it, and the test would pass without a test."""
 
     def __init__(self, of, name: str, *new, **how):
         having = [part for part in _parts(of) if name in vars(part)]
@@ -68,7 +86,9 @@ class _CommandLine:
     def __getattr__(self, name):
         found = [vars(part)[name] for part in _parts(self) if name in vars(part)]
         if not found or any(one is not found[0] for one in found):
-            raise AttributeError(f"{len(found)} parts have {name}, and it is not the same thing" if found else name)
+            raise AttributeError(
+                f"{len(found)} parts have {name}, and it is not the same thing" if found else name
+            )
         return found[0]
 
     def __setattr__(self, name, value):
@@ -88,16 +108,34 @@ class Key:
     def pay(self, to: bytes, amount: int, nonce: int, fee: int = 1, params=PARAMS) -> Tx:
         return self.pay_many([(to, amount)], nonce, fee, params)
 
-    def act(self, action, nonce: int, fee: int = 1, params=PARAMS, outputs=(), sign=True,
-            expires: int = 0) -> Tx:
+    def act(
+        self,
+        action,
+        nonce: int,
+        fee: int = 1,
+        params=PARAMS,
+        outputs=(),
+        sign=True,
+        expires: int = 0,
+    ) -> Tx:
         """A transaction carrying an action (see chain.Tx). Unsigned if `sign` is False."""
-        tx = Tx(params.chain_id, self.suite, self.pub, nonce, fee, tuple(outputs), b"",
-                tuple(action), expires)
+        tx = Tx(
+            params.chain_id,
+            self.suite,
+            self.pub,
+            nonce,
+            fee,
+            tuple(outputs),
+            b"",
+            tuple(action),
+            expires,
+        )
         return sign_tx(tx, self.file) if sign else tx
 
     def pay_many(self, outputs, nonce: int, fee: int = 1, params=PARAMS) -> Tx:
-        return sign_tx(Tx(params.chain_id, self.suite, self.pub, nonce, fee, tuple(outputs)),
-                       self.file)
+        return sign_tx(
+            Tx(params.chain_id, self.suite, self.pub, nonce, fee, tuple(outputs)), self.file
+        )
 
 
 _keys = {}
@@ -134,9 +172,16 @@ def extend(chain: Chain, miner: bytes, txs=()) -> Block:
     return block
 
 
-def forge(chain: Chain, txs=(), miner: bytes = bytes(32), parent: bytes = None,
-          solve: bool = True, proof: bytes = b"", sig_root: bytes = None,
-          **overrides) -> Block:
+def forge(
+    chain: Chain,
+    txs=(),
+    miner: bytes = bytes(32),
+    parent: bytes = None,
+    solve: bool = True,
+    proof: bytes = b"",
+    sig_root: bytes = None,
+    **overrides,
+) -> Block:
     """An attacker's block: whatever transactions and header fields they like,
     with correct roots and proof-of-work unless overridden."""
     parent = parent or chain.tip
@@ -144,9 +189,19 @@ def forge(chain: Chain, txs=(), miner: bytes = bytes(32), parent: bytes = None,
     if sig_root is None:
         sig_root = bytes(32) if proof else b""
     block = Block(None, tuple(txs), proof, chain.params.aggregation, sig_root)
-    header = Header(chain.params.chain_id, prev.height + 1, parent, tx_root(txs),
-                    witness_commitment(block), state_root(chain.state(parent)),
-                    prev.timestamp + 1, chain.next_target(parent), miner, 0, chain.params.edition_at(prev.height + 1))
+    header = Header(
+        chain.params.chain_id,
+        prev.height + 1,
+        parent,
+        tx_root(txs),
+        witness_commitment(block),
+        state_root(chain.state(parent)),
+        prev.timestamp + 1,
+        chain.next_target(parent),
+        miner,
+        0,
+        chain.params.edition_at(prev.height + 1),
+    )
     block = replace(block, header=replace(header, **overrides))
     return mine(block, 0, 10**7) if solve else block
 

@@ -1,40 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 484" width="860" height="484" role="img" aria-label="Terminal demo: Alice and Bob get wallets, a node mines for Alice, Alice sends Bob 1234 coins, and Bob's history shows the payment received.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 522" width="860" height="522" role="img" aria-label="Terminal demo: start makes a key, a node mines for it, pay sends Bob 1234 coins after asking, and the history of Bob's address shows the payment received.">
 <style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}@media (prefers-reduced-motion:no-preference){
-.l1{animation:k1 20.2s infinite}@keyframes k1{0%,3.95%{opacity:0}3.96%,100%{opacity:1}}
-.l2{animation:k2 20.2s infinite}@keyframes k2{0%,8.90%{opacity:0}8.91%,100%{opacity:1}}
-.l3{animation:k3 20.2s infinite}@keyframes k3{0%,12.86%{opacity:0}12.87%,100%{opacity:1}}
-.l4{animation:k4 20.2s infinite}@keyframes k4{0%,17.81%{opacity:0}17.82%,100%{opacity:1}}
-.l5{animation:k5 20.2s infinite}@keyframes k5{0%,21.77%{opacity:0}21.78%,100%{opacity:1}}
-.l6{animation:k6 20.2s infinite}@keyframes k6{0%,25.73%{opacity:0}25.74%,100%{opacity:1}}
-.l7{animation:k7 20.2s infinite}@keyframes k7{0%,28.70%{opacity:0}28.71%,100%{opacity:1}}
-.l8{animation:k8 20.2s infinite}@keyframes k8{0%,31.67%{opacity:0}31.68%,100%{opacity:1}}
-.l9{animation:k9 20.2s infinite}@keyframes k9{0%,34.64%{opacity:0}34.65%,100%{opacity:1}}
-.l10{animation:k10 20.2s infinite}@keyframes k10{0%,34.64%{opacity:0}34.65%,100%{opacity:1}}
-.l11{animation:k11 20.2s infinite}@keyframes k11{0%,38.60%{opacity:0}38.61%,100%{opacity:1}}
-.l12{animation:k12 20.2s infinite}@keyframes k12{0%,42.56%{opacity:0}42.57%,100%{opacity:1}}
-.l13{animation:k13 20.2s infinite}@keyframes k13{0%,42.56%{opacity:0}42.57%,100%{opacity:1}}
-.l14{animation:k14 20.2s infinite}@keyframes k14{0%,48.50%{opacity:0}48.51%,100%{opacity:1}}
-.l15{animation:k15 20.2s infinite}@keyframes k15{0%,55.44%{opacity:0}55.45%,100%{opacity:1}}
-.l16{animation:k16 20.2s infinite}@keyframes k16{0%,60.39%{opacity:0}60.40%,100%{opacity:1}}
-.l17{animation:k17 20.2s infinite}@keyframes k17{0%,65.34%{opacity:0}65.35%,100%{opacity:1}}
+.l1{animation:k1 20.7s infinite}@keyframes k1{0%,4.35%{opacity:0}4.36%,100%{opacity:1}}
+.l2{animation:k2 20.7s infinite}@keyframes k2{0%,10.63%{opacity:0}10.64%,100%{opacity:1}}
+.l3{animation:k3 20.7s infinite}@keyframes k3{0%,13.04%{opacity:0}13.05%,100%{opacity:1}}
+.l4{animation:k4 20.7s infinite}@keyframes k4{0%,15.46%{opacity:0}15.47%,100%{opacity:1}}
+.l5{animation:k5 20.7s infinite}@keyframes k5{0%,21.74%{opacity:0}21.75%,100%{opacity:1}}
+.l6{animation:k6 20.7s infinite}@keyframes k6{0%,24.15%{opacity:0}24.16%,100%{opacity:1}}
+.l7{animation:k7 20.7s infinite}@keyframes k7{0%,26.57%{opacity:0}26.58%,100%{opacity:1}}
+.l9{animation:k9 20.7s infinite}@keyframes k9{0%,28.99%{opacity:0}29.00%,100%{opacity:1}}
+.l10{animation:k10 20.7s infinite}@keyframes k10{0%,33.33%{opacity:0}33.34%,100%{opacity:1}}
+.l11{animation:k11 20.7s infinite}@keyframes k11{0%,39.61%{opacity:0}39.62%,100%{opacity:1}}
+.l12{animation:k12 20.7s infinite}@keyframes k12{0%,42.03%{opacity:0}42.04%,100%{opacity:1}}
+.l13{animation:k13 20.7s infinite}@keyframes k13{0%,48.31%{opacity:0}48.32%,100%{opacity:1}}
+.l14{animation:k14 20.7s infinite}@keyframes k14{0%,50.72%{opacity:0}50.73%,100%{opacity:1}}
+.l15{animation:k15 20.7s infinite}@keyframes k15{0%,53.14%{opacity:0}53.15%,100%{opacity:1}}
+.l16{animation:k16 20.7s infinite}@keyframes k16{0%,55.56%{opacity:0}55.57%,100%{opacity:1}}
+.l17{animation:k17 20.7s infinite}@keyframes k17{0%,57.97%{opacity:0}57.98%,100%{opacity:1}}
+.l18{animation:k18 20.7s infinite}@keyframes k18{0%,63.77%{opacity:0}63.78%,100%{opacity:1}}
+.l19{animation:k19 20.7s infinite}@keyframes k19{0%,70.05%{opacity:0}70.06%,100%{opacity:1}}
 }</style>
-<rect width="860" height="484" rx="10" fill="#0d1117"/>
+<rect width="860" height="522" rx="10" fill="#0d1117"/>
 <circle cx="24" cy="22" r="6" fill="#ff5f56"/><circle cx="44" cy="22" r="6" fill="#ffbd2e"/><circle cx="64" cy="22" r="6" fill="#27c93f"/>
-<text class="l0" x="22" y="62" fill="#8b949e" xml:space="preserve"># Terminal 1: make two wallets and start a node that mines for Alice</text>
-<text class="l1" x="22" y="85" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain wallet-new alice.pem</text>
-<text class="l2" x="22" y="108" fill="#c9d1d9" xml:space="preserve">address:  c2311006a4fc…fdc40b</text>
-<text class="l3" x="22" y="131" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain wallet-new bob.pem</text>
-<text class="l4" x="22" y="154" fill="#c9d1d9" xml:space="preserve">address:  e71d67d90d69…bd4763</text>
-<text class="l5" x="22" y="177" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain node --data data1 --mine c2311006a4fc…fdc40b</text>
-<text class="l6" x="22" y="200" fill="#c9d1d9" xml:space="preserve">node on http://127.0.0.1:8001  network=hashchain-dev bits=20 spacing=10s height=0  mining</text>
-<text class="l7" x="22" y="223" fill="#c9d1d9" xml:space="preserve">height 1  tip 000004b93554fd3b  pending 0</text>
-<text class="l8" x="22" y="246" fill="#c9d1d9" xml:space="preserve">height 3  tip 00000359d7094827  pending 0</text>
-<text class="l9" x="22" y="269" fill="#c9d1d9" xml:space="preserve">height 6  tip 00000c6b9f777a66  pending 0</text>
-<text class="l11" x="22" y="315" fill="#8b949e" xml:space="preserve"># Terminal 2: Alice pays Bob</text>
-<text class="l12" x="22" y="338" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain send alice.pem e71d67d90d69…bd4763 1234 \</text>
-<text class="l13" x="22" y="361" fill="#ffffff" xml:space="preserve">    --trust-node http://127.0.0.1:8001 --wait 60</text>
-<text class="l14" x="22" y="384" fill="#c9d1d9" xml:space="preserve">sent as payment number 0 with fee 799, to be mined by block 154</text>
-<text class="l15" x="22" y="407" fill="#56d364" xml:space="preserve">mined: this payment is in block 35, 4 blocks deep</text>
-<text class="l16" x="22" y="430" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain history e71d67d90d69…bd4763</text>
-<text class="l17" x="22" y="453" fill="#56d364" xml:space="preserve">block 35: RECEIVED  1234 coin from c2311006a4fc…fdc40b</text>
+<text class="l0" x="22" y="62" fill="#8b949e" xml:space="preserve"># Terminal 1: make a key, and start a node that mines for it</text>
+<text class="l1" x="22" y="85" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain start</text>
+<text class="l2" x="22" y="108" fill="#c9d1d9" xml:space="preserve">Your address, for whoever wants to pay you:</text>
+<text class="l3" x="22" y="131" fill="#c9d1d9" xml:space="preserve">  00ab4eb2f5cd…bf78</text>
+<text class="l4" x="22" y="154" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain node --data data1 --mine 00ab4eb2f5cd…bf78</text>
+<text class="l5" x="22" y="177" fill="#c9d1d9" xml:space="preserve">node on http://127.0.0.1:8001  network=hashchain-dev bits=12 spacing=10s height=0  mining</text>
+<text class="l6" x="22" y="200" fill="#c9d1d9" xml:space="preserve">height 1  tip 5886a0ab80e8cf73  pending 0</text>
+<text class="l7" x="22" y="223" fill="#c9d1d9" xml:space="preserve">height 10  tip b03291985c6a5f03  pending 0</text>
+<text class="l9" x="22" y="269" fill="#8b949e" xml:space="preserve"># Terminal 2: pay Bob</text>
+<text class="l10" x="22" y="292" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain money --trust-node http://127.0.0.1:8001</text>
+<text class="l11" x="22" y="315" fill="#c9d1d9" xml:space="preserve">You have 500000000 coin.</text>
+<text class="l12" x="22" y="338" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain pay 2fff823cb786…1c97 1234</text>
+<text class="l13" x="22" y="361" fill="#c9d1d9" xml:space="preserve">  pay    1234 coin</text>
+<text class="l14" x="22" y="384" fill="#c9d1d9" xml:space="preserve">  fee    799, and 10000 to open an entry for an address that holds nothing yet</text>
+<text class="l15" x="22" y="407" fill="#c9d1d9" xml:space="preserve">  left   499987967 of the 500000000 coin that you have</text>
+<text class="l16" x="22" y="430" fill="#c9d1d9" xml:space="preserve">A payment cannot be taken back. Send it? type yes: yes</text>
+<text class="l17" x="22" y="453" fill="#56d364" xml:space="preserve">mined: this payment is in block 11, 2 blocks deep</text>
+<text class="l18" x="22" y="476" fill="#ffffff" xml:space="preserve"><tspan fill="#56d364">$ </tspan>python3 -m hashchain history 2fff823cb786…1c97</text>
+<text class="l19" x="22" y="499" fill="#56d364" xml:space="preserve">block 11: RECEIVED  1234 coin from 00ab4eb2f5cd…bf78</text>
 </svg>

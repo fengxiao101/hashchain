@@ -36,26 +36,48 @@ import time
 from collections import OrderedDict
 
 from . import effort, files
-from .chain import (NO_WORK, Chain, Header, Invalid, Newer, Orphan, Params, TooEarly, check_header, decode_value, in_a_row, sound_but_for_work,
-                    verify_account_proof, verify_entry_proof, work_of)
+from .chain import (
+    NO_WORK,
+    Chain,
+    Header,
+    Invalid,
+    Newer,
+    Orphan,
+    Params,
+    TooEarly,
+    check_header,
+    decode_value,
+    in_a_row,
+    sound_but_for_work,
+    verify_account_proof,
+    verify_entry_proof,
+    work_of,
+)
 from .encoding import HASH_LEN, DecodeError, Reader
 
 MAX_HEADERS_PER_REPLY = 500
-MANY = 10**9                    # more than can be counted here
-KEEP = 5000                 # newest headers kept; a fork older than these is refused, loudly
-OUTDATED = ("from block {} on others follow later rules than this software knows, and there is more work in their "
-            "chain than in the one seen here, or your notaries went with them. Get the newer release. Until then do not count on any payment you see")
-NEWER_BY = 3                # blocks' work by which others must be ahead before their rules are the ones that count
-STOP_BY = 100               # and by which before a miner stops. (Whoever gets ahead by a few for a moment, by luck,
-                            # could end a chain for good if everybody stopped at that: nobody would outgrow them)
-COUNT_SECONDS = 60          # longest spent on the work of a branch that follows later rules
+MANY = 10**9  # more than can be counted here
+KEEP = 5000  # newest headers kept; a fork older than these is refused, loudly
+OUTDATED = (
+    "from block {} on others follow later rules than this software knows, and there is more "
+    "work in their chain than in the one seen here, or your notaries went with them. Get the "
+    "newer release. Until then do not count on any payment you see"
+)
+# blocks' work by which others must be ahead before their rules are the ones that count
+NEWER_BY = 3
+# and by which before a miner stops. (Whoever gets ahead by a few for a moment, by luck, could end a
+# chain for good if everybody stopped at that: nobody would outgrow them)
+STOP_BY = 100
+COUNT_SECONDS = 60  # longest spent on the work of a branch that follows later rules
 MAGIC = b"HCVIEW3\n"
-MAGIC_HELD = b"HCVIEWN\n"        # of whoever goes by notaries: with the final block that this chain is known to have
-AT_ONCE = 10_000            # blocks of the user's own node whose memory-hard work is all checked, if no more are new
-RECENT = 2000               # if more are: the newest that are checked
-DRAWN = 500                 # and older ones, drawn by lot
-MARK_EVERY = 64             # blocks from one mark to the next
-MARKS_MOST = 8 << 20        # bytes of them: enough for 5 years of ten-second blocks, three times over
+# of whoever goes by notaries: with the final block that this chain is known to have
+MAGIC_HELD = b"HCVIEWN\n"
+# blocks of the user's own node whose memory-hard work is all checked, if no more are new
+AT_ONCE = 10_000
+RECENT = 2000  # if more are: the newest that are checked
+DRAWN = 500  # and older ones, drawn by lot
+MARK_EVERY = 64  # blocks from one mark to the next
+MARKS_MOST = 8 << 20  # bytes of them: enough for 5 years of ten-second blocks, three times over
 
 
 def decode_header(data: bytes) -> Header:
@@ -85,17 +107,18 @@ class Way:
         here from where the two meet."""
         self.goal, self._before = anchor, before
         older = before and before._before
-        if older and older.low > older.top:     # nothing was learnt of it, and there may be thousands of those
-            before._before = older._before      # (`before` itself may be read at this moment)
-        self.top, self.next = anchor        # `next`: the hash of the block below `low`
-        self.low = self.top + 1             # the lowest block that is known
+        # nothing was learnt of it, and there may be thousands of those
+        if older and older.low > older.top:
+            before._before = older._before  # (`before` itself may be read at this moment)
+        self.top, self.next = anchor  # `next`: the hash of the block below `low`
+        self.low = self.top + 1  # the lowest block that is known
         self._hashes, self._lock = bytearray(), threading.Lock()
 
     def add(self, headers: list) -> None:
         """Take those that lead here. Whoever asks sees by `low` whether any did."""
         with self._lock:
             for header in reversed(headers):
-                if header.height >= self.low:       # (known by now: another neighbour was quicker)
+                if header.height >= self.low:  # (known by now: another neighbour was quicker)
                     continue
                 block_hash = header.hash
                 if block_hash != self.next or header.height != self.low - 1:
@@ -109,7 +132,7 @@ class Way:
         while way is not None:
             with way._lock:
                 if way.low < self.low <= way.top + 1 and way.at(self.low - 1) == self.next:
-                    self._hashes += way._hashes[(way.top - self.low + 1) * HASH_LEN:]
+                    self._hashes += way._hashes[(way.top - self.low + 1) * HASH_LEN :]
                     self.next, self.low, self._before = way.next, way.low, way._before
             way = way._before
 
@@ -124,7 +147,7 @@ class Way:
 
     def at(self, height: int) -> bytes:
         at = (self.top - height) * HASH_LEN
-        return bytes(self._hashes[at:at + HASH_LEN])
+        return bytes(self._hashes[at : at + HASH_LEN])
 
     def has(self, header: Header) -> bool:
         """For one that is not above the block named."""
@@ -135,13 +158,17 @@ def now() -> float:
     return time.time()
 
 
-_read, _which = getattr(time, "clock_gettime", None), getattr(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None))
+_read, _which = getattr(time, "clock_gettime", None), getattr(
+    time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None)
+)
 
 
 def steady() -> float:
-    """For how long something takes, and how long ago it was. Nobody can set this clock. (`now` jumps when it is put right: a wait of
-    five seconds became one of a day, and a guard that saw nothing kept still.) It counts the time in which the machine slept, which
-    `monotonic` does not on a Mac or on Linux: after a night with the lid closed, a node had heard from others "a second ago"."""
+    """For how long something takes, and how long ago it was. Nobody can set this clock. (`now`
+    jumps when it is put right: a wait of five seconds became one of a day, and a guard that saw
+    nothing kept still.) It counts the time in which the machine slept, which `monotonic` does not
+    on a Mac or on Linux: after a night with the lid closed, a node had heard from others "a second
+    ago"."""
     return _read(_which) if _read else time.monotonic()
 
 
@@ -161,11 +188,11 @@ class Drawn:
         work = work_of(header.target)
         self._work += work
         while len(self.kept) < DRAWN and self._work == work:
-            self.kept.append(header)                    # the first is in every place
-        chance = work / self._work                      # with which it takes the place of each of them
+            self.kept.append(header)  # the first is in every place
+        chance = work / self._work  # with which it takes the place of each of them
         if chance * DRAWN >= 1:
             self.kept = [header if self._lot.random() < chance else old for old in self.kept]
-        elif self._lot.random() < chance * DRAWN:       # (the same, without asking for each)
+        elif self._lot.random() < chance * DRAWN:  # (the same, without asking for each)
             self.kept[self._lot.randrange(DRAWN)] = header
 
 
@@ -180,12 +207,14 @@ class Marks:
         self.path, self.names, self._new = path, set(), []
         with contextlib.suppress(OSError):
             raw = files.read(path, MARKS_MOST)
-            self.names = {raw[i:i + HASH_LEN] for i in range(0, len(raw) - HASH_LEN + 1, HASH_LEN)}
+            self.names = {
+                raw[i : i + HASH_LEN] for i in range(0, len(raw) - HASH_LEN + 1, HASH_LEN)
+            }
 
     def use(self, headers: list, memory_mb: int) -> None:
         """`headers` follow one another. All up to the last that is marked did their work."""
         last = max((i for i, h in enumerate(headers) if h.hash in self.names), default=-1)
-        for header in headers[:last + 1]:
+        for header in headers[: last + 1]:
             effort.remember(header.hash, memory_mb)
 
     def add(self, name: bytes) -> None:
@@ -202,16 +231,19 @@ class Marks:
             fd = files.open_ordinary(self.path, os.O_RDWR | os.O_CREAT)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
-                end = os.fstat(fd).st_size // HASH_LEN * HASH_LEN       # (over half of one, if a write was cut short)
+                # (over half of one, if a write was cut short)
+                end = os.fstat(fd).st_size // HASH_LEN * HASH_LEN
                 if end + len(new) * HASH_LEN > MARKS_MOST:
                     os.ftruncate(fd, 0)
                     end = 0
-                os.pwrite(fd, b"".join(new[-MARKS_MOST // HASH_LEN:]), end)
+                os.pwrite(fd, b"".join(new[-MARKS_MOST // HASH_LEN :]), end)
             finally:
                 os.close(fd)
 
 
-def count_unseen(params: Params, headers: list, batch_size: int, get_header, more, enough: int) -> tuple:
+def count_unseen(
+    params: Params, headers: list, batch_size: int, get_header, more, enough: int
+) -> tuple:
     """How many blocks there are whose only fault is that this machine's
     clock does not allow them yet, or that they follow later rules than this
     software knows; their work; and the height of the first that follows
@@ -233,12 +265,17 @@ def count_unseen(params: Params, headers: list, batch_size: int, get_header, mor
 
     def told(count):
         return min(count, -(-2 * work // usual)), work, newer
+
     batch, size = headers, batch_size
     while True:
         try:
-            effort.ahead(in_a_row(batch, last), params.memory_mb, sound_but_for_work(params, lambda h: recent.get(h) or get_header(h)))
+            effort.ahead(
+                in_a_row(batch, last),
+                params.memory_mb,
+                sound_but_for_work(params, lambda h: recent.get(h) or get_header(h)),
+            )
             for header in batch:
-                if header.prev != last:         # shown twice, one block would count twice
+                if header.prev != last:  # shown twice, one block would count twice
                     return told(count)
                 try:
                     check_header(params, header, lambda h: recent.get(h) or get_header(h), 2**64)
@@ -251,7 +288,11 @@ def count_unseen(params: Params, headers: list, batch_size: int, get_header, mor
                 count, work = count + 1, work + work_of(header.target)
             if size < MAX_HEADERS_PER_REPLY:
                 return told(count)
-            if work >= enough or time.monotonic() - begun > COUNT_SECONDS if newer else replies == 2:
+            if (
+                work >= enough or time.monotonic() - begun > COUNT_SECONDS
+                if newer
+                else replies == 2
+            ):
                 break
             batch = more(header.height + 1)
             size, replies = len(batch), replies + 1
@@ -270,18 +311,22 @@ def to_outweigh(ours: int, tip: Header, by: int = NEWER_BY) -> int:
 class LightClient:
     """The best header chain seen: its newest headers, and the total work
     behind them. Older headers were checked and then let go."""
-    beyond = None               # (work, height, first of later rules) of a chain shown that goes on past
-                                # ours with blocks that this machine's clock, or this software, does not allow
 
-    marks = None                # what is known of work that needs memory (Marks), if anything is kept
-    against = 0                 # (looking at another node's chain) how much work it must show to count
-    watch, watched = 0, None    # a height, and the block that this chain has there (None: it is shorter). Kept
-                                # because the headers there may be let go before anybody asks
-    sampled = False             # whether some of the work in it was taken from the user's own node unchecked. Such a
-                                # chain is for looking at that node only: it outweighs nobody else's
-    short_told = False          # whether it was said that this is only the beginning of
-    short_of = None             # the longer one we knew, if this is only the beginning of it: see wallet.open_view
-    told_newer = 0              # the same as `newer`, as the user's own node says
+    beyond = None  # (work, height, first of later rules) of a chain shown that goes on past
+    # ours with blocks that this machine's clock, or this software, does not allow
+
+    marks = None  # what is known of work that needs memory (Marks), if anything is kept
+    against = 0  # (looking at another node's chain) how much work it must show to count
+    # a height, and the block that this chain has there (None: it is shorter). Kept because the
+    # headers there may be let go before anybody asks
+    watch, watched = (0, None)
+    # whether some of the work in it was taken from the user's own node unchecked. Such a chain is
+    # for looking at that node only: it outweighs nobody else's
+    sampled = False
+    short_told = False  # whether it was said that this is only the beginning of
+    # the longer one we knew, if this is only the beginning of it: see wallet.open_view
+    short_of = None
+    told_newer = 0  # the same as `newer`, as the user's own node says
 
     def _twice(self, fetch, height: int) -> list:
         """One lost answer must not hide that others follow later rules."""
@@ -320,7 +365,7 @@ class LightClient:
         self._clock = clock
         genesis = Chain(params).genesis.header
         self._set([genesis], 0)
-        self.vouched = False        # who showed this chain in THIS run (never remembered)
+        self.vouched = False  # who showed this chain in THIS run (never remembered)
 
     def _set(self, headers: list, base_work: int) -> None:
         """`base_work` is the total work up to and including headers[0]."""
@@ -375,7 +420,11 @@ class LightClient:
         if self.untold:
             return self.params.signed
         for named in (self.params.anchor, self.params.signed):
-            if named and (self.height < named[0] or named[0] >= self.base and self.hash_at(named[0]) != named[1]):
+            if named and (
+                self.height < named[0]
+                or named[0] >= self.base
+                and self.hash_at(named[0]) != named[1]
+            ):
                 return named
         return None
 
@@ -457,16 +506,16 @@ class LightClient:
         start, batch = self._find_join(fetch)
         if not batch:
             if whatever_its_work and self.height > start - 1:
-                self.cut(start - 1)             # it shows no more than this, so neither do we
+                self.cut(start - 1)  # it shows no more than this, so neither do we
                 return True
             return False
         present = int(self._clock())
-        work = self.total_work - sum(work_of(h.target) for h in self.headers[start - self.base:])
+        work = self.total_work - sum(work_of(h.target) for h in self.headers[start - self.base :])
         prev, height = self.hash_at(start - 1), start
-        fresh, by_hash, cut_work = [], {}, None         # cut_work: total work up to fresh[0], once cut
-        watched = None                                  # (see `watch`)
-        marks = None if own or self.sampled else self.marks     # (a mark is for all before it, too)
-        ends = []                                       # blocks to be marked if all of the work is found done
+        fresh, by_hash, cut_work = [], {}, None  # cut_work: total work up to fresh[0], once cut
+        watched = None  # (see `watch`)
+        marks = None if own or self.sampled else self.marks  # (a mark is for all before it, too)
+        ends = []  # blocks to be marked if all of the work is found done
         drawn = Drawn() if own and self.params.memory_mb else None
 
         def lookup(block_hash):
@@ -482,27 +531,20 @@ class LightClient:
             if work <= self.total_work and not whatever_its_work:
                 return False
             if own and drawn:
-                part = cut_work is not None or len(fresh) > AT_ONCE
-                newest = fresh if not part else list({h.hash: h for h in (drawn.kept if drawn else []) + fresh[-RECENT:]}.values())
-                effort.ahead(newest, self.params.memory_mb, lambda header: True)
-                if not all(effort.enough(h, self.params.memory_mb) for h in newest):
-                    raise Invalid(NO_WORK)
-                self.sampled = self.sampled or part
-                if self.marks and not self.sampled:
-                    for name in ends:
-                        self.marks.add(name)
+                self._check_drawn(fresh, drawn, cut_work is not None, ends)
             if start <= self.watch:
                 self.watched = watched
             if self.held and start <= self.held[0]:
-                self.held = None                # that part is replaced, whether or not it is known today what is final
+                # that part is replaced, whether or not it is known today what is final
+                self.held = None
             if signed and start <= signed[0] < height:
                 self.held = passed
             if cut_work is not None:
                 self._set(fresh, cut_work)
             else:
-                kept = self.headers[:fresh[0].height - self.base] + fresh
+                kept = self.headers[: fresh[0].height - self.base] + fresh
                 dropped = max(0, len(kept) - KEEP)
-                base_work = self.base_work + sum(work_of(h.target) for h in kept[1:dropped + 1])
+                base_work = self.base_work + sum(work_of(h.target) for h in kept[1 : dropped + 1])
                 self._set(kept[dropped:], base_work)
             return True
 
@@ -511,29 +553,31 @@ class LightClient:
             if marks:
                 marks.use(row, self.params.memory_mb)
             if not own:
-                effort.ahead([h for h in row if h.height > self.height or h.height < self.base
-                                   or self.hash_at(h.height) != h.hash], self.params.memory_mb,
-                             sound_but_for_work(self.params, lookup))
+                effort.ahead(
+                    [
+                        h
+                        for h in row
+                        if h.height > self.height
+                        or h.height < self.base
+                        or self.hash_at(h.height) != h.hash
+                    ],
+                    self.params.memory_mb,
+                    sound_but_for_work(self.params, lookup),
+                )
             for header in batch:
                 if header.prev != prev or header.height != height:
                     raise Invalid("the node's headers are not one chain")
                 header_hash = header.hash
-                same = (not fresh and height <= self.height and self.hash_at(height) == header_hash)
+                same = not fresh and height <= self.height and self.hash_at(height) == header_hash
                 if not same:
                     try:
                         check_header(self.params, header, lookup, present, work_done=own)
                     except (TooEarly, Newer):
-                        # What comes before it holds, and this must wait (for
-                        # the time, or for a newer release). But how many wait has to be known: with a slow clock we
+                        # What comes before it holds, and this must wait (for the time, or for a
+                        # newer release). But how many wait has to be known: with a slow clock we
                         # would be left with an old chain and think it new.
-                        after = [h for h in batch if h.height >= height]
-                        unseen, more, newer = count_unseen(self.params, after, len(batch), lookup,
-                                                           lambda height: self._twice(fetch, height),
-                                                           max(self.against, self.to_outweigh) - work)
-                        # (A chain that goes past the block named with --anchor without it says nothing about ours.)
-                        known = all(named is None or height > named[0] for named in (self.params.anchor, self.params.signed))
-                        if known and (whatever_its_work or work + more > self.total_work):
-                            self.beyond = max(self.beyond or (0, 0, 0), (work + more, height - 1 + unseen, newer))
+                        later = [h for h in batch if h.height >= height]
+                        self._note_beyond(fetch, later, len(batch), lookup, work, whatever_its_work)
                         return adopt()
                     fresh.append(header)
                     if drawn:
@@ -550,7 +594,7 @@ class LightClient:
                     passed = signed
                 work += work_of(header.target)
                 prev, height = header_hash, height + 1
-            if len(fresh) > 2 * KEEP:                   # a long first sync: let the oldest go
+            if len(fresh) > 2 * KEEP:  # a long first sync: let the oldest go
                 for old in fresh[:-KEEP]:
                     del by_hash[old.hash]
                 fresh = fresh[-KEEP:]
@@ -561,6 +605,47 @@ class LightClient:
                 adopt()
                 raise
         return adopt()
+
+    def _check_drawn(self, fresh: list, drawn, part: bool, ends: list) -> None:
+        """The work of the user's own node's blocks: of all, or (`part`, or if there are many) of
+        the newest and of some of the others."""
+        part = part or len(fresh) > AT_ONCE
+        newest = (
+            fresh
+            if not part
+            else list({h.hash: h for h in (drawn.kept if drawn else []) + fresh[-RECENT:]}.values())
+        )
+        effort.ahead(newest, self.params.memory_mb, lambda header: True)
+        if not all(effort.enough(h, self.params.memory_mb) for h in newest):
+            raise Invalid(NO_WORK)
+        self.sampled = self.sampled or part
+        if self.marks and not self.sampled:
+            for name in ends:
+                self.marks.add(name)
+
+    def _note_beyond(
+        self, fetch, later: list, full: int, lookup, work: int, any_work: bool
+    ) -> None:
+        """How many blocks wait beyond those that hold, from `later` on, the first of which must
+        wait itself."""
+        unseen, more, newer = count_unseen(
+            self.params,
+            later,
+            full,
+            lookup,
+            lambda height: self._twice(fetch, height),
+            max(self.against, self.to_outweigh) - work,
+        )
+        # (A chain that goes past the block named with --anchor without it says
+        # nothing about ours.)
+        known = all(
+            named is None or later[0].height > named[0]
+            for named in (self.params.anchor, self.params.signed)
+        )
+        if known and (any_work or work + more > self.total_work):
+            self.beyond = max(
+                self.beyond or (0, 0, 0), (work + more, later[0].height - 1 + unseen, newer)
+            )
 
     def on_the_way(self, fetch) -> bool:
         """Whether the node's chain goes through our newest block."""
@@ -592,21 +677,31 @@ class LightClient:
                 return start, batch
             if start <= floor:
                 if not batch and self.base == 0:
-                    return start, []            # this node has nothing to show
+                    return start, []  # this node has nothing to show
                 if not batch:
                     # Shorter than anything remembered. It may just be far
                     # behind; but height is not work, and a tall chain of
                     # easy blocks must not hide a short one of hard ones.
-                    raise Disagreement(f"the node's chain ends before block {start}, and this "
-                                       f"wallet knows one up to {self.height}")
+                    raise Disagreement(
+                        f"the node's chain ends before block {start}, and this wallet knows one up "
+                        f"to {self.height}"
+                    )
                 if self.base == 0:
                     began = self.params.ids_by_rules().get(batch[0].chain_id)
-                    raise Invalid("the node's headers do not start from this network's first block: " + (
-                        f"its network began with edition {began} of the rules. Say --rules {began}, before the name of the command"
-                        if began else "it was started with another --network, --bits, --spacing or --memory, or is of a version "
-                                      "with other rules"))
-                raise Disagreement(f"the node's chain splits from the one this wallet knows more "
-                                   f"than {self.height - floor} blocks back")
+                    raise Invalid(
+                        "the node's headers do not start from this network's first block: "
+                        + (
+                            f"its network began with edition {began} of the rules. Say --rules "
+                            f"{began}, before the name of the command"
+                            if began
+                            else "it was started with another --network, --bits, --spacing or "
+                            "--memory, or is of a version with other rules"
+                        )
+                    )
+                raise Disagreement(
+                    "the node's chain splits from the one this wallet knows more than "
+                    f"{self.height - floor} blocks back"
+                )
             start, step = max(floor, start - step), step * 2
 
     # ---- remembering -------------------------------------------------------
@@ -618,7 +713,12 @@ class LightClient:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
             stored = LightClient.load(self.params, path, self._clock)
-            if stored is not None and stored.standing > self.standing and not whatever_its_work and not stored.sampled:
+            if (
+                stored is not None
+                and stored.standing > self.standing
+                and not whatever_its_work
+                and not stored.sampled
+            ):
                 return
             files.replace(path, self._bytes())
         finally:
@@ -627,9 +727,14 @@ class LightClient:
     def _bytes(self) -> bytes:
         self._see()
         height, block_hash = self.held or (0, bytes(HASH_LEN))
-        body = ((MAGIC_HELD if self.params.notaries else MAGIC) + self.params.chain_id + bytes([self.sampled])
-                + self.base_work.to_bytes(40, "big") + (height.to_bytes(8, "big") + block_hash if self.params.notaries else b"")
-                + b"".join(h.encode() for h in self.headers))
+        body = (
+            (MAGIC_HELD if self.params.notaries else MAGIC)
+            + self.params.chain_id
+            + bytes([self.sampled])
+            + self.base_work.to_bytes(40, "big")
+            + (height.to_bytes(8, "big") + block_hash if self.params.notaries else b"")
+            + b"".join(h.encode() for h in self.headers)
+        )
         return body + hashlib.sha256(body).digest()
 
     def save_part(self, path: str) -> None:
@@ -647,8 +752,16 @@ class LightClient:
             raw = files.read(path, 8 * 1024 * 1024)
         except OSError:
             return None
-        note, digest, whole = raw[:8 + HASH_LEN], raw[8 + HASH_LEN:40 + HASH_LEN], raw[40 + HASH_LEN:]
-        client = LightClient._from_bytes(params, whole, clock) if hashlib.sha256(note).digest() == digest else None
+        note, digest, whole = (
+            raw[: 8 + HASH_LEN],
+            raw[8 + HASH_LEN : 40 + HASH_LEN],
+            raw[40 + HASH_LEN :],
+        )
+        client = (
+            LightClient._from_bytes(params, whole, clock)
+            if hashlib.sha256(note).digest() == digest
+            else None
+        )
         if client is None:
             return None
         client.watch = watch
@@ -673,16 +786,23 @@ class LightClient:
     def _from_bytes(params: Params, raw: bytes, clock):
         body, digest = raw[:-32], raw[-32:]
         head = len(MAGIC) + HASH_LEN
-        if hashlib.sha256(body).digest() != digest or body[:head] != (MAGIC_HELD if params.notaries else MAGIC) + params.chain_id:
+        if (
+            hashlib.sha256(body).digest() != digest
+            or body[:head] != (MAGIC_HELD if params.notaries else MAGIC) + params.chain_id
+        ):
             return None
         client = LightClient(params, clock)
         size = len(client.headers[0].encode())
         try:
             r = Reader(body[head:])
             sampled, base_work = r.take(1) != b"\0", int.from_bytes(r.take(40), "big")
-            final = (int.from_bytes(r.take(8), "big"), r.take(HASH_LEN)) if params.notaries else (0, b"")
-            rest = body[head + 41 + (8 + HASH_LEN if params.notaries else 0):]
-            headers = [decode_header(rest[i:i + size]) for i in range(0, len(rest), size)]
+            final = (
+                (int.from_bytes(r.take(8), "big"), r.take(HASH_LEN))
+                if params.notaries
+                else (0, b"")
+            )
+            rest = body[head + 41 + (8 + HASH_LEN if params.notaries else 0) :]
+            headers = [decode_header(rest[i : i + size]) for i in range(0, len(rest), size)]
         except DecodeError:
             return None
         if not headers or (headers[0].height == 0 and headers[0] != client.headers[0]):
@@ -691,13 +811,14 @@ class LightClient:
         # it is not this network's chain any more.
         held = [h for h in headers if h.edition == params.edition_at(h.height)]
         if len(held) < len(headers):
-            headers = headers[:len(held)]
+            headers = headers[: len(held)]
             if not headers or headers != held:
                 return None
         # Too few of them cannot tell the next target, and would end every command from now on.
         if headers[0].height and len(headers) < params.retarget_window + 2:
             return None
-        # (Work that needs memory was checked before this was written, or the user's own node showed it.)
+        # (Work that needs memory was checked before this was written, or the user's own node showed
+        # it.)
         for before, header in zip(headers, headers[1:]):
             if header.prev != before.hash or not params.memory_mb and not effort.enough(header, 0):
                 return None

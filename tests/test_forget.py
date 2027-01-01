@@ -35,8 +35,11 @@ class Forget(unittest.TestCase):
 
     def setUp(self):
         fast_signatures(self)
-        for where, name, value in ((node_module, "KEEP_LEAST", 5), (node_module, "PIECE_BYTES", 40_000),
-                                   (store, "ROOM_LEFT", 0)):
+        for where, name, value in (
+            (node_module, "KEEP_LEAST", 5),
+            (node_module, "PIECE_BYTES", 40_000),
+            (store, "ROOM_LEFT", 0),
+        ):
             patch = mock.patch.object(where, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -45,7 +48,9 @@ class Forget(unittest.TestCase):
         self.clock = Clock()
 
     def node(self, folder="a", keep=KEEP, **more):
-        n = Node(P, os.path.join(self.tmp.name, folder), clock=self.clock, keep_signatures=keep, **more)
+        n = Node(
+            P, os.path.join(self.tmp.name, folder), clock=self.clock, keep_signatures=keep, **more
+        )
         self.addCleanup(n.stop)
         return n
 
@@ -57,10 +62,15 @@ class Forget(unittest.TestCase):
                 coin, number = n.chain.account(address(1, w.to_bytes(32, "big")))
                 if coin > 10**4:
                     txs.append(pay(w, number))
-            n.submit_block(mine(n.chain.build_block(address(1, who.to_bytes(32, "big")), txs), 0, 10**7), relay=False)
+            n.submit_block(
+                mine(n.chain.build_block(address(1, who.to_bytes(32, "big")), txs), 0, 10**7),
+                relay=False,
+            )
 
     def names(self, folder="a"):
-        return sorted(f for f in os.listdir(os.path.join(self.tmp.name, folder)) if f.startswith("blocks"))
+        return sorted(
+            f for f in os.listdir(os.path.join(self.tmp.name, folder)) if f.startswith("blocks")
+        )
 
     def size(self, folder="a"):
         where = os.path.join(self.tmp.name, folder)
@@ -98,12 +108,14 @@ class Forget(unittest.TestCase):
             n.stop()
             n = self.node(full_check=again == 1)
             self.assertEqual(bool(n.unchecked), again == 1)
-        self.grow(n, 30)                        # it goes on, and forgets again
+        self.grow(n, 30)  # it goes on, and forgets again
         self.assertGreater(n.forget_signatures(), 0)
         tip, root = n.chain.tip, n.chain.state().root()
         n.stop()
         self.same(self.node(), tip, root)
-        self.assertFalse([f for f in os.listdir(os.path.join(self.tmp.name, "a")) if f.startswith(".")])
+        self.assertFalse(
+            [f for f in os.listdir(os.path.join(self.tmp.name, "a")) if f.startswith(".")]
+        )
 
     def test_turned_on_late_and_off_again(self):
         n = self.node(keep=None)
@@ -111,7 +123,7 @@ class Forget(unittest.TestCase):
         self.assertEqual(self.names(), ["blocks.dat", "blocks.dat.sealkey", "blocks.dat.start"])
         n.stop()
         n = self.node()
-        self.assertEqual(n.forget_signatures(), 0)              # one file, with new blocks in it
+        self.assertEqual(n.forget_signatures(), 0)  # one file, with new blocks in it
         self.grow(n, self.KEEP + 3)
         self.assertGreater(n.forget_signatures(), 0)
         self.assertIn("blocks.dat.slim", self.names())
@@ -122,7 +134,7 @@ class Forget(unittest.TestCase):
         self.same(n, tip, root)
         names = self.names()
         self.grow(n, 20)
-        self.assertEqual(self.names(), names)                   # nothing more is split or forgotten
+        self.assertEqual(self.names(), names)  # nothing more is split or forgotten
         tip, root = n.chain.tip, n.chain.state().root()
         n.stop()
         self.same(self.node(), tip, root)
@@ -136,6 +148,7 @@ class Forget(unittest.TestCase):
 
         class Crash(BaseException):
             pass
+
         steps, left_over = 0, 0
         while True:
             folder = f"c{steps}"
@@ -149,10 +162,15 @@ class Forget(unittest.TestCase):
                         raise Crash
                     left[0] -= 1
                     return real(*args, **more)
+
                 return stands
-            with mock.patch.object(os, "replace", step(os.replace)), mock.patch.object(os, "unlink", step(os.unlink)), \
-                    mock.patch.object(files, "to_disk", step(files.to_disk)), \
-                    mock.patch.object(files, "folder_to_disk", step(files.folder_to_disk)):
+
+            with (
+                mock.patch.object(os, "replace", step(os.replace)),
+                mock.patch.object(os, "unlink", step(os.unlink)),
+                mock.patch.object(files, "to_disk", step(files.to_disk)),
+                mock.patch.object(files, "folder_to_disk", step(files.folder_to_disk)),
+            ):
                 try:
                     n.forget_signatures()
                     done = True
@@ -165,7 +183,7 @@ class Forget(unittest.TestCase):
             self.assertFalse(any(f.startswith(store.UNDER_WAY) for f in os.listdir(where)))
             self.same(n, tip, root)
             self.assertEqual(n._store.skipped, 0, steps)
-            n.forget_signatures()                               # what was begun is done now
+            n.forget_signatures()  # what was begun is done now
             self.assertEqual([f for f in self.names(folder) if f == "blocks.dat"], [])
             n.stop()
             self.same(self.node(folder), tip, root)
@@ -187,8 +205,16 @@ class Forget(unittest.TestCase):
         with open(os.path.join(self.tmp.name, "a", name), "rb") as f:
             data = f.read()
         rng = random.Random(1)
-        for cut in [0, 1, 9, 10, 26, 57, 58, 60, 80] + [rng.randrange(len(data)) for _ in range(12)] + [len(data) - 1]:
-            shutil.copytree(os.path.join(self.tmp.name, "a"), os.path.join(self.tmp.name, f"cut{cut}"), dirs_exist_ok=True)
+        for cut in (
+            [0, 1, 9, 10, 26, 57, 58, 60, 80]
+            + [rng.randrange(len(data)) for _ in range(12)]
+            + [len(data) - 1]
+        ):
+            shutil.copytree(
+                os.path.join(self.tmp.name, "a"),
+                os.path.join(self.tmp.name, f"cut{cut}"),
+                dirs_exist_ok=True,
+            )
             with open(os.path.join(self.tmp.name, f"cut{cut}", name), "wb") as f:
                 f.write(data[:cut])
             n = self.node(f"cut{cut}")
@@ -216,14 +242,18 @@ class Forget(unittest.TestCase):
         tried = 0
         for height in range(1, 9):
             block = n.chain.blocks[n.chain.main[height]]
-            for claim in (block, replace(block, forgotten=()), replace(block, forgotten=(bytes(32),))):
-                if block.txs:                   # (a block without payments has nothing to forget)
+            for claim in (
+                block,
+                replace(block, forgotten=()),
+                replace(block, forgotten=(bytes(32),)),
+            ):
+                if block.txs:  # (a block without payments has nothing to forget)
                     tried += 1
                     with self.assertRaises((Invalid, ValueError)):
                         other.submit_block(claim, earned=True)
                     with self.assertRaises(Invalid):
                         other.chain.add_block(claim)
-                    with self.assertRaises(Exception):      # nor does it go for a whole one on the way
+                    with self.assertRaises(Exception):  # nor does it go for a whole one on the way
                         Block.decode(block.slim(), P.max_txs)
             self.assertTrue(other.submit_block(whole[height], relay=False))
         self.assertGreater(tried, 9)
@@ -233,7 +263,7 @@ class Forget(unittest.TestCase):
         shutil.copytree(os.path.join(self.tmp.name, "a"), os.path.join(self.tmp.name, "b"))
         os.unlink(os.path.join(self.tmp.name, "b", "blocks.dat.sealkey"))
         thief = self.node("b")
-        self.assertLess(thief.chain.height, 5)                  # (blocks without payments can be checked)
+        self.assertLess(thief.chain.height, 5)  # (blocks without payments can be checked)
         self.assertFalse(any(thief.chain.blocks[h].forgotten for h in thief.chain.main))
         self.assertGreater(thief._store.skipped, 0)
         self.assertEqual(self.node().chain.tip, tip)
@@ -251,9 +281,10 @@ class Forget(unittest.TestCase):
         for _ in range(25):
             at = rng.randrange(store.START, len(data))
             with open(path, "wb") as f:
-                f.write(data[:at] + bytes([data[at] ^ 1 << rng.randrange(8)]) + data[at + 1:])
+                f.write(data[:at] + bytes([data[at] ^ 1 << rng.randrange(8)]) + data[at + 1 :])
             n = self.node()
-            self.assertTrue(set(n.chain.main) <= whole and n.chain.tip != tip, at)     # less, and nothing else
+            # less, and nothing else
+            self.assertTrue(set(n.chain.main) <= whole and n.chain.tip != tip, at)
             n.stop()
         with open(path, "wb") as f:
             f.write(data)
@@ -296,7 +327,9 @@ class Forget(unittest.TestCase):
         n = self.node()
         self.grow(n)
         names, tip, root = self.names(), n.chain.tip, n.chain.state().root()
-        with mock.patch.object(files, "to_disk", side_effect=OSError(28, "No space left on device")):
+        with mock.patch.object(
+            files, "to_disk", side_effect=OSError(28, "No space left on device")
+        ):
             self.assertEqual(n.forget_signatures(), 0)
         self.assertIn("No space", n.last_disk_error)
         self.assertEqual(self.names(), names)
@@ -307,7 +340,7 @@ class Forget(unittest.TestCase):
             f.write(b"\1\2\3\4")
         n._store._cache.clear()
         n.forget_signatures()
-        self.assertIn("blocks.dat", self.names())               # not written again with a hole in it
+        self.assertIn("blocks.dat", self.names())  # not written again with a hole in it
         self.assertIn(n.chain.main[3], n._damaged)
 
     def test_a_file_with_a_record_not_in_use_is_kept(self):
@@ -315,10 +348,23 @@ class Forget(unittest.TestCase):
         n = self.node()
         self.grow(n)
         n.stop()
-        block = mine(n.chain.build_block(bytes(32), [], ), 0, 10**7)
-        false = replace(pay(2, n.chain.account(address(1, (2).to_bytes(32, "big")))[1]), sig=bytes(7856))
-        false = mine(replace(block, txs=(false,), header=replace(
-            block.header, tx_root=chain_module.tx_root((false,)), wit_root=chain_module.wit_root((false,)))), 0, 10**7)
+        block = mine(n.chain.build_block(bytes(32), []), 0, 10**7)
+        false = replace(
+            pay(2, n.chain.account(address(1, (2).to_bytes(32, "big")))[1]), sig=bytes(7856)
+        )
+        false = mine(
+            replace(
+                block,
+                txs=(false,),
+                header=replace(
+                    block.header,
+                    tx_root=chain_module.tx_root((false,)),
+                    wit_root=chain_module.wit_root((false,)),
+                ),
+            ),
+            0,
+            10**7,
+        )
         with open(os.path.join(self.tmp.name, "a", "blocks.dat"), "ab") as f:
             f.write(n._store._record(n._store._pieces[0], false.encode())[:-32] + bytes(32))
         n = self.node()
@@ -357,12 +403,13 @@ class Forget(unittest.TestCase):
             def __enter__(_):
                 n.lock.acquire()
                 held.append(0)
-                for h in n.chain.main[1:]:              # every block can be read between any two steps
+                for h in n.chain.main[1:]:  # every block can be read between any two steps
                     n._store._cache.clear()
                     self.assertEqual(n.chain.blocks[h].hash, h)
 
             def __exit__(_, *a):
                 n.lock.release()
+
         with mock.patch.object(store, "AT_ONCE", 1):
             for number in n._store.forgettable(28):
                 self.assertGreater(n._store.forget(number, Lock()), 0)
@@ -380,9 +427,10 @@ class Forget(unittest.TestCase):
         self.assertNotEqual(real(target), old)
         n._store._cache.clear()
 
-        def late(key, default=None):            # the first look was before the file was let go
+        def late(key, default=None):  # the first look was before the file was let go
             places.append(old if not places else real(key, default))
             return places[-1]
+
         for read in (n._store.slim, n.chain.headers.read):
             n.chain.headers._recent.clear()
             places.clear()
@@ -409,6 +457,7 @@ class Forget(unittest.TestCase):
                         wrong.append("header")
                 except Exception as error:
                     wrong.append(repr(error))
+
         readers = [threading.Thread(target=read, args=(i,)) for i in range(6)]
         for r in readers:
             r.start()
@@ -429,7 +478,7 @@ class Forget(unittest.TestCase):
             other.submit_block(n.chain.blocks[h], relay=False)
         self.grow(n, 30)
         self.assertGreater(n.forget_signatures(), 0)
-        for _ in range(45):                                     # a longer one, without any payment
+        for _ in range(45):  # a longer one, without any payment
             other.submit_block(mine(other.chain.build_block(bytes(32)), 0, 10**7), relay=False)
         for h in other.chain.main[11:]:
             n.submit_block(other.chain.blocks[h], relay=False, earned=True)
@@ -467,7 +516,9 @@ class Forget(unittest.TestCase):
         for height in (3, 20, 39):
             header = n.chain.headers[n.chain.main[height]]
             block = client.block(P, header)
-            self.assertEqual([t.txid for t in block.txs], [t.txid for t in n.chain.blocks[header.hash].txs])
+            self.assertEqual(
+                [t.txid for t in block.txs], [t.txid for t in n.chain.blocks[header.hash].txs]
+            )
         code, reply = n.handle_get("/block/height/3")
         self.assertEqual(code, 200)
         self.assertTrue(reply["forgotten"])
@@ -492,7 +543,7 @@ class Forget(unittest.TestCase):
         victim = n.chain.main[-2]
         good = n._store.raw(victim)
         self.assertGreater(n.forget_signatures(), 0)
-        for again in range(2):                      # as it is, and after a restart
+        for again in range(2):  # as it is, and after a restart
             self.spoil(n, victim)
             with self.assertRaises(store.Damaged):
                 n._store.raw(victim)
@@ -512,7 +563,7 @@ class Forget(unittest.TestCase):
             early = os.path.join(self.tmp.name, "early")
             shutil.copy(os.path.join(self.tmp.name, "a", "blocks.dat"), early)
             self.grow(n, 40)
-            n._store._begin()                       # (the file that new blocks go to is not touched)
+            n._store._begin()  # (the file that new blocks go to is not touched)
             self.grow(n, 14)
             self.assertGreater(n.forget_signatures(), 0)
             tip, root = n.chain.tip, n.chain.state().root()
@@ -521,7 +572,9 @@ class Forget(unittest.TestCase):
             shutil.copy(early, os.path.join(self.tmp.name, "a", "blocks.dat"))
             size = os.path.getsize(slim)
             slow = n.chain.headers[n.chain.main[38]].timestamp - P.max_future_seconds
-            n = Node(P, os.path.join(self.tmp.name, "a"), clock=lambda: slow, keep_signatures=self.KEEP)
+            n = Node(
+                P, os.path.join(self.tmp.name, "a"), clock=lambda: slow, keep_signatures=self.KEEP
+            )
             self.addCleanup(n.stop)
             self.assertEqual((n._store._pieces[0].skipped, n._store._pieces[0].slim), (0, False))
             self.assertGreater(n._store._pieces[1].skipped, 0)
@@ -536,7 +589,13 @@ class Forget(unittest.TestCase):
         self.grow(n, 5)
         n.stop()
         where = os.path.join(self.tmp.name, "a")
-        for name in ("blocks.dat.1", "blocks.dat.bak", "blocks.dat.piece-01", "blocks.dat.piece-1.old", "blocks.dat.slim.1"):
+        for name in (
+            "blocks.dat.1",
+            "blocks.dat.bak",
+            "blocks.dat.piece-01",
+            "blocks.dat.piece-1.old",
+            "blocks.dat.slim.1",
+        ):
             shutil.copy(os.path.join(where, "blocks.dat"), os.path.join(where, name))
         os.mkdir(os.path.join(where, "blocks.dat.2"))
         os.symlink("/etc/hosts", os.path.join(where, "blocks.dat.3"))
@@ -554,14 +613,15 @@ class Forget(unittest.TestCase):
         n = self.node()
         self.grow(n, 3)
         where = os.path.join(self.tmp.name, "a")
-        os.mkdir(os.path.join(where, "blocks.dat.piece-1"))             # somebody makes it while we run
+        os.mkdir(os.path.join(where, "blocks.dat.piece-1"))  # somebody makes it while we run
         self.grow(n, 37)
         self.assertEqual(n.chain.height, 40)
         self.assertIn("blocks.dat.piece-2", " ".join(self.names()))
         tip, root = n.chain.tip, n.chain.state().root()
         n.stop()
         os.rmdir(os.path.join(where, "blocks.dat.piece-1"))
-        open(os.path.join(where, "blocks.dat.piece-999999999"), "w").close()    # the last one there can be
+        # the last one there can be
+        open(os.path.join(where, "blocks.dat.piece-999999999"), "w").close()
         n = self.node()
         self.same(n, tip, root)
         self.grow(n, 40)
@@ -579,16 +639,19 @@ class Forget(unittest.TestCase):
         self.assertTrue(n.chain.blocks[n.chain.main[5]].forgotten)
         n.stop()
         n = self.node(keep=None, full_check=True)
-        self.assertLess(n.chain.height, 5)          # (blocks without payments can be checked)
+        self.assertLess(n.chain.height, 5)  # (blocks without payments can be checked)
         self.assertFalse(any(n.chain.blocks[h].forgotten for h in n.chain.main))
         self.assertGreater(len(n.unchecked), 0)
         n.stop()
-        n = self.node(keep=None)                    # nor at the next start, which asks for no check
+        n = self.node(keep=None)  # nor at the next start, which asks for no check
         self.assertLess(n.chain.height, 5)
         n.stop()
         where = os.path.join(self.tmp.name, "a")
-        os.replace(os.path.join(where, "blocks.dat.sealkey.before-full-check"), os.path.join(where, "blocks.dat.sealkey"))
-        n = self.node(full_check=True)              # with the option it says that it believes them
+        os.replace(
+            os.path.join(where, "blocks.dat.sealkey.before-full-check"),
+            os.path.join(where, "blocks.dat.sealkey"),
+        )
+        n = self.node(full_check=True)  # with the option it says that it believes them
         self.assertEqual(n.chain.height, 40)
         self.assertGreater(len(n.unchecked), 0)
 
@@ -598,9 +661,20 @@ class Forget(unittest.TestCase):
         self.grow(n, 10)
         n.stop()
         real = sig.verify
-        for start, height in ((dict(full_check=True), 6), ({}, 6), (dict(full_check=True), 6), ({}, 6)):
-            bad = set(b.sig for b in n.chain.blocks[n.chain.main[7]].txs) if n.chain.height == 10 else bad
-            with mock.patch.object(sig, "verify", lambda s, pk, m, g: g not in bad and real(s, pk, m, g)):
+        for start, height in (
+            (dict(full_check=True), 6),
+            ({}, 6),
+            (dict(full_check=True), 6),
+            ({}, 6),
+        ):
+            bad = (
+                set(b.sig for b in n.chain.blocks[n.chain.main[7]].txs)
+                if n.chain.height == 10
+                else bad
+            )
+            with mock.patch.object(
+                sig, "verify", lambda s, pk, m, g: g not in bad and real(s, pk, m, g)
+            ):
                 n = self.node(keep=None, **start)
                 self.assertEqual(n.chain.height, height, start)
                 n.stop()
@@ -633,7 +707,7 @@ class Forget(unittest.TestCase):
         self.assertIn("too little room", n.troubles()["forget_error"])
         self.assertEqual(self.names(), before)
         self.grow(n, 1)
-        self.assertIn("too little room", n.troubles()["forget_error"])      # said until it goes
+        self.assertIn("too little room", n.troubles()["forget_error"])  # said until it goes
         self.assertGreater(n.forget_signatures(), 0)
         self.assertIsNone(n.troubles()["forget_error"])
 
@@ -647,12 +721,17 @@ class Forget(unittest.TestCase):
             if path == old.path:
                 n._store._file(old)
             unlink(path, *a, **k)
+
         with mock.patch.object(os, "unlink", opened_once_more):
             n._store.forget(number, n.lock)
         self.assertNotIn(old, n._store._open)
 
     def test_no_false_alarm_while_blocks_come(self):
-        whole, slim, new = self.node("whole", keep=None), self.node("slim"), self.node("new", keep=None)
+        whole, slim, new = (
+            self.node("whole", keep=None),
+            self.node("slim"),
+            self.node("new", keep=None),
+        )
         self.grow(slim)
         for h in slim.chain.main[1:]:
             whole.submit_block(slim.chain.blocks[h], relay=False)
@@ -662,32 +741,56 @@ class Forget(unittest.TestCase):
         with mock.patch.object(node_module, "GONE_PATIENCE", 0):
             new._sync_round(slim_url)
             self.assertTrue(new.troubles().get("old_blocks_error"))
-        self.assertFalse(new.troubles().get("old_blocks_error"))        # another may be about to send them
+        # another may be about to send them
+        self.assertFalse(new.troubles().get("old_blocks_error"))
         seen, real = [], new.submit_block
 
         def look(*a, **k):
             result = real(*a, **k)
-            if new.chain.height % 10 == 0:          # and one that has none goes on saying so
+            if new.chain.height % 10 == 0:  # and one that has none goes on saying so
                 new._sync_round(slim_url)
             seen.append(new._gone_since)
             return result
+
         new.submit_block = look
         new._sync_round(whole_url)
         self.assertEqual(new.chain.height, 40)
-        self.assertEqual(sum(map(bool, seen)), 2)       # each time until the next block (from 29 on it has them)
+        # each time until the next block (from 29 on it has them)
+        self.assertEqual(sum(map(bool, seen)), 2)
 
     def test_with_real_signatures(self):
         """No stand-in: OpenSSL's own, and the default rules of the node."""
         mock.patch.stopall()
-        with mock.patch.object(node_module, "KEEP_LEAST", 5), mock.patch.object(node_module, "PIECE_BYTES", 30_000):
+        with (
+            mock.patch.object(node_module, "KEEP_LEAST", 5),
+            mock.patch.object(node_module, "PIECE_BYTES", 30_000),
+        ):
             path = os.path.join(self.tmp.name, "key")
             sig.generate_key(path)
             suite, pub = sig.public_key(path)
             n = self.node("real", keep=5)
             for i in range(14):
-                txs = [] if i == 0 else [replace(t, sig=sig.sign(path, t.signing_message())) for t in [
-                    Tx(P.chain_id, suite, pub, i - 1, 2000, ((address(1, bytes(32)), 5),), b"")]]
-                n.submit_block(mine(n.chain.build_block(address(suite, pub), txs), 0, 10**7), relay=False)
+                txs = (
+                    []
+                    if i == 0
+                    else [
+                        replace(t, sig=sig.sign(path, t.signing_message()))
+                        for t in [
+                            Tx(
+                                P.chain_id,
+                                suite,
+                                pub,
+                                i - 1,
+                                2000,
+                                ((address(1, bytes(32)), 5),),
+                                b"",
+                            )
+                        ]
+                    ]
+                )
+                n.submit_block(
+                    mine(n.chain.build_block(address(suite, pub), txs), 0, 10**7), relay=False
+                )
             self.assertGreater(n.forget_signatures(), 20_000)
             tip = n.chain.tip
             n.stop()

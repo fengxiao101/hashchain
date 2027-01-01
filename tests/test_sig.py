@@ -71,6 +71,7 @@ class SignatureTests(unittest.TestCase):
         """OpenSSL and a verifier written separately from FIPS 205 must give
         the same answer on honest signatures and on seeded random forgeries."""
         import random
+
         rng = random.Random(205)
         for suite_id in (1, 2, 3):
             k = Key(f"cross{suite_id}", suite_id)
@@ -87,7 +88,9 @@ class SignatureTests(unittest.TestCase):
             wrong_key = bytearray(k.pub)
             wrong_key[rng.randrange(len(wrong_key))] ^= 1
             self.assertFalse(sig.verify(suite_id, bytes(wrong_key), message, signature))
-            self.assertFalse(slhdsa_reference.verify(suite_id, bytes(wrong_key), message, signature))
+            self.assertFalse(
+                slhdsa_reference.verify(suite_id, bytes(wrong_key), message, signature)
+            )
 
     def test_openssl_failure_never_counts_as_valid(self):
         real = sig._run
@@ -95,6 +98,7 @@ class SignatureTests(unittest.TestCase):
 
         def broken(args):
             raise subprocess.TimeoutExpired("openssl", 1)
+
         sig._run = broken
         try:
             with program_only():

@@ -25,15 +25,23 @@ class Sheets(unittest.TestCase):
 
     def test_every_length(self):
         for size in range(1, 200):
-            secret = self.rng.randbytes(size) if hasattr(self.rng, "randbytes") else os.urandom(size)
+            secret = (
+                self.rng.randbytes(size) if hasattr(self.rng, "randbytes") else os.urandom(size)
+            )
             sheet = paper.lines_of(size % 5, secret)
             self.assertEqual(read(sheet), (size % 5, secret))
             self.assertEqual(len(sheet), 1 + -(-size // paper.HELD))
 
     def test_as_people_write(self):
         sheet = paper.lines_of(1, bytes(range(64)))
-        for change in (str.lower, lambda s: s.replace(" ", ""), lambda s: s.replace(" ", "-"),
-                       lambda s: s.replace("0", "O"), lambda s: s.replace("1", "l"), lambda s: f"  {s}\t"):
+        for change in (
+            str.lower,
+            lambda s: s.replace(" ", ""),
+            lambda s: s.replace(" ", "-"),
+            lambda s: s.replace("0", "O"),
+            lambda s: s.replace("1", "l"),
+            lambda s: f"  {s}\t",
+        ):
             self.assertEqual(read([change(line) for line in sheet]), (1, bytes(range(64))))
 
     def test_every_single_slip_is_found_in_its_line(self):
@@ -43,10 +51,13 @@ class Sheets(unittest.TestCase):
         tried = missed = 0
         for place, line in enumerate(sheet):
             size = paper.HELD if place < 7 else 4
-            wrong = {line[:i] + c + line[i + 1:] for i in range(len(line)) for c in paper.LETTERS}
-            wrong |= {line[:i] + line[i + 1] + line[i] + line[i + 2:] for i in range(len(line) - 1)}
-            wrong |= {line[:i] + line[i + 1:] for i in range(len(line))} | {line[:i] + line[i] + line[i:] for i in
-                                                                           range(len(line))}
+            wrong = {line[:i] + c + line[i + 1 :] for i in range(len(line)) for c in paper.LETTERS}
+            wrong |= {
+                line[:i] + line[i + 1] + line[i] + line[i + 2 :] for i in range(len(line) - 1)
+            }
+            wrong |= {line[:i] + line[i + 1 :] for i in range(len(line))} | {
+                line[:i] + line[i] + line[i:] for i in range(len(line))
+            }
             for text in wrong - {line}:
                 tried += 1
                 try:
@@ -55,7 +66,7 @@ class Sheets(unittest.TestCase):
                 except paper.BadLine:
                     pass
         self.assertGreater(tried, 4000)
-        self.assertLessEqual(missed, 1)         # (one in a million; the digest finds that one)
+        self.assertLessEqual(missed, 1)  # (one in a million; the digest finds that one)
 
     def test_lines_out_of_turn_or_of_two_sheets(self):
         one, two = paper.lines_of(1, os.urandom(64)), paper.lines_of(1, os.urandom(64))
@@ -68,7 +79,10 @@ class Sheets(unittest.TestCase):
 
     def test_no_line_crashes_it(self):
         for _ in range(3000):
-            text = "".join(self.rng.choice("0A Z-ıİ٣é\0" + paper.LETTERS) for _ in range(self.rng.choice((0, 5, 20, 24))))
+            text = "".join(
+                self.rng.choice("0A Z-ıİ٣é\0" + paper.LETTERS)
+                for _ in range(self.rng.choice((0, 5, 20, 24)))
+            )
             for size in (4, 10):
                 with self.assertRaises(paper.BadLine):
                     paper.read_line(self.rng.randrange(14), text, size)
@@ -120,8 +134,10 @@ class Keys(unittest.TestCase):
         self.assertEqual(len(lines), 8)
         slip = lines[2][:-1] + ("0" if lines[2][-1] != "0" else "2")
         typed = iter(lines[:2] + [slip] + [line.lower() for line in lines[2:]])
-        with mock.patch("getpass.getpass", return_value="second secret"), \
-                mock.patch("builtins.input", lambda prompt: next(typed)):
+        with (
+            mock.patch("getpass.getpass", return_value="second secret"),
+            mock.patch("builtins.input", lambda prompt: next(typed)),
+        ):
             out, stop = run("restore", self.at("b"))
             self.assertIsNone(stop, out)
             self.assertIn("line 3 is not right", out)
@@ -129,8 +145,13 @@ class Keys(unittest.TestCase):
             self.assertIn("already", run("restore", self.at("b"))[1])
         self.assertTrue(sig.is_encrypted(self.at("b")))
         message = bytes(40)
-        self.assertTrue(sig.verify(*sig.public_key(self.at("a"), "first secret"), message,
-                                   sig.sign(self.at("b"), message, "second secret")))
+        self.assertTrue(
+            sig.verify(
+                *sig.public_key(self.at("a"), "first secret"),
+                message,
+                sig.sign(self.at("b"), message, "second secret"),
+            )
+        )
 
     def test_a_damaged_file_is_not_copied(self):
         """One bit of the secret half: the address is still right."""
@@ -155,11 +176,18 @@ class Keys(unittest.TestCase):
     def test_when_the_machine_fails(self):
         """A good sheet must not be called a bad one, nothing half-made may
         stay, and Ctrl-C is answered with what is true of keys."""
+
         def cannot(*a):
             raise sig.CannotCheck("no answer")
-        for during, word in ((mock.patch.object(sig, "verify", cannot), "KEEP IT"),
-                             (mock.patch("hashchain.files.to_disk", side_effect=OSError(28, "No space left")), "KEEP IT"),
-                             (mock.patch.object(sig, "verify", side_effect=KeyboardInterrupt), "No key was written")):
+
+        for during, word in (
+            (mock.patch.object(sig, "verify", cannot), "KEEP IT"),
+            (
+                mock.patch("hashchain.files.to_disk", side_effect=OSError(28, "No space left")),
+                "KEEP IT",
+            ),
+            (mock.patch.object(sig, "verify", side_effect=KeyboardInterrupt), "No key was written"),
+        ):
             with self.subTest(word):
                 out, stop = self.restore(during)
                 self.assertIn(word, stop)
@@ -175,8 +203,10 @@ class Keys(unittest.TestCase):
         sig.generate_key(self.at("a"))
         typed = iter(paper.lines_of(*sig.raw_key(self.at("a"))))
         said = iter(["short", "long enough", "long enuogh", "long enough", "long enough"])
-        with mock.patch("builtins.input", lambda prompt: next(typed)), \
-                mock.patch("getpass.getpass", lambda prompt: next(said)):
+        with (
+            mock.patch("builtins.input", lambda prompt: next(typed)),
+            mock.patch("getpass.getpass", lambda prompt: next(said)),
+        ):
             out, stop = run("restore", self.at("b"))
         self.assertIsNone(stop, out)
         self.assertEqual(sig.public_key(self.at("b"), "long enough"), sig.public_key(self.at("a")))
@@ -184,6 +214,7 @@ class Keys(unittest.TestCase):
     def test_a_sheet_that_ends_too_soon(self):
         def ends(prompt):
             raise EOFError
+
         with mock.patch("builtins.input", ends):
             self.assertIn("more lines", run("restore", self.at("b"))[1])
         self.assertFalse(os.path.exists(self.at("b")))

@@ -38,6 +38,7 @@ class Claims(Lab):
 
         def away(method, path, payload):
             raise ConnectionRefusedError(61, "refused")
+
         self.mood[:], self.on_nap = [busy, away], self.blocks_come
         out, stop = self.claim(stranger=True)
         self.assertNotIn("SECRET IS OUT", out + stop)
@@ -45,7 +46,7 @@ class Claims(Lab):
         with open(self.key("me") + ".sent") as f:
             self.assertNotIn("out", json.load(f)["secrets"].values())
         self.block([], count=2)
-        self.mood[:] = [None, None]                 # and with the nodes back, too late is still too late
+        self.mood[:] = [None, None]  # and with the nodes back, too late is still too late
         self.assertIsNotNone(self.claim("--wait", 0)[1])
         self.assertEqual(self.shown, [])
 
@@ -53,7 +54,7 @@ class Claims(Lab):
         """2: the wallet took what was left of the chain for all of it."""
         self.lock()
         self.block([], count=self.left() - 2)
-        self.now[0] -= 400                          # the wallet's clock; the blocks are there already
+        self.now[0] -= 400  # the wallet's clock; the blocks are there already
         for stranger in (False, True):
             out, stop = self.claim("--wait", 0, stranger=stranger, trust=not stranger)
             self.assertIn("NOT sent", out + stop)
@@ -75,8 +76,10 @@ class Claims(Lab):
 
     def follow(self, own, true, url="http://true"):
         """The own node follows the other one as it would over the network."""
+
         def ask(method, asked, payload=None, **_):
-            return true.handle_get(asked[len(url):])
+            return true.handle_get(asked[len(url) :])
+
         with mock.patch.object(node_module, "http_json", ask):
             own._sync_round(url)
 
@@ -85,7 +88,7 @@ class Claims(Lab):
         whole. The secret went out five blocks after the deadline. (With
         blocks of one second that was still so after the first repair.)"""
         for seconds in (10, 3, 2):
-            for pause in (0, 100):          # without it, the wallet's clock hides some of what the node has
+            for pause in (0, 100):  # without it, the wallet's clock hides some of what the node has
                 with self.subTest((seconds, pause)):
                     self.shown.clear()
                     self.shared_clock(seconds, pause)
@@ -103,18 +106,28 @@ class Claims(Lab):
         self.follow(own, true)
         self.assertLess(own.chain.height, true.chain.height)
         self.now[0] -= slow
-        out, stop = self.run_it("--spacing", seconds, "claim", self.key("me"), self.escrow.hex(), SECRET.hex(),
-                                "--wait", 0)
+        out, stop = self.run_it(
+            "--spacing",
+            seconds,
+            "claim",
+            self.key("me"),
+            self.escrow.hex(),
+            SECRET.hex(),
+            "--wait",
+            0,
+        )
         self.assertEqual(self.shown, [], out)
         self.assertIn("NOT sent", stop)
         self.assertIn("The clock is probably slow", out + stop)
-        self.assertEqual(own.handle_get("/status")[1]["unseen"], true.chain.height - own.chain.height)
+        self.assertEqual(
+            own.handle_get("/status")[1]["unseen"], true.chain.height - own.chain.height
+        )
 
     def test_blocks_dated_a_year_ahead_do_not_bring_the_deadline_near(self):
         """One block of real work dated far ahead makes those after it easy.
         Had each counted, whoever locked the coin could have the claim held
         back until it was too late, for the price of a few."""
-        self.block([], count=180, wait=1)               # (so that the difficulty has room to fall)
+        self.block([], count=180, wait=1)  # (so that the difficulty has room to fall)
         self.lock(30)
         own, liar = self.nodes[0], Chain(self.P, lambda: 2**40)
         for h in own.chain.main[1:]:
@@ -122,17 +135,21 @@ class Claims(Lab):
         for i in range(120):
             block = liar.build_block(addr(66), [])
             ahead = int(self.now[0]) + 10**7 + 10**5 * i
-            liar.add_block(mine(replace(block, header=replace(block.header, timestamp=ahead)), 0, 10**7))
+            liar.add_block(
+                mine(replace(block, header=replace(block.header, timestamp=ahead)), 0, 10**7)
+            )
         first, last = (work_of(liar.headers[h].target) for h in (own.chain.tip, liar.tip))
         self.assertGreater(first, 50 * last)
         node = Node(self.P, clock=lambda: 2**40)
         node.chain = liar
         self.follow(own, node)
         most = 2 * (liar.total_work - own.chain.total_work) / first + 1
-        self.assertLess(most, 20)                       # of 120: about eight blocks of real work
+        self.assertLess(most, 20)  # of 120: about eight blocks of real work
         self.assertLess(own.unseen(), most)
         client = light.LightClient(self.P, lambda: self.now[0])
-        client.sync(lambda start: [liar.headers[h].encode() for h in liar.main[start:start + 500]])
+        client.sync(
+            lambda start: [liar.headers[h].encode() for h in liar.main[start : start + 500]]
+        )
         self.assertLess(client.unseen, most)
 
     def late(self, slow=300, gone=20):
@@ -164,7 +181,7 @@ class Claims(Lab):
         self.assertGreater(real, 8)
         end = own.chain.height + 1
         cut = Chain(self.P, lambda: 2**40)
-        for h in true.chain.main[1:end + 1]:
+        for h in true.chain.main[1 : end + 1]:
             cut.add_block(true.chain.blocks[h])
         short = Node(self.P, clock=lambda: 2**40)
         short.chain = cut
@@ -176,8 +193,11 @@ class Claims(Lab):
         """2: half a minute after its peer went away the count was 0."""
         own, _ = self.late()
         real = own.handle_get("/status")[1]["unseen"]
-        with mock.patch.object(node_module, "stopwatch", lambda at=node_module.stopwatch(): at + 100):
-            self.assertGreaterEqual(own.handle_get("/status")[1]["unseen"], real + 9)    # blocks come all the same
+        with mock.patch.object(
+            node_module, "stopwatch", lambda at=node_module.stopwatch(): at + 100
+        ):
+            # blocks come all the same
+            self.assertGreaterEqual(own.handle_get("/status")[1]["unseen"], real + 9)
             self.held_back()
 
     def test_not_known_is_not_none(self):
@@ -208,8 +228,11 @@ class Claims(Lab):
                             left[0] -= 1
                             if how == "no answer":
                                 raise OSError("no answer")
-                            return (503, {}) if how == "busy" else (200, {"height": 9, "unseen": None})
+                            return (
+                                (503, {}) if how == "busy" else (200, {"height": 9, "unseen": None})
+                            )
                         return None
+
                     self.mood[0], self.on_nap = own, self.blocks_come
                     out, stop = self.claim()
                     self.on_nap = self.last = self.mood[0] = None
@@ -221,7 +244,9 @@ class Claims(Lab):
         self.lock()
         self.nodes[0].peers = ["http://127.0.0.1:1"]
         self.assertIsNone(self.nodes[0].unseen())
-        with mock.patch.object(node_module, "stopwatch", lambda at=node_module.stopwatch(): at + 61):
+        with mock.patch.object(
+            node_module, "stopwatch", lambda at=node_module.stopwatch(): at + 61
+        ):
             self.assertEqual(self.nodes[0].unseen(), 0)
             self.assertIsNone(self.claim("--wait", 0)[1])
 
@@ -246,6 +271,7 @@ class Claims(Lab):
             if method == "POST":
                 self.nodes[0].handle_post(path, payload)
                 raise OSError("no answer")
+
         self.mood[0] = lossy
         self.assertIsNotNone(self.claim("--wait", 0)[1])
         self.mood[0] = None
@@ -277,19 +303,23 @@ class Claims(Lab):
         def silent(method, path, payload):
             if method == "POST":
                 raise OSError("no answer")
+
         self.mood[0] = silent
         self.claim("--wait", 0)
         self.mood[0] = None
-        self.block([], count=self.left() + 1)           # that one can never be mined now
+        self.block([], count=self.left() + 1)  # that one can never be mined now
         self.lock()
 
         def gone(method, path, payload):
             if method == "POST":
                 raise ConnectionRefusedError(61, "refused")
+
         self.mood[0] = gone
         self.claim("--wait", 0)
         self.mood[0] = None
-        out, stop = self.run_it("send", self.key("me"), cli.format_address(self.addr("maker")), 5000)
+        out, stop = self.run_it(
+            "send", self.key("me"), cli.format_address(self.addr("maker")), 5000
+        )
         self.assertIsNone(stop, out)
 
     def test_time_goes_by_after_the_count(self):
@@ -318,6 +348,7 @@ class Claims(Lab):
                 block = mine(self.chain.build_block(addr(9), []), 0, 10**7)
                 for n in self.nodes:
                     n.submit_block(block, relay=False)
+
         while self.left() > start:
             tick(10)
 
@@ -327,11 +358,15 @@ class Claims(Lab):
             if method == "POST" and SECRET.hex() in payload["tx"]:
                 first.append(self.left())
             return real(method, url, payload, **more)
+
         slow = mock.Mock(time=lambda: self.now[0] - 240, sleep=self.nap)
         self.on_nap = lambda: None
-        with patched(wallet, "http_json", http), \
-                patched(wallet, "time", slow), mock.patch.object(light, "time", slow), \
-                patched(cli, "time", slow):
+        with (
+            patched(wallet, "http_json", http),
+            patched(wallet, "time", slow),
+            mock.patch.object(light, "time", slow),
+            patched(cli, "time", slow),
+        ):
             self.claim("--wait", 0, "--node", "http://n0", stranger=True, trust=False)
         return first[:1]
 
@@ -342,11 +377,22 @@ class Claims(Lab):
 
         def busy(method, path, payload):
             return (503, {}) if method == "POST" else None
-        for trouble in (KeyboardInterrupt(), ValueError("label empty or too long"), TimeoutError(60, "timed out")):
+
+        for trouble in (
+            KeyboardInterrupt(),
+            ValueError("label empty or too long"),
+            TimeoutError(60, "timed out"),
+        ):
             with self.subTest(trouble):
+
                 def calling(method, path, payload):
                     if method == "CONNECT":
-                        raise trouble if not isinstance(trouble, OSError) else NotConnected(*trouble.args)
+                        raise (
+                            trouble
+                            if not isinstance(trouble, OSError)
+                            else NotConnected(*trouble.args)
+                        )
+
                 self.mood[:] = [busy, calling]
                 out, stop = self.claim("--wait", 0, stranger=True)
                 self.assertNotIn("SECRET IS OUT", out + stop)
@@ -358,7 +404,9 @@ class Claims(Lab):
         that it was a guess. And the minute began before the node ran."""
         self.lock()
         self.nodes[0].peers = ["http://127.0.0.1:1"]
-        with mock.patch.object(node_module, "stopwatch", lambda at=node_module.stopwatch(): at + 61):
+        with mock.patch.object(
+            node_module, "stopwatch", lambda at=node_module.stopwatch(): at + 61
+        ):
             out, stop = self.claim("--wait", 0)
             self.assertIn("is a guess", out)
         n = Node(self.P)
@@ -382,15 +430,19 @@ class Claims(Lab):
         has heard nothing."""
         self.lock()
         own = self.nodes[0]
-        for ahead in range(110, 116):               # one of them alone is seen through by the dates before it
+        for ahead in range(110, 116):  # one of them alone is seen through by the dates before it
             block = self.chain.build_block(addr(9), [])
-            block = mine(replace(block, header=replace(block.header, timestamp=int(self.now[0]) + ahead)), 0, 10**7)
+            block = mine(
+                replace(block, header=replace(block.header, timestamp=int(self.now[0]) + ahead)),
+                0,
+                10**7,
+            )
             own.submit_block(block, relay=False)
         # (The neighbour still answers. The line that is broken is the one
         # they share: the twenty-first review.)
         self.mood[1] = None
         own.peers, own._heard = ["http://n1"], True
-        gone = 10 * (self.left() - 5)               # five are left by now
+        gone = 10 * (self.left() - 5)  # five are left by now
         own._news_at -= gone
         self.follow(own, self.nodes[1])
         self.now[0] += gone
@@ -411,7 +463,7 @@ class Claims(Lab):
             unseen = wallet.blocks_unseen(client, ["http://n0"])
         self.assertEqual(unseen, 5)
         self.assertEqual(self.deadline - wallet.blocks_gone(client, self.P, unseen), 9)
-        self.now[0] += 20                                   # and what comes after it is
+        self.now[0] += 20  # and what comes after it is
         self.assertEqual(self.deadline - wallet.blocks_gone(client, self.P, unseen), 7)
 
     def test_who_mines_alone_is_told_so(self):
@@ -427,18 +479,31 @@ class Claims(Lab):
         """3: `monotonic` stands still while a Mac sleeps."""
         if hasattr(time, "clock_gettime"):
             self.assertGreaterEqual(node_module.stopwatch() + 1, time.monotonic())
-            with mock.patch.object(node_module.time, "monotonic", side_effect=AssertionError("asked")):
+            with mock.patch.object(
+                node_module.time, "monotonic", side_effect=AssertionError("asked")
+            ):
                 node_module.stopwatch()
 
     def test_the_better_of_two_own_nodes_is_heard(self):
         """3: a node with the right time stood beside a slow one, and what it
         had more was not counted."""
         own, true = self.late()
-        own._beyond.clear()                             # (it was started again)
+        own._beyond.clear()  # (it was started again)
         self.now[0] -= 300
         for order in (("http://n0", "http://n1"), ("http://n1", "http://n0")):
-            out, stop = self.run_it("claim", self.key("me"), self.escrow.hex(), SECRET.hex(), "--wait", 0,
-                                    "--trust-node", order[0], "--trust-node", order[1], trust=False)
+            out, stop = self.run_it(
+                "claim",
+                self.key("me"),
+                self.escrow.hex(),
+                SECRET.hex(),
+                "--wait",
+                0,
+                "--trust-node",
+                order[0],
+                "--trust-node",
+                order[1],
+                trust=False,
+            )
             self.assertEqual(self.shown, [], out)
             self.assertIn("NOT sent", stop)
 
@@ -449,7 +514,10 @@ class Claims(Lab):
         self.block([], count=5)
         self.now[0] -= 300
         self.on_nap = None
-        for command in (("find-secret", self.escrow.hex(), "--wait", 0), ("escrow", self.escrow.hex())):
+        for command in (
+            ("find-secret", self.escrow.hex(), "--wait", 0),
+            ("escrow", self.escrow.hex()),
+        ):
             out, stop = self.run_it(*command)
             self.assertIn("The clock is probably slow", out + (stop or ""), command)
 
@@ -472,14 +540,26 @@ class Claims(Lab):
                     top = int(self.now[0]) + self.P.max_future_seconds - many
                     for i in range(many):
                         block = self.chain.build_block(addr(9), [])
-                        block = mine(replace(block, header=replace(block.header, timestamp=top + i)), 0, 10**7)
+                        block = mine(
+                            replace(block, header=replace(block.header, timestamp=top + i)),
+                            0,
+                            10**7,
+                        )
                         for n in self.nodes:
                             n.submit_block(block, relay=False)
-                    out, stop = self.run_it("--spacing", seconds, "claim", self.key("me"), self.escrow.hex(),
-                                            SECRET.hex(), "--wait", 0)
+                    out, stop = self.run_it(
+                        "--spacing",
+                        seconds,
+                        "claim",
+                        self.key("me"),
+                        self.escrow.hex(),
+                        SECRET.hex(),
+                        "--wait",
+                        0,
+                    )
                     self.assertIsNone(stop, out)
                     self.now[0] = top + 100
-                    os.remove(self.key("me") + ".sent")         # the next one is not out yet
+                    os.remove(self.key("me") + ".sent")  # the next one is not out yet
                     for n in self.nodes:
                         n.pool.clear()
 
@@ -489,15 +569,17 @@ class Claims(Lab):
             with self.subTest(fee):
                 self.lock()
                 self.on_nap = self.blocks_come
-                self.assertIsNone(self.claim()[1])      # the secret is out by this one,
+                self.assertIsNone(self.claim()[1])  # the secret is out by this one,
                 self.on_nap = self.last = None
-                self.lock()                             # and opens another
+                self.lock()  # and opens another
                 before = self.chain.account(self.addr("me"))[0]
                 self.on_nap = self.blocks_come
                 out, stop = self.claim("--fee", fee)
                 self.assertIsNone(stop, out)
                 self.on_nap = self.last = None
-                self.assertGreater(self.chain.account(self.addr("me"))[0], before + AMOUNT - 100_000)
+                self.assertGreater(
+                    self.chain.account(self.addr("me"))[0], before + AMOUNT - 100_000
+                )
 
     def test_with_the_secret_out_more_can_be_offered(self):
         """The seventeenth review, 6: a fee above the usual was lowered. (And
@@ -506,11 +588,11 @@ class Claims(Lab):
         with mock.patch.object(test_fourteenth_review, "AMOUNT", 50_000_000):
             self.lock()
             self.assertIsNone(self.claim("--wait", 0)[1])
-            self.lock()                                 # opens with the same secret
+            self.lock()  # opens with the same secret
         for n in self.nodes:
             n.pool.clear()
         self.block([])
-        out, stop = self.claim("--wait", 0, "--fee", 400_000)   # it would pay 195,949 itself
+        out, stop = self.claim("--wait", 0, "--fee", 400_000)  # it would pay 195,949 itself
         self.assertIsNone(stop, out)
         self.assertIn("with fee 400000", out)
 
@@ -524,10 +606,11 @@ class Claims(Lab):
                 with open(self.key("me") + ".sent") as f:
                     on_disk.append("out" in json.load(f)["secrets"].values())
 
-        def first(method, path, payload):       # and before that, that it may be out
+        def first(method, path, payload):  # and before that, that it may be out
             if method == "POST" and not at_first:
                 with open(self.key("me") + ".sent") as f:
                     at_first.extend(json.load(f)["secrets"].values())
+
         at_first = []
         self.mood[:], self.on_nap = [first, second], self.blocks_come
         self.assertIsNone(self.claim(stranger=True)[1])
@@ -557,10 +640,12 @@ class Apart(Base):
     def test_a_peer_that_does_not_know_us(self):
         """5: it never pushes to us, so nothing told us that we were apart."""
         n, other = self.node(1), self.node(3)
-        port = other.start()                        # on another chain, and it has no peers
+        port = other.start()  # on another chain, and it has no peers
         rounds = []
-        with mock.patch.object(node_module, "SYNC_INTERVAL", 3), \
-                mock.patch.object(n, "_sync_round", lambda peer: rounds.append(time.monotonic())):
+        with (
+            mock.patch.object(node_module, "SYNC_INTERVAL", 3),
+            mock.patch.object(n, "_sync_round", lambda peer: rounds.append(time.monotonic())),
+        ):
             n._running, n.peers = True, [f"http://127.0.0.1:{port}"]
             thread = threading.Thread(target=n._sync_loop, args=(n.peers[0],), daemon=True)
             thread.start()
@@ -583,7 +668,7 @@ class Apart(Base):
         with mock.patch.object(n, "_sync_round", rounds.append):
             n._running = True
             n._apart_from("http://127.0.0.1:1")
-            n._apart_from("http://127.0.0.1:1")         # once at a time
+            n._apart_from("http://127.0.0.1:1")  # once at a time
             time.sleep(1)
             n._running = False
         self.assertGreater(len(rounds), 3)
@@ -594,13 +679,18 @@ class Apart(Base):
         dated a day ahead, set `clock_error`, and it stayed."""
         n, other = self.node(12), self.node(0)
         block = other.chain.build_block(addr(3), [])
-        late = mine(replace(block, header=replace(block.header, timestamp=block.header.timestamp + 10**5)), 0, 10**7)
+        late = mine(
+            replace(block, header=replace(block.header, timestamp=block.header.timestamp + 10**5)),
+            0,
+            10**7,
+        )
         headers = [late.header.encode().hex()]
 
         def ask(method, url, payload=None, **_):
             if url.endswith("/status"):
                 return 200, {"height": 99, "work": str(2**200), "tip": late.header.hash.hex()}
             return 200, {"headers": headers if url.endswith("/1") else []}
+
         with mock.patch.object(node_module, "http_json", ask):
             n._sync_round("http://bad")
         self.assertIsNone(n.handle_get("/status")[1]["clock_error"])
@@ -609,7 +699,9 @@ class Apart(Base):
         """10: one made-up block, sent for ever, kept the node asking."""
         n, other = self.node(1), self.node(3)
         header = other.chain.headers[other.chain.tip]
-        far = mine(replace(other.chain.blocks[header.hash], header=replace(header, height=2**40)), 0, 10**7)
+        far = mine(
+            replace(other.chain.blocks[header.hash], header=replace(header, height=2**40)), 0, 10**7
+        )
         n._note_stray(far.header)
         self.assertEqual(n._strays, 0)
 
@@ -633,6 +725,7 @@ class Apart(Base):
         def add(tx, *args, **kwargs):
             events.append("add")
             return real(tx, *args, **kwargs)
+
         n.chain.blocks = Watched(n.chain.blocks)
         while n.chain.tip != fork.tip:
             block = mine(fork.build_block(addr(9)), 0, 10**7)

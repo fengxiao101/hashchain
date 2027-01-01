@@ -36,10 +36,14 @@ class PoolCommands(Lab):
         t, state = self.token.hex(), lambda: self.chain.state()
         self.assertIn("no pool", self.run_it("pool", t)[0])
         self.assertIn("no pool", self.run_it("trade", self.key("me"), t, "--sell-coin", 1000)[1])
-        self.assertIn("SET THE PRICE", self.run_it("pool-deposit", self.key("maker"), t, 10**7, 10**7)[1])
+        self.assertIn(
+            "SET THE PRICE", self.run_it("pool-deposit", self.key("maker"), t, 10**7, 10**7)[1]
+        )
         self.assertIsNone(self.pool())
-        self.assertIn(f"done; it brought {10**7 - 1000} shares",
-                      self.good("pool-deposit", self.key("maker"), t, 10**7, 10**7, "--open"))
+        self.assertIn(
+            f"done; it brought {10**7 - 1000} shares",
+            self.good("pool-deposit", self.key("maker"), t, 10**7, 10**7, "--open"),
+        )
         # The first of a token costs storage, once: too much for a small trade.
         out, stop = self.run_it("trade", self.key("me"), t, "--sell-coin", 10**5)
         self.assertIn("costs 10000 coin more", out)
@@ -56,15 +60,21 @@ class PoolCommands(Lab):
         # A limit that cannot be had.
         out = self.good("trade", self.key("me"), t, "--sell-token", got, "--least", 10**6)
         self.assertIn("NOTE: that is more", out)
-        self.assertIn(f"NO TRADE: the least you named was not to be had. Back came {got} of the token", out)
+        self.assertIn(
+            f"NO TRADE: the least you named was not to be had. Back came {got} of the token", out
+        )
         self.assertEqual(state()[token_balance_key(self.token, self.addr("me"))], got)
         # Into the pool and out again.
         out = self.good("pool-deposit", self.key("me"), t, 50_000, 50_000)
         shares = state()[share_key(self.token, self.addr("me"))]
         self.assertIn(f"{shares} shares", out)
-        self.assertIn(f"held by that address: {shares}", self.run_it(
-            "pool", t, "--address", cli.format_address(self.addr("me")))[0])
-        self.assertIn("holds", self.run_it("pool-withdraw", self.key("me"), t, "--shares", shares + 1)[1])
+        self.assertIn(
+            f"held by that address: {shares}",
+            self.run_it("pool", t, "--address", cli.format_address(self.addr("me")))[0],
+        )
+        self.assertIn(
+            "holds", self.run_it("pool-withdraw", self.key("me"), t, "--shares", shares + 1)[1]
+        )
         out = self.good("pool-withdraw", self.key("me"), t)
         self.assertRegex(out, r"done; it brought \d+ coin, \d+ of the token")
         self.assertIsNone(state().get(share_key(self.token, self.addr("me"))))
@@ -93,6 +103,7 @@ class PoolCommands(Lab):
                 self.lied = held in told
                 reply = json.loads(told.replace(held, (10**9).to_bytes(8, "big").hex(), 1))
             return status, reply
+
         self.mood[0], self.lied = lies, False
         out, stop = self.run_it("trade", self.key("me"), t, "--sell-coin", 10**5)
         self.assertTrue(self.lied and stop, out)
@@ -105,8 +116,10 @@ class PoolCommands(Lab):
         it is the same trade all the same."""
         t = self.token.hex()
         self.good("pool-deposit", self.key("maker"), t, 10**7, 10**7, "--open")
-        for argv in (("trade", self.key("me"), t, "--sell-coin", 10**5, "--yes"),
-                     ("pool-deposit", self.key("me"), t, 20_000, 20_000, "--yes")):
+        for argv in (
+            ("trade", self.key("me"), t, "--sell-coin", 10**5, "--yes"),
+            ("pool-deposit", self.key("me"), t, 20_000, 20_000, "--yes"),
+        ):
             self.assertIsNone(self.run_it(*argv)[1])
             self.block()
             self.block([self.signed("maker", (ORDER, self.token, True, 10_000, 1))])
@@ -139,14 +152,19 @@ class PoolCommands(Lab):
         self.good("pool-deposit", self.key("me"), t, 10**5, 10**5)
         self.block([self.signed("maker", (ORDER, self.token, True, 2 * 10**6, 1))])
         pool = self.pool()
-        for argv in (("trade", self.key("me"), t, "--sell-coin", 10**5),
-                     ("pool-deposit", self.key("me"), t, 10**5, 10**5 * pool[1] // pool[0])):
+        for argv in (
+            ("trade", self.key("me"), t, "--sell-coin", 10**5),
+            ("pool-deposit", self.key("me"), t, 10**5, 10**5 * pool[1] // pool[0]),
+        ):
             out, stop = self.run_it(*argv)
             self.assertRegex(stop or out, "block ago the price was 1[.]?[0-9]* coin")
             self.assertEqual(len(self.nodes[0].pool), 0)
         # The other way about it is the user's gain; and nobody is stopped who means it.
         self.good("trade", self.key("me"), t, "--sell-token", 10**5)
-        self.assertIn("ago the price was 1 coin", self.good("trade", self.key("me"), t, "--sell-coin", 10**5, "--yes"))
+        self.assertIn(
+            "ago the price was 1 coin",
+            self.good("trade", self.key("me"), t, "--sell-coin", 10**5, "--yes"),
+        )
         # It has stayed there: then it is the price.
         self.block([], count=70)
         self.good("trade", self.key("me"), t, "--sell-coin", 10**5, "--again")
@@ -174,6 +192,7 @@ class PoolCommands(Lab):
             if path.startswith("/proof/entry/") and not path.endswith(self.chain.tip.hex()):
                 asked.append(path)
                 return 404, {"error": "no such state"}
+
         self.mood[0] = mute
         out, stop = self.run_it("trade", self.key("me"), t, "--sell-coin", 10**6)
         self.assertIn("1 and 6 and 15 and 30 and 60 blocks ago", stop or out)
@@ -183,8 +202,12 @@ class PoolCommands(Lab):
     def test_bump_says_what_a_trade_came_to(self):
         t = self.token.hex()
         self.good("pool-deposit", self.key("maker"), t, 10**8, 10**8, "--open")
-        self.assertIsNone(self.run_it("trade", self.key("me"), t, "--sell-coin", 10**6, "--least", 999_999)[1])
-        self.assertIn("NO TRADE", self.good("bump", self.key("me"), 0, "--fee", 5000, "--allow-high-fee"))
+        self.assertIsNone(
+            self.run_it("trade", self.key("me"), t, "--sell-coin", 10**6, "--least", 999_999)[1]
+        )
+        self.assertIn(
+            "NO TRADE", self.good("bump", self.key("me"), 0, "--fee", 5000, "--allow-high-fee")
+        )
 
     def test_a_deposit_offers_no_more_than_it_says(self):
         """More of the token than fits, and --yes. An order in the same block
@@ -226,18 +249,29 @@ class PoolCommands(Lab):
         # Nor does it help to push the price back for a moment.
         self.block([self.signed("maker", (ORDER, self.token, False, 5 * 10**6, 1))])
         out, stop = self.run_it(*bump)
-        self.assertRegex(stop or out, "blocks? ago it would have brought .* (9|1[0-9])[.][0-9]% less")
+        self.assertRegex(
+            stop or out, "blocks? ago it would have brought .* (9|1[0-9])[.][0-9]% less"
+        )
         self.assertIsNone(self.run_it(*bump, "--yes")[1])
-        self.assertIsNone(self.run_it("cancel", self.key("me"), number, "--fee", 9000, "--allow-high-fee")[1])
+        self.assertIsNone(
+            self.run_it("cancel", self.key("me"), number, "--fee", 9000, "--allow-high-fee")[1]
+        )
 
     def test_a_trade_in_part(self):
         """Room for some of it, at the very price that was named."""
         t = self.token.hex()
         self.good("pool-deposit", self.key("maker"), t, 10**8, 10**8, "--open")
-        out = self.good("trade", self.key("me"), t, "--sell-coin", 2 * 10**6, "--least", 1_970_000, "--yes")
+        out = self.good(
+            "trade", self.key("me"), t, "--sell-coin", 2 * 10**6, "--least", 1_970_000, "--yes"
+        )
         got = self.chain.state()[token_balance_key(self.token, self.addr("me"))]
-        sold, brought, back = map(int, re.search(
-            r"done IN PART.*: (\d+) coin brought (\d+) of the token.*: (\d+) coin came back", out).groups())
+        sold, brought, back = map(
+            int,
+            re.search(
+                r"done IN PART.*: (\d+) coin brought (\d+) of the token.*: (\d+) coin came back",
+                out,
+            ).groups(),
+        )
         self.assertEqual((brought, sold + back), (got, 2 * 10**6))
         self.assertGreaterEqual(brought * 2 * 10**6, sold * 1_970_000)
         self.assertGreater(sold, 10**5)
@@ -246,10 +280,12 @@ class PoolCommands(Lab):
         self.assertNotIn("--again", out)
 
     def test_words(self):
-        for action, words in (((ORDER, self.token, True, 5, 3), "5 coin for at least 3 of token"),
-                              ((ORDER, self.token, False, 5, 3), "for at least 3 coin"),
-                              (("deposit", self.token, 5, 6, 3), "up to 5 coin and 6"),
-                              (("withdraw", self.token, 5, 6, 3), "of 5 shares")):
+        for action, words in (
+            ((ORDER, self.token, True, 5, 3), "5 coin for at least 3 of token"),
+            ((ORDER, self.token, False, 5, 3), "for at least 3 coin"),
+            (("deposit", self.token, 5, 6, 3), "up to 5 coin and 6"),
+            (("withdraw", self.token, 5, 6, 3), "of 5 shares"),
+        ):
             self.assertIn(words, wallet.describe(self.signed("me", action)))
 
 

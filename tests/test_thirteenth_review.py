@@ -40,7 +40,9 @@ class BrokenBlocks(Base):
         n = self.node(2)
         good = mine(n.chain.build_block(MINER, [self.pay(1, fee=2000)]), 0, 10**7)
         for body in ((), (self.pay(2, fee=2000),), (replace(good.txs[0], sig=bytes(7856)),)):
-            status, _ = n.handle_post("/block", {"block": replace(good, txs=body).encode().hex()}, "10.0.0.1")
+            status, _ = n.handle_post(
+                "/block", {"block": replace(good, txs=body).encode().hex()}, "10.0.0.1"
+            )
             self.assertEqual(status, 400)
         self.assertTrue(n.submit_block(good))
 
@@ -50,9 +52,11 @@ class OldBalances(Base):
         """O42: about two old copies for each doubling of the distance, each
         as large as everything there is, in no limit at all."""
         n = self.node(6)
-        with mock.patch.object(chain_module, "STATE_CHECKPOINT", 4), \
-                mock.patch.object(chain_module, "STATE_CACHE", 3), \
-                mock.patch.object(chain_module, "PINNED_BUDGET", 40):
+        with (
+            mock.patch.object(chain_module, "STATE_CHECKPOINT", 4),
+            mock.patch.object(chain_module, "STATE_CACHE", 3),
+            mock.patch.object(chain_module, "PINNED_BUDGET", 40),
+        ):
             most = 0
             for i in range(60):
                 self.block(n, [self.pay(who, number=i, fee=2000) for who in range(1, 5)])
@@ -61,13 +65,15 @@ class OldBalances(Base):
                 self.assertEqual(set(chain._pinned), set(chain._pinned_when))
                 self.assertIn(chain.main[0], chain._pinned)
                 most = max(most, len(chain._pinned))
-            self.assertLess(most, 9)                # 40 entries: a handful, not one for each step
+            self.assertLess(most, 9)  # 40 entries: a handful, not one for each step
             self.assertGreater(len(chain._pinned), 2)
             newest = max(chain._pinned_at.values())
             self.assertGreaterEqual(newest, 56)
-            for height in (1, 7, 30, 59):           # and any old one is still worked out right
+            for height in (1, 7, 30, 59):  # and any old one is still worked out right
                 block_hash = chain.main[height]
-                self.assertEqual(chain.state(block_hash).root(), chain.headers[block_hash].state_root)
+                self.assertEqual(
+                    chain.state(block_hash).root(), chain.headers[block_hash].state_root
+                )
 
 
 class SlowLane(Base):
@@ -84,11 +90,13 @@ class SlowLane(Base):
         def slowly(tx):
             time.sleep(0.01)
             return real(tx)
+
         n._judge = slowly
 
         def flood():
             while not stop.is_set():
                 n.handle_post("/tx", junk, "10.0.0.1")
+
         threads = [threading.Thread(target=flood) for _ in range(24)]
         with mock.patch.object(node_module, "LANE_WAIT", 1.0):
             for t in threads:
@@ -97,7 +105,8 @@ class SlowLane(Base):
                 time.sleep(0.3)
                 for i in range(8):
                     status, reply = n.handle_post(
-                        "/tx", {"tx": self.pay(1, number=i, fee=2000).encode().hex()}, "10.0.0.2")
+                        "/tx", {"tx": self.pay(1, number=i, fee=2000).encode().hex()}, "10.0.0.2"
+                    )
                     self.assertEqual(status, 200, reply)
             finally:
                 stop.set()
@@ -117,12 +126,14 @@ class SlowLane(Base):
         def slowly(walk, tx):
             time.sleep(0.002)
             return real(walk, tx)
+
         with mock.patch.object(Walk, "step", slowly):
             for _ in range(2):
-                n._refusals.clear()                 # as any other payment that arrives does
+                n._refusals.clear()  # as any other payment that arrives does
                 status, _ = n.handle_post("/tx", {"tx": greedy.encode().hex()}, "10.0.0.1")
                 self.assertEqual(status, 400)
-        self.assertGreaterEqual(n._toil["10.0.0.1"][0], 0.004)         # (both waits; the check of the signature comes on top)
+        # (both waits; the check of the signature comes on top)
+        self.assertGreaterEqual(n._toil["10.0.0.1"][0], 0.004)
 
 
 class Syncing(Base):
@@ -139,6 +150,7 @@ class Syncing(Base):
         def get(path):
             status, reply = real(path)
             return status, dict(reply, work=str(10**30)) if path == "/status" else reply
+
         n.handle_get = get
 
     def test_much_shown_for_nothing_means_a_rest_however_it_ended(self):
@@ -154,6 +166,7 @@ class Syncing(Base):
             if len(reply.get("headers", ())) > 15:
                 reply["headers"][-1] = reply["headers"][3]
             return status, reply
+
         url = f"http://127.0.0.1:{theirs.start()}"
         with mock.patch.object(node_module, "SYNC_FREE_HEADERS", 10):
             for get in (shown, broken_off):
@@ -172,7 +185,9 @@ class Syncing(Base):
         self.boasting(theirs)
         url = f"http://127.0.0.1:{theirs.start()}"
         ours.discover, marks = True, []
-        ours.book = mock.Mock(mark_good=lambda p: marks.append("good"), mark_bad=lambda p: marks.append("bad"))
+        ours.book = mock.Mock(
+            mark_good=lambda p: marks.append("good"), mark_bad=lambda p: marks.append("bad")
+        )
         with mock.patch.object(node_module, "SYNC_FREE_HEADERS", 10):
             ours._visit(url)
             ours._visit(url)
@@ -189,9 +204,12 @@ class Syncing(Base):
             if asked[0] % 3 == 0:
                 raise OSError("lost")
             return real(peer, start)
+
         ours._peer_headers = lossy
-        with mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 4), \
-                mock.patch.object(node_module, "SYNC_RETRIES", (0, 0, 0)):
+        with (
+            mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 4),
+            mock.patch.object(node_module, "SYNC_RETRIES", (0, 0, 0)),
+        ):
             for _ in range(5):
                 if ours._sync_round(url) and ours.chain.tip == theirs.chain.tip:
                     break
@@ -207,10 +225,12 @@ class DamagedBody(Base):
     def flipped(self, heals):
         """4 of the review: the balances were worked out from it, wrong, and
         kept; the heavier chain was refused, and nobody was told why."""
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(chain_module, "STATE_CHECKPOINT", 10), \
-                mock.patch.object(node_module, "LACKS_SECONDS", 0), \
-                mock.patch.object(chain_module, "STATE_CACHE", 3):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(chain_module, "STATE_CHECKPOINT", 10),
+            mock.patch.object(node_module, "LACKS_SECONDS", 0),
+            mock.patch.object(chain_module, "STATE_CACHE", 3),
+        ):
             n, other = self.node(1, folder), self.node(1)
             for i in range(24):
                 block = self.block(n, [self.pay(1, number=i, amount=1000, fee=2000)])
@@ -236,16 +256,20 @@ class DamagedBody(Base):
                 chain._unpin(h)
             chain._recent.clear(), chain._writes.clear()
             chain._written = 0
-            aside = n.handle_get                            # (kept for after)
+            aside = n.handle_get  # (kept for after)
             other_get, other.handle_get = other.handle_get, lambda path: (
-                (404, {}) if path == f"/block/raw/{victim.hex()}" else other_get(path))
-            self.assertTrue(n._sync_round(url))             # its own fault, not the peer's
+                (404, {}) if path == f"/block/raw/{victim.hex()}" else other_get(path)
+            )
+            self.assertTrue(n._sync_round(url))  # its own fault, not the peer's
             self.assertIn("damaged on disk", aside("/status")[1]["disk_error"])
             self.assertNotEqual(n.chain.tip, other.chain.tip)
             # No other copy is taken than the true one.
             wrong = other.chain.blocks[other.chain.tip].encode()
             other.handle_get = lambda path: (
-                (200, {"block": wrong.hex()}) if path == f"/block/raw/{victim.hex()}" else other_get(path))
+                (200, {"block": wrong.hex()})
+                if path == f"/block/raw/{victim.hex()}"
+                else other_get(path)
+            )
             n._sync_round(url)
             self.assertIn(victim, n._damaged)
             other.handle_get = other_get
@@ -276,7 +300,7 @@ class DamagedBody(Base):
                 whole = f.read()
             for where in range(40):
                 with open(path, "wb") as f:
-                    f.write(whole[:where] + bytes([whole[where] ^ 1]) + whole[where + 1:])
+                    f.write(whole[:where] + bytes([whole[where] ^ 1]) + whole[where + 1 :])
                 n = self.node(0, folder)
                 self.assertEqual(len(n.pool), 1, where)
                 n.stop()

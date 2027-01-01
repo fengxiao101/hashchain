@@ -12,12 +12,36 @@ from dataclasses import replace
 from unittest import mock
 
 from hashchain import explore, history, vaults, wallet
-from hashchain.chain import (ASK, CLAIM, ISSUE, LOCK, MAX_DELAY, PAY, RESCUE, TRANSFER, VAULT, ZERO_HASH, Chain, Invalid, Params,
-                             Tx, address, apply_tx, mine)
+from hashchain.chain import (
+    ASK,
+    CLAIM,
+    ISSUE,
+    LOCK,
+    MAX_DELAY,
+    PAY,
+    RESCUE,
+    TRANSFER,
+    VAULT,
+    ZERO_HASH,
+    Chain,
+    Invalid,
+    Params,
+    Tx,
+    address,
+    apply_tx,
+    mine,
+)
 from hashchain.encoding import H, DecodeError
 from hashchain.node import Node
 from hashchain.pool import BEHIND, Pool
-from hashchain.state import State, account_key, decode_value, encode_value, token_balance_key, vault_key
+from hashchain.state import (
+    State,
+    account_key,
+    decode_value,
+    encode_value,
+    token_balance_key,
+    vault_key,
+)
 from .helpers import cli
 from tests.helpers import Clock, fresh_wallet, key
 from tests.test_always import fast_signatures, signed
@@ -78,8 +102,10 @@ class Rules(unittest.TestCase):
         self.height = 150
         self.do(OWNER, (PAY, name))
         self.assertEqual(self.coin(OTHER), 1_200_000)
-        self.assertEqual(self.held(name), (ZERO_HASH, 300_000, addr(OWNER), addr(SAFE), 50, 0, ZERO_HASH, 0))
-        self.refused("nothing was asked", OWNER, (PAY, name))       # not a second time
+        self.assertEqual(
+            self.held(name), (ZERO_HASH, 300_000, addr(OWNER), addr(SAFE), 50, 0, ZERO_HASH, 0)
+        )
+        self.refused("nothing was asked", OWNER, (PAY, name))  # not a second time
 
     def test_all_of_it_and_it_is_gone(self):
         name = self.vault()
@@ -97,8 +123,9 @@ class Rules(unittest.TestCase):
         self.do(OWNER, (ASK, name, 500_000, addr(THIEF)))
         self.refused("waiting time", OWNER, (PAY, name))
         self.refused("insufficient", OWNER, (), fee=0, outputs=((addr(THIEF), 600_000),))
-        self.refused("insufficient", OWNER, (ASK, name, 0, ZERO_HASH), fee=490_000)      # nor burnt as a fee
-        self.do(SAFE, (RESCUE, name))           # a key that had nothing, and no account
+        # nor burnt as a fee
+        self.refused("insufficient", OWNER, (ASK, name, 0, ZERO_HASH), fee=490_000)
+        self.do(SAFE, (RESCUE, name))  # a key that had nothing, and no account
         self.assertEqual(self.coin(SAFE), 500_000 - 10 - COST)
         self.assertIsNone(self.held(name))
         self.height += 1000
@@ -110,14 +137,14 @@ class Rules(unittest.TestCase):
         self.do(OWNER, (ASK, name, 400_000, addr(THIEF)))
         self.height += 50
         self.do(OWNER, (PAY, name))
-        self.do(SAFE, (RESCUE, name))           # even then, what is left
+        self.do(SAFE, (RESCUE, name))  # even then, what is left
         self.assertEqual(self.coin(SAFE), 100_000 - 10 - COST)
 
     def test_asking_again_starts_the_clock_again(self):
         name = self.vault()
         self.do(OWNER, (ASK, name, 10_000, addr(OWNER)))
         self.height += 49
-        self.do(OWNER, (ASK, name, 500_000, addr(THIEF)))       # swapped at the last moment
+        self.do(OWNER, (ASK, name, 500_000, addr(THIEF)))  # swapped at the last moment
         self.height += 1
         self.refused("waiting time", OWNER, (PAY, name))
         self.do(OWNER, (ASK, name, 0, ZERO_HASH))
@@ -148,13 +175,19 @@ class Rules(unittest.TestCase):
 
     def test_requests_that_could_never_be_paid(self):
         name = self.vault()
-        for action in ((ASK, name, 500_001, addr(OWNER)), (ASK, name, 0, addr(OWNER)), (ASK, name, 5000, ZERO_HASH)):
+        for action in (
+            (ASK, name, 500_001, addr(OWNER)),
+            (ASK, name, 0, addr(OWNER)),
+            (ASK, name, 5000, ZERO_HASH),
+        ):
             self.refused("not what this vault", OWNER, action)
         self.refused("too small", OWNER, (ASK, name, NEW - 1, addr(THIEF)))
         self.do(OWNER, (ASK, name, NEW, addr(THIEF)))
-        self.do(OWNER, (ASK, name, 1, addr(OTHER)))         # one with an account may get little
+        self.do(OWNER, (ASK, name, 1, addr(OTHER)))  # one with an account may get little
         # A thief who cannot have it all must not make the rest unreachable.
-        self.refused("too little in the vault", OWNER, (ASK, name, 500_000 - NEW - COST + 1, addr(OTHER)))
+        self.refused(
+            "too little in the vault", OWNER, (ASK, name, 500_000 - NEW - COST + 1, addr(OTHER))
+        )
         self.do(OWNER, (ASK, name, 500_000 - NEW - COST, addr(OTHER)))
         self.do(OWNER, (ASK, name, 500_000, addr(OTHER)))
 
@@ -184,7 +217,7 @@ class Rules(unittest.TestCase):
         self.do(OWNER, (PAY, name))
         self.assertEqual(self.state.get(token_balance_key(token, addr(OTHER))), 100)
         self.assertEqual(self.coin(OWNER), before - 10 - COST)
-        self.refused("insufficient", SAFE, (RESCUE, name))      # its fee is coin, and it has none
+        self.refused("insufficient", SAFE, (RESCUE, name))  # its fee is coin, and it has none
         self.state[addr(SAFE)] = (COST + 10, 0)
         self.do(SAFE, (RESCUE, name))
         self.assertEqual(self.state.get(token_balance_key(token, addr(SAFE))), 500)
@@ -218,7 +251,11 @@ class Rules(unittest.TestCase):
     def test_coin_is_neither_made_nor_lost(self):
         def total():
             return sum(v[0] for k, v in self.state.items() if len(k) == 32) + sum(
-                v[1] for k, v in self.state.items() if len(k) == 33 and k[0] == 6 and v[0] == ZERO_HASH)
+                v[1]
+                for k, v in self.state.items()
+                if len(k) == 33 and k[0] == 6 and v[0] == ZERO_HASH
+            )
+
         start = total()
         name = self.vault()
         self.assertEqual(total(), start - 10 - COST)
@@ -232,6 +269,7 @@ class Rules(unittest.TestCase):
 
 class Waiting(unittest.TestCase):
     """Among the payments that wait."""
+
     P = replace(Rules.P, min_new_account=10, entry_cost=100)
 
     def setUp(self):
@@ -271,7 +309,16 @@ class Waiting(unittest.TestCase):
         token = bytes([9]) * 32
         self.state[b"\1" + token] = (addr(OWNER), 100, b"gold")
         self.state[token_balance_key(token, addr(OTHER))] = 1
-        self.state[vault_key(self.name)] = (token, 50, addr(OWNER), addr(SAFE), 5, 20, addr(OTHER), 11)
+        self.state[vault_key(self.name)] = (
+            token,
+            50,
+            addr(OWNER),
+            addr(SAFE),
+            5,
+            20,
+            addr(OTHER),
+            11,
+        )
         self.state[addr(OWNER)] = (10_000 + 99, 1)
         with self.assertRaisesRegex(Invalid, "to spare"):
             self.add(OWNER, 1, (PAY, self.name))
@@ -283,7 +330,16 @@ class Waiting(unittest.TestCase):
         asked for all in one block (found by a review)."""
         names = [self.name, *(bytes([n]) * 32 for n in range(50, 60))]
         for name in names:
-            self.state[vault_key(name)] = (ZERO_HASH, 10**6, addr(OWNER), addr(SAFE), 5, 0, ZERO_HASH, 0)
+            self.state[vault_key(name)] = (
+                ZERO_HASH,
+                10**6,
+                addr(OWNER),
+                addr(SAFE),
+                5,
+                0,
+                ZERO_HASH,
+                0,
+            )
         for n, name in enumerate(names):
             self.add(SAFE, n, (RESCUE, name))
         with self.assertRaisesRegex(Invalid, re.escape(BEHIND)):
@@ -294,7 +350,7 @@ class Waiting(unittest.TestCase):
 
     def test_a_thief_cannot_keep_the_rescue_out(self):
         self.add(OWNER, 1, (ASK, self.name, 10**6, addr(THIEF)), fee=10**8)
-        rescue = self.add(SAFE, 0, (RESCUE, self.name))         # with nothing but what it rescues
+        rescue = self.add(SAFE, 0, (RESCUE, self.name))  # with nothing but what it rescues
         self.assertEqual(len(self.pool), 2)
         apply_tx(self.state, rescue, self.P, height=11)
         self.pool.forget_used(self.state)
@@ -329,7 +385,16 @@ class ByCommand(unittest.TestCase):
         return cli.format_address(who.addr)
 
     def new(self, amount=1_000_000, delay=5, *more) -> str:
-        out = self.ok("vault-new", self.alice.file, amount, "--rescue", self.show(self.safe), "--delay", delay, *more)
+        out = self.ok(
+            "vault-new",
+            self.alice.file,
+            amount,
+            "--rescue",
+            self.show(self.safe),
+            "--delay",
+            delay,
+            *more,
+        )
         mine_on(self.node)
         return re.search(r"vault id: ([0-9a-f]{64})", out)[1]
 
@@ -360,7 +425,9 @@ class ByCommand(unittest.TestCase):
     def test_the_rescue(self):
         name = self.new()
         self.asked(name, 900_000)
-        self.assertIn("not that vault's rescue key", self.cmd("vault-rescue", self.alice.file, name)[1])
+        self.assertIn(
+            "not that vault's rescue key", self.cmd("vault-rescue", self.alice.file, name)[1]
+        )
         out = self.ok("vault-rescue", self.safe.file, "--wait", 0, name)
         self.assertIn("has to outbid it", out)
         fee = self.node.pool.payments()[0].fee
@@ -375,7 +442,8 @@ class ByCommand(unittest.TestCase):
         for name in (big, small, other):
             self.ok("vault-rescue", self.safe.file, "--wait", 0, name)
         self.assertEqual(len(self.node.pool), 3)
-        # The first is emptied by somebody else's payment: the rest is sent again, under numbers that count.
+        # The first is emptied by somebody else's payment: the rest is sent again, under numbers
+        # that count.
         self.node.pool.clear()
         self.asked(big, 5_000_000)
         mine_on(self.node, count=5)
@@ -396,12 +464,16 @@ class ByCommand(unittest.TestCase):
         """It said that it offered more, and the old fee stood: a thief who
         paid more took a hundred million (found by a review)."""
         name = self.new(10_000_000)
-        self.ok("vault-rescue", self.safe.file, name, "--wait", 0, "--fee", 5000, "--allow-high-fee")
+        self.ok(
+            "vault-rescue", self.safe.file, name, "--wait", 0, "--fee", 5000, "--allow-high-fee"
+        )
         self.assertEqual(self.fees(), [5000])
         out = self.ok("vault-rescue", self.safe.file, name, "--wait", 0)
         self.assertIn(f"now offers {self.fees()[0]}", out)
         self.assertGreaterEqual(self.fees()[0], 10_000_000 // 256)
-        self.ok("vault-rescue", self.safe.file, name, "--wait", 0, "--fee", 900_000, "--allow-high-fee")
+        self.ok(
+            "vault-rescue", self.safe.file, name, "--wait", 0, "--fee", 900_000, "--allow-high-fee"
+        )
         self.assertEqual(self.fees(), [900_000])
         out = self.ok("vault-rescue", self.safe.file, name, "--wait", 0)
         self.assertIn("on its way already, with a fee of 900000", out)
@@ -416,20 +488,21 @@ class ByCommand(unittest.TestCase):
             self.assertIn("HURRY", out)
             self.assertEqual(self.fees(), [10_000_000 // share])
         self.ok("vault-pay", self.alice.file, name, "--fee", 1_000_000, "--allow-high-fee")
-        mine_on(self.node, txs=self.node.pool.payments())       # in the order that a miner takes them
+        mine_on(self.node, txs=self.node.pool.payments())  # in the order that a miner takes them
         self.assertEqual(self.balance(self.safe), 5_000_000 - COST)
 
     def test_what_a_rescue_offers(self):
-        fee = lambda amount, usual=800, left=99, before=0, most=10**12, asset=ZERO_HASH: wallet.rescue_fee(
-            amount, asset, usual, 8000, 800, left, before, most)
-        self.assertEqual(fee(10**8), -(-10**8 * 8000 // (256 * wallet.SMALLEST_PAYMENT)))
+        def fee(amount, usual=800, left=99, before=0, most=10**12, asset=ZERO_HASH):
+            return wallet.rescue_fee(amount, asset, usual, 8000, 800, left, before, most)
+
+        self.assertEqual(fee(10**8), -(-(10**8) * 8000 // (256 * wallet.SMALLEST_PAYMENT)))
         self.assertEqual(fee(10**8, left=3), 10**8 // 8)
         self.assertEqual(fee(10**8, left=0, before=2 * 10**7), 4 * 10**7)
-        self.assertEqual(fee(10**8, left=-5, before=4 * 10**7), 5 * 10**7)      # never more than half
-        self.assertEqual(fee(31_000, usual=59_900), 15_500)     # (it once paid more than there was)
+        self.assertEqual(fee(10**8, left=-5, before=4 * 10**7), 5 * 10**7)  # never more than half
+        self.assertEqual(fee(31_000, usual=59_900), 15_500)  # (it once paid more than there was)
         self.assertEqual(fee(31_000, most=9_000, usual=59_900), 9_000)
         self.assertEqual(fee(1_000), 800)
-        self.assertEqual(fee(5, asset=bytes([9]) * 32), 20_000)                 # a token's worth is not known
+        self.assertEqual(fee(5, asset=bytes([9]) * 32), 20_000)  # a token's worth is not known
         self.assertEqual(fee(5, asset=bytes([9]) * 32, left=1, before=20_000, most=30_000), 30_000)
 
     def test_it_waits_and_says_that_nothing_is_rescued_yet(self):
@@ -439,14 +512,23 @@ class ByCommand(unittest.TestCase):
 
     def test_a_computer_that_knows_nobody(self):
         name = self.new()
-        fresh = lambda *more: run("vault-rescue", self.safe.file, name, "--wait", 0, *more, "--node",
-                                  self.url, trust=False)
+        fresh = lambda *more: run(
+            "vault-rescue",
+            self.safe.file,
+            name,
+            "--wait",
+            0,
+            *more,
+            "--node",
+            self.url,
+            trust=False,
+        )
         fresh_wallet()
         self.assertIn("say --force", fresh()[1])
         self.assertEqual(self.fees(), [])
         out, stop = fresh("--force")
         self.assertIsNone(stop, out)
-        self.assertLess(self.fees()[0], 1000)       # (no share of an amount that may be made up)
+        self.assertLess(self.fees()[0], 1000)  # (no share of an amount that may be made up)
 
     def test_history_makes_nothing_up_after_a_gap(self):
         """With one block missing it told of a payment that never was."""
@@ -464,6 +546,7 @@ class ByCommand(unittest.TestCase):
             if header.height == hidden:
                 raise wallet.Stop("error: nobody has it")
             return real(nodes, params, header, *more)
+
         with mock.patch.object(wallet.Nodes, "block", block):
             out, stop = self.cmd("history", self.show(self.bob))
         self.assertIn("NOT WHOLE", stop)
@@ -475,8 +558,14 @@ class ByCommand(unittest.TestCase):
         old = self.node.chain.height
         self.ok("vault-ask", self.alice.file, name, 50_000, self.show(self.bob))
         mine_on(self.node)
-        events, _ = history.read(lambda h: h,
-                                 lambda h: self.node.chain.blocks[self.node.chain.main[h]], PARAMS, self.bob.addr, old + 1, old + 1)
+        events, _ = history.read(
+            lambda h: h,
+            lambda h: self.node.chain.blocks[self.node.chain.main[h]],
+            PARAMS,
+            self.bob.addr,
+            old + 1,
+            old + 1,
+        )
         self.assertEqual([(e.what, e.asset) for e in events], [("asked", None)])
         self.assertIn("do not say", explore.Explorer.what(None, None))
 
@@ -489,7 +578,10 @@ class ByCommand(unittest.TestCase):
 
     def test_what_is_left_can_be_rescued(self):
         name = self.new(1_000_000)
-        self.assertIn("too little to be rescued", self.cmd("vault-ask", self.alice.file, name, 970_000, self.show(self.bob))[1])
+        self.assertIn(
+            "too little to be rescued",
+            self.cmd("vault-ask", self.alice.file, name, 970_000, self.show(self.bob))[1],
+        )
         self.ok("vault-ask", self.alice.file, name, 969_000, self.show(self.bob))
         mine_on(self.node, count=6)
         self.ok("vault-pay", self.alice.file, name)
@@ -500,7 +592,10 @@ class ByCommand(unittest.TestCase):
 
     def test_nobody_is_told_to_overlook_a_thief(self):
         name = self.new()
-        self.assertIn("would hide a thief", self.cmd("vault-watch", name, "--time", 2, "--expect", self.show(self.alice))[1])
+        self.assertIn(
+            "would hide a thief",
+            self.cmd("vault-watch", name, "--time", 2, "--expect", self.show(self.alice))[1],
+        )
 
     def test_a_request_that_died_with_its_vault_blocks_nothing(self):
         name = self.new()
@@ -515,11 +610,19 @@ class ByCommand(unittest.TestCase):
 
     def test_mistakes_it_stops(self):
         me = self.show(self.alice)
-        self.assertIn("must be another", self.cmd("vault-new", self.alice.file, 10**6, "--rescue", me)[1])
-        self.assertIn("at least", self.cmd("vault-new", self.alice.file, 20_000, "--rescue", self.show(self.safe))[1])
+        self.assertIn(
+            "must be another", self.cmd("vault-new", self.alice.file, 10**6, "--rescue", me)[1]
+        )
+        self.assertIn(
+            "at least",
+            self.cmd("vault-new", self.alice.file, 20_000, "--rescue", self.show(self.safe))[1],
+        )
         self.assertIn("no such vault", self.cmd("vault", "00" * 32)[1])
-        out, stop = self.cmd("vault-new", self.alice.file, 50_000_000, "--rescue", self.show(self.safe))
-        self.assertRegex(stop, r"insufficient balance: this needs 5001\d{4} ")       # with the entry and the fee
+        out, stop = self.cmd(
+            "vault-new", self.alice.file, 50_000_000, "--rescue", self.show(self.safe)
+        )
+        # with the entry and the fee
+        self.assertRegex(stop, r"insufficient balance: this needs 5001\d{4} ")
         name = self.new()
         self.assertIn("holds", self.cmd("vault-ask", self.alice.file, name, 1_000_001, me)[1])
         self.assertIn("nothing is asked", self.cmd("vault-unask", self.alice.file, name)[1])
@@ -546,14 +649,28 @@ class ByCommand(unittest.TestCase):
         self.asked(name, 30_000)
         self.ok("vault-rescue", self.safe.file, "--wait", 0, name)
         mine_on(self.node)
-        for who, words in ((self.alice, ("vault     1000000 coin", "asked     30000 coin", "rescued   1000000 coin from its vault")),
-                           (self.safe, ("vault     1000000 coin", "asked     30000 coin", "RESCUED   1000000 coin")),
-                           (self.bob, ("asked     30000 coin",))):
+        for who, words in (
+            (
+                self.alice,
+                (
+                    "vault     1000000 coin",
+                    "asked     30000 coin",
+                    "rescued   1000000 coin from its vault",
+                ),
+            ),
+            (
+                self.safe,
+                ("vault     1000000 coin", "asked     30000 coin", "RESCUED   1000000 coin"),
+            ),
+            (self.bob, ("asked     30000 coin",)),
+        ):
             out = self.ok("history", self.show(who))
             for word in (*words, f"vault {name}"):
                 self.assertIn(word, out)
         # Read from the middle on, it says that it does not know how much.
-        self.assertNotIn("1000000 coin from its vault", self.ok("history", self.show(self.alice), "--since", 4))
+        self.assertNotIn(
+            "1000000 coin from its vault", self.ok("history", self.show(self.alice), "--since", 4)
+        )
 
     def test_history_of_what_a_vault_paid(self):
         name = self.new()
@@ -564,11 +681,16 @@ class ByCommand(unittest.TestCase):
         self.ok("vault-rescue", self.safe.file, "--wait", 0, name)
         mine_on(self.node)
         self.assertIn("RESCUED   970000 coin", self.ok("history", self.show(self.safe)))
-        self.assertIn("RECEIVED  30000 coin from a vault of", self.ok("history", self.show(self.bob)))
-        self.assertIn("paid      30000 coin from its vault to", self.ok("history", self.show(self.alice)))
+        self.assertIn(
+            "RECEIVED  30000 coin from a vault of", self.ok("history", self.show(self.bob))
+        )
+        self.assertIn(
+            "paid      30000 coin from its vault to", self.ok("history", self.show(self.alice))
+        )
 
     def test_a_shared_account_may_hold_both_ends(self):
         from hashchain import sig
+
         pubs = [f"1:{sig.public_key(k.file)[1].hex()}" for k in (self.bob, self.safe)]
         out, _ = run("multisig-new", 1, *pubs)
         policy = max(re.findall(r"[0-9a-f]{100,}", out), key=len)
@@ -578,10 +700,11 @@ class ByCommand(unittest.TestCase):
         name = re.search(r"vault id: ([0-9a-f]{64})", out)[1]
         with tempfile.TemporaryDirectory() as folder:
             draft = os.path.join(folder, "rescue.json")
-            self.ok("multisig-vault-rescue", policy, draft, name)       # an account that has nothing yet
+            self.ok("multisig-vault-rescue", policy, draft, name)  # an account that has nothing yet
             out, stop = run("multisig-sign", self.bob.file, draft, "--yes", "--allow-high-fee")
             self.assertIsNone(stop, out)
-            self.assertRegex(out, r"fee [34]\d{3} coin")         # a share of what it saves, as with one key
+            # a share of what it saves, as with one key
+            self.assertRegex(out, r"fee [34]\d{3} coin")
             self.assertIn(f"takes ALL that is in vault {name}", out)
             self.ok("multisig-send", draft)
             mine_on(self.node)
@@ -635,8 +758,18 @@ class TheGuard(unittest.TestCase):
                 if self.now >= 1000 + when:
                     what()
                     del at[when]
+
         guard = vaults.Guard([bytes(32)], expected, 10)
-        return vaults.watch(guard, self.view, self, lambda: self.alone, self.now + seconds, self.said.append, lambda: self.now, sleep)
+        return vaults.watch(
+            guard,
+            self.view,
+            self,
+            lambda: self.alone,
+            self.now + seconds,
+            self.said.append,
+            lambda: self.now,
+            sleep,
+        )
 
     def ask(self, amount=5, to=addr(THIEF), ready=150):
         self.vault[5:] = amount, to, ready
@@ -651,14 +784,17 @@ class TheGuard(unittest.TestCase):
 
     def test_a_chain_that_nobody_vouches_for_is_no_sight(self):
         """The own node died, and a stranger's showed that all was well."""
+
         def gone():
             self.client.vouched = False
+
         self.assertEqual(self.watch(at={300: gone}), 4)
         self.assertIn("CANNOT SEE", self.said[0])
 
     def test_blind_at_the_end_is_not_all_well(self):
         def gone():
             self.trouble = "no node answers"
+
         self.assertEqual(self.watch(seconds=60, at={30: gone}), 4)
 
     def test_one_made_just_now_is_waited_for(self):
@@ -666,6 +802,7 @@ class TheGuard(unittest.TestCase):
 
         def there():
             self.client.height, self.vault = 102, kept
+
         self.assertEqual((self.watch(at={20: there}), self.said), (0, []))
 
     def test_one_that_never_comes(self):
@@ -673,6 +810,7 @@ class TheGuard(unittest.TestCase):
 
         def later():
             self.client.height = 107
+
         self.assertEqual(self.watch(at={60: later}), 3)
         self.assertIn("never made", self.said[0])
 
@@ -685,6 +823,7 @@ class TheGuard(unittest.TestCase):
 
         def paid():
             self.vault = [ZERO_HASH, 495, *self.vault[2:5], 0, ZERO_HASH, 0]
+
         self.assertEqual((self.watch(expected=[addr(OTHER)], at={300: paid}), self.said), (0, []))
 
     def test_what_was_not_expected_and_is_paid(self):
@@ -697,22 +836,30 @@ class TheGuard(unittest.TestCase):
             self.assertIn("5 coin HAS LEFT IT", guard.alarms(self, self.client)[0][1])
 
     def test_what_goes_to_the_stolen_key_is_never_expected(self):
-        self.assertEqual(self.watch(expected=[addr(OWNER)], at={300: lambda: self.ask(to=addr(OWNER))}), 3)
+        self.assertEqual(
+            self.watch(expected=[addr(OWNER)], at={300: lambda: self.ask(to=addr(OWNER))}), 3
+        )
 
     def test_one_that_was_expected_turns_into_another(self):
         self.ask(to=addr(OTHER))
-        self.assertEqual(self.watch(expected=[addr(OTHER)], at={300: lambda: self.ask(to=addr(THIEF))}), 3)
+        self.assertEqual(
+            self.watch(expected=[addr(OTHER)], at={300: lambda: self.ask(to=addr(THIEF))}), 3
+        )
         self.assertGreater(self.now, 1290)
 
     def test_something_left_it(self):
         def less():
             self.vault[1] = 400
+
         self.assertEqual(self.watch(at={300: less}), 3)
         self.assertIn("100 coin HAS LEFT IT", self.said[0])
 
     def test_it_says_when_it_cannot_see(self):
-        for what in (lambda: setattr(self, "trouble", "no node answers"), lambda: setattr(self, "alone", "cut off"),
-                     lambda: setattr(self.client, "age", 5000)):
+        for what in (
+            lambda: setattr(self, "trouble", "no node answers"),
+            lambda: setattr(self, "alone", "cut off"),
+            lambda: setattr(self.client, "age", 5000),
+        ):
             with self.subTest(what):
                 self.setUp()
                 self.assertEqual(self.watch(at={300: what}), 4)
@@ -722,7 +869,10 @@ class TheGuard(unittest.TestCase):
     def test_a_moment_without_a_node_is_no_alarm(self):
         def back():
             self.trouble = None
-        self.assertEqual(self.watch(at={300: lambda: setattr(self, "trouble", "busy"), 360: back}), 0)
+
+        self.assertEqual(
+            self.watch(at={300: lambda: setattr(self, "trouble", "busy"), 360: back}), 0
+        )
 
     def test_it_never_saw_anything(self):
         self.trouble = "no node answers"
@@ -741,7 +891,9 @@ class OldNetworks(unittest.TestCase):
         """(Reckoned with the published version, b3a0ea4.)"""
         old = cli.cli_params("hashchain-dev", None, 10, memory=cli.MEMORY, rules=3)
         self.assertEqual(old.chain_id.hex(), OLD_ID)
-        self.assertNotEqual(cli.cli_params("hashchain-dev", None, 10, memory=cli.MEMORY).chain_id, old.chain_id)
+        self.assertNotEqual(
+            cli.cli_params("hashchain-dev", None, 10, memory=cli.MEMORY).chain_id, old.chain_id
+        )
 
     def test_its_folder_is_known_and_left_alone(self):
         old, new = (cli.cli_params("folder", 4, 10, rules=r) for r in (3, 4))
@@ -780,7 +932,17 @@ class OldNetworks(unittest.TestCase):
         self.addCleanup(a.stop)
         url = f"http://127.0.0.1:{a.start()}"
         mine_on(a, alice.addr)
-        out, stop = run("--rules", 3, "vault-new", alice.file, 10**6, "--rescue", cli.format_address(key("safe").addr), "--node", url)
+        out, stop = run(
+            "--rules",
+            3,
+            "vault-new",
+            alice.file,
+            10**6,
+            "--rescue",
+            cli.format_address(key("safe").addr),
+            "--node",
+            url,
+        )
         self.assertIn("the rules of this network know no vaults", stop)
         self.assertEqual(len(a.pool), 0)
 

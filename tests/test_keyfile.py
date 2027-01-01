@@ -27,12 +27,13 @@ class EncryptedKeyTests(unittest.TestCase):
         self.assertNotIn(b"BEGIN PRIVATE KEY", raw)
         self.assertTrue(sig.is_encrypted(self.path))
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
-        listing = subprocess.run([sig.openssl(), "asn1parse", "-in", self.path],
-                                 capture_output=True).stdout
+        listing = subprocess.run(
+            [sig.openssl(), "asn1parse", "-in", self.path], capture_output=True
+        ).stdout
         self.assertIn(b"PBKDF2", listing)
         self.assertIn(b"hmacWithSHA512", listing)
         self.assertIn(b"aes-256-cbc", listing)
-        self.assertIn(b":0F4240", listing)                  # one million rounds
+        self.assertIn(b":0F4240", listing)  # one million rounds
 
     def test_signs_with_the_passphrase_and_verifies(self):
         suite_id, pubkey = sig.public_key(self.path, self.passphrase)
@@ -107,7 +108,9 @@ class BusyMachine(unittest.TestCase):
                 if args[:2] == ["pkeyutl", "-sign"]:
                     seen.append(1)
                     if len(seen) < 4:
-                        return subprocess.CompletedProcess(args, 1, b"", b"/dev/stdin: Bad file descriptor")
+                        return subprocess.CompletedProcess(
+                            args, 1, b"", b"/dev/stdin: Bad file descriptor"
+                        )
                 return real(args, **kwargs)
 
             with mock.patch.object(sig, "_run", racy):
@@ -146,8 +149,11 @@ class UseCounterTests(unittest.TestCase):
     def test_signers_at_once_lose_no_counts(self):
         import subprocess as real_subprocess
         import sys
-        code = ("import sys; sys.path.insert(0, '.'); from hashchain import sig\n"
-                "for _ in range(100): sig._count_use(sys.argv[1])")
+
+        code = (
+            "import sys; sys.path.insert(0, '.'); from hashchain import sig\n"
+            "for _ in range(100): sig._count_use(sys.argv[1])"
+        )
         workers = [real_subprocess.Popen([sys.executable, "-c", code, self.key]) for _ in range(4)]
         self.assertEqual([w.wait(120) for w in workers], [0, 0, 0, 0])
         self.assertEqual(self.count(), 400)
@@ -158,12 +164,12 @@ class UseCounterTests(unittest.TestCase):
         victim = os.path.join(self.tmp.name, "victim")
         with open(victim, "w") as f:
             f.write("precious")
-        os.symlink(victim, self.key + ".uses.tmp")          # the old temp name
+        os.symlink(victim, self.key + ".uses.tmp")  # the old temp name
         sig._count_use(self.key)
         self.assertEqual(open(victim).read(), "precious")
         self.assertFalse(os.path.islink(self.key + ".uses"))
         os.unlink(self.key + ".uses")
-        os.symlink(victim, self.key + ".uses")              # the count file itself
+        os.symlink(victim, self.key + ".uses")  # the count file itself
         with self.assertRaises(sig.SignatureError):
             sig._count_use(self.key)
         self.assertEqual(open(victim).read(), "precious")

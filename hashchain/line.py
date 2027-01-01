@@ -28,9 +28,9 @@ import sys
 import threading
 from ctypes import CFUNCTYPE, c_char_p, c_int, c_long, c_size_t, c_uint, c_uint64, c_void_p
 
-HELLO = 0x16                    # the first byte of every TLS connection, and of no HTTP request
-CHUNK = 16384                   # the most that one record holds
-MOST_IDLE = 4 * 65536           # bytes that may come without a word in them: a handshake is some 3,000
+HELLO = 0x16  # the first byte of every TLS connection, and of no HTTP request
+CHUNK = 16384  # the most that one record holds
+MOST_IDLE = 4 * 65536  # bytes that may come without a word in them: a handshake is some 3,000
 _CIPHER, _GROUP = b"TLS_CHACHA20_POLY1305_SHA256", b"X25519MLKEM768"
 # From openssl/ssl.h of 3.6
 _MODE, _CACHE, _GROUPS, _LOWEST, _HIGHEST, _TLS13 = 33, 44, 92, 123, 124, 0x0304
@@ -45,7 +45,7 @@ class LineError(OSError):
     """The line is not to be had, or is no good any more."""
 
 
-WALLET, FRIEND = b"a wallet and its node", b"two nodes"         # what a line is for
+WALLET, FRIEND = b"a wallet and its node", b"two nodes"  # what a line is for
 
 
 def key_of(secret: bytes, use: bytes) -> tuple:
@@ -53,7 +53,12 @@ def key_of(secret: bytes, use: bytes) -> tuple:
     the one that proves answers, and another for each use, so that nobody can
     lead a wallet to a friend's node. The name tells nothing of either."""
     key = hmac.digest(secret, b"hashchain: key of a line, 1: " + use, hashlib.sha256)
-    return hmac.digest(secret, b"hashchain: name of a line, 1: " + use, hashlib.sha256)[:16].hex().encode(), key
+    return (
+        hmac.digest(secret, b"hashchain: name of a line, 1: " + use, hashlib.sha256)[:16]
+        .hex()
+        .encode(),
+        key,
+    )
 
 
 class _Library:
@@ -62,37 +67,38 @@ class _Library:
         crypto, self.ssl = ctypes.CDLL(crypto_path), ctypes.CDLL(ssl_path)
         ssl = self.ssl
         for lib, name, result, *takes in (
-                (crypto, "OpenSSL_version", c_char_p, c_int),
-                (crypto, "BIO_s_mem", c_void_p),
-                (crypto, "BIO_new", c_void_p, c_void_p),
-                (crypto, "BIO_free", c_int, c_void_p),
-                (crypto, "BIO_read", c_int, c_void_p, c_void_p, c_int),
-                (crypto, "BIO_write", c_int, c_void_p, c_char_p, c_int),
-                (crypto, "ERR_clear_error", None),
-                (ssl, "TLS_client_method", c_void_p),
-                (ssl, "TLS_server_method", c_void_p),
-                (ssl, "SSL_CTX_new", c_void_p, c_void_p),
-                (ssl, "SSL_CTX_ctrl", c_long, c_void_p, c_int, c_long, c_void_p),
-                (ssl, "SSL_CTX_set_options", c_uint64, c_void_p, c_uint64),
-                (ssl, "SSL_CTX_set_num_tickets", c_int, c_void_p, c_size_t),
-                (ssl, "SSL_CTX_set_ciphersuites", c_int, c_void_p, c_char_p),
-                (ssl, "SSL_CTX_set_verify", None, c_void_p, c_int, c_void_p),
-                (ssl, "SSL_CTX_set_psk_client_callback", None, c_void_p, _ClientAsks),
-                (ssl, "SSL_CTX_set_psk_server_callback", None, c_void_p, _ServerAsks),
-                (ssl, "SSL_new", c_void_p, c_void_p),
-                (ssl, "SSL_free", None, c_void_p),
-                (ssl, "SSL_set_bio", None, c_void_p, c_void_p, c_void_p),
-                (ssl, "SSL_set_connect_state", None, c_void_p),
-                (ssl, "SSL_set_accept_state", None, c_void_p),
-                (ssl, "SSL_do_handshake", c_int, c_void_p),
-                (ssl, "SSL_get_error", c_int, c_void_p, c_int),
-                (ssl, "SSL_read", c_int, c_void_p, c_void_p, c_int),
-                (ssl, "SSL_write", c_int, c_void_p, c_char_p, c_int),
-                (ssl, "SSL_shutdown", c_int, c_void_p),
-                (ssl, "SSL_session_reused", c_int, c_void_p),
-                (ssl, "SSL_get_client_random", c_size_t, c_void_p, c_void_p, c_size_t),
-                (ssl, "SSL_get_version", c_char_p, c_void_p),
-                (ssl, "SSL_get0_group_name", c_char_p, c_void_p)):
+            (crypto, "OpenSSL_version", c_char_p, c_int),
+            (crypto, "BIO_s_mem", c_void_p),
+            (crypto, "BIO_new", c_void_p, c_void_p),
+            (crypto, "BIO_free", c_int, c_void_p),
+            (crypto, "BIO_read", c_int, c_void_p, c_void_p, c_int),
+            (crypto, "BIO_write", c_int, c_void_p, c_char_p, c_int),
+            (crypto, "ERR_clear_error", None),
+            (ssl, "TLS_client_method", c_void_p),
+            (ssl, "TLS_server_method", c_void_p),
+            (ssl, "SSL_CTX_new", c_void_p, c_void_p),
+            (ssl, "SSL_CTX_ctrl", c_long, c_void_p, c_int, c_long, c_void_p),
+            (ssl, "SSL_CTX_set_options", c_uint64, c_void_p, c_uint64),
+            (ssl, "SSL_CTX_set_num_tickets", c_int, c_void_p, c_size_t),
+            (ssl, "SSL_CTX_set_ciphersuites", c_int, c_void_p, c_char_p),
+            (ssl, "SSL_CTX_set_verify", None, c_void_p, c_int, c_void_p),
+            (ssl, "SSL_CTX_set_psk_client_callback", None, c_void_p, _ClientAsks),
+            (ssl, "SSL_CTX_set_psk_server_callback", None, c_void_p, _ServerAsks),
+            (ssl, "SSL_new", c_void_p, c_void_p),
+            (ssl, "SSL_free", None, c_void_p),
+            (ssl, "SSL_set_bio", None, c_void_p, c_void_p, c_void_p),
+            (ssl, "SSL_set_connect_state", None, c_void_p),
+            (ssl, "SSL_set_accept_state", None, c_void_p),
+            (ssl, "SSL_do_handshake", c_int, c_void_p),
+            (ssl, "SSL_get_error", c_int, c_void_p, c_int),
+            (ssl, "SSL_read", c_int, c_void_p, c_void_p, c_int),
+            (ssl, "SSL_write", c_int, c_void_p, c_char_p, c_int),
+            (ssl, "SSL_shutdown", c_int, c_void_p),
+            (ssl, "SSL_session_reused", c_int, c_void_p),
+            (ssl, "SSL_get_client_random", c_size_t, c_void_p, c_void_p, c_size_t),
+            (ssl, "SSL_get_version", c_char_p, c_void_p),
+            (ssl, "SSL_get0_group_name", c_char_p, c_void_p),
+        ):
             function = getattr(lib, name)
             function.restype, function.argtypes = result, takes
             setattr(self, name, function)
@@ -111,9 +117,13 @@ class _Library:
         if not ctx:
             raise LineError("OpenSSL gives no TLS")
         groups = ctypes.create_string_buffer(_GROUP)
-        good = self.SSL_CTX_ctrl(ctx, _LOWEST, _TLS13, None) == 1 and self.SSL_CTX_ctrl(ctx, _HIGHEST, _TLS13, None) == 1 \
-            and self.SSL_CTX_ctrl(ctx, _GROUPS, 0, ctypes.cast(groups, c_void_p)) == 1 \
-            and self.SSL_CTX_set_ciphersuites(ctx, _CIPHER) == 1 and self.SSL_CTX_set_num_tickets(ctx, 0) == 1
+        good = (
+            self.SSL_CTX_ctrl(ctx, _LOWEST, _TLS13, None) == 1
+            and self.SSL_CTX_ctrl(ctx, _HIGHEST, _TLS13, None) == 1
+            and self.SSL_CTX_ctrl(ctx, _GROUPS, 0, ctypes.cast(groups, c_void_p)) == 1
+            and self.SSL_CTX_set_ciphersuites(ctx, _CIPHER) == 1
+            and self.SSL_CTX_set_num_tickets(ctx, 0) == 1
+        )
         if not good:
             raise LineError("this OpenSSL cannot make such a line")
         self.SSL_CTX_ctrl(ctx, _CACHE, 0, None)
@@ -121,7 +131,8 @@ class _Library:
         if server:
             self.SSL_CTX_set_psk_server_callback(ctx, asks)
         else:
-            self.SSL_CTX_set_verify(ctx, _VERIFY_PEER, None)    # (no certificate is good: none is trusted here)
+            # (no certificate is good: none is trusted here)
+            self.SSL_CTX_set_verify(ctx, _VERIFY_PEER, None)
             self.SSL_CTX_set_psk_client_callback(ctx, asks)
         return ctx
 
@@ -132,12 +143,13 @@ _loaded, _loading = {}, threading.Lock()
 def _library():
     """OpenSSL's TLS, of the same version as the program that signs. Or LineError."""
     from . import sig
+
     try:
         path = sig.openssl()
         with _loading:
             if path not in _loaded:
                 version = sig.openssl_version(path)
-                if not version:             # (this once: it is not kept)
+                if not version:  # (this once: it is not kept)
                     raise LineError("OpenSSL did not say which version it is")
                 _loaded[path] = _beside(path, version)
             found = _loaded[path]
@@ -150,7 +162,11 @@ def _library():
 
 def _beside(program: str, version: str):
     folder = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(program))), "lib")
-    end, places = (".3.dylib", [folder]) if sys.platform == "darwin" else (".so.3", [folder + "64", folder, ""])
+    end, places = (
+        (".3.dylib", [folder])
+        if sys.platform == "darwin"
+        else (".so.3", [folder + "64", folder, ""])
+    )
     for place in places:
         names = [os.path.join(place, name + end) for name in ("libssl", "libcrypto")]
         if place and not all(map(os.path.exists, names)):
@@ -170,7 +186,7 @@ def available() -> bool:
     return True
 
 
-_ours = set()                   # the greetings of the lines to friends that this program is making or has now
+_ours = set()  # the greetings of the lines to friends that this program is making or has now
 
 
 class Side:
@@ -179,7 +195,7 @@ class Side:
 
     def __init__(self, server: bool, secrets):
         self._lib, self.server = _library(), server
-        self._stopped = threading.local()       # Ctrl-C while OpenSSL asked: for whoever called it
+        self._stopped = threading.local()  # Ctrl-C while OpenSSL asked: for whoever called it
 
         def client(_ssl, _hint, name_to, name_room, key_to, key_room):
             try:
@@ -189,7 +205,8 @@ class Side:
                 ctypes.memmove(name_to, name + b"\0", len(name) + 1)
                 ctypes.memmove(key_to, key, len(key))
                 return len(key)
-            except BaseException as error:       # (nothing may come out of here into OpenSSL. No key, no line)
+            # (nothing may come out of here into OpenSSL. No key, no line)
+            except BaseException as error:
                 self._stopped.by = error
                 return 0
 
@@ -198,8 +215,9 @@ class Side:
                 for secret, use in secrets():
                     known, key = key_of(secret, use)
                     if hmac.compare_digest(known, name or b"") and len(key) <= key_room:
-                        # Two nodes share one secret for both ways. So whoever is between can lead a node's line back to
-                        # itself, and it would take itself for its friend. It is told by its own greeting.
+                        # Two nodes share one secret for both ways. So whoever is between can lead a
+                        # node's line back to itself, and it would take itself for its friend. It is
+                        # told by its own greeting.
                         if use == FRIEND and self._lib.greeting(ssl) in _ours:
                             return 0
                         ctypes.memmove(key_to, key, len(key))
@@ -207,8 +225,11 @@ class Side:
             except BaseException as error:
                 self._stopped.by = error
             return 0
-        self._asks = _ServerAsks(serve) if server else _ClientAsks(client)      # (kept: OpenSSL has only its address)
-        self._ctx = self._lib.context(server, self._asks)       # (never given back: there are as many as there are secrets)
+
+        # (kept: OpenSSL has only its address)
+        self._asks = _ServerAsks(serve) if server else _ClientAsks(client)
+        # (never given back: there are as many as there are secrets)
+        self._ctx = self._lib.context(server, self._asks)
 
     def stopped(self) -> None:
         """Raise what a callback could not."""
@@ -224,7 +245,7 @@ class Line:
     """The TLS of one connection, on memory. For one thread at a time."""
 
     def __init__(self, side: Side, lib: _Library, ctx, server: bool):
-        self._side = side           # (OpenSSL calls back into it: it must be there for as long as this is)
+        self._side = side  # (OpenSSL calls back into it: it must be there for as long as this is)
         self._ssl = None
         self._lib, self._ssl = lib, lib.SSL_new(ctx)
         if not self._ssl:
@@ -237,11 +258,11 @@ class Line:
             lib.SSL_free(self._ssl)
             self._ssl = None
             raise LineError("no memory for a line")
-        lib.SSL_set_bio(self._ssl, self._in, self._out)         # (they belong to it from now on)
+        lib.SSL_set_bio(self._ssl, self._in, self._out)  # (they belong to it from now on)
         (lib.SSL_set_accept_state if server else lib.SSL_set_connect_state)(self._ssl)
-        self._greeting = None       # of a line to a friend, while it is there
-        self.open = False           # whether both sides are proven
-        self.ended = False          # whether the other side said that it says no more
+        self._greeting = None  # of a line to a friend, while it is there
+        self.open = False  # whether both sides are proven
+        self.ended = False  # whether the other side said that it says no more
         self._space = ctypes.create_string_buffer(CHUNK)
 
     def close(self) -> None:
@@ -249,7 +270,7 @@ class Line:
             _ours.discard(self._greeting)
             self._greeting = None
         if self._ssl:
-            self._ssl = self._lib.SSL_free(self._ssl)       # (None)
+            self._ssl = self._lib.SSL_free(self._ssl)  # (None)
         self.open = False
 
     __del__ = close
@@ -265,7 +286,10 @@ class Line:
         self._lib.ERR_clear_error()
         if why not in (_WANT_READ, _ZERO_RETURN):
             self.open = False
-            raise LineError("the other side does not have the same secret, or somebody between changed what was said")
+            raise LineError(
+                "the other side does not have the same secret, or somebody between changed what "
+                "was said"
+            )
         return why
 
     def feed(self, data: bytes) -> None:
@@ -287,17 +311,21 @@ class Line:
         self._check()
         result = self._lib.SSL_do_handshake(self._ssl)
         self._side.stopped()
-        if not self._side.server and self._greeting is None:    # (chosen by now, and not sent yet)
+        if not self._side.server and self._greeting is None:  # (chosen by now, and not sent yet)
             self._greeting = self._lib.greeting(self._ssl)
             _ours.add(self._greeting)
         if result != 1:
             if self._failed(result) == _ZERO_RETURN:
                 raise LineError("the other side ended the line")
             return False
-        if self._lib.SSL_session_reused(self._ssl) != 1:        # (so OpenSSL calls it when a secret was used, and no certificate)
+        # (so OpenSSL calls it when a secret was used, and no certificate)
+        if self._lib.SSL_session_reused(self._ssl) != 1:
             self.close()
             raise LineError("the other side did not show that it has the secret")
-        if self._lib.SSL_get_version(self._ssl) != b"TLSv1.3" or self._lib.SSL_get0_group_name(self._ssl) != _GROUP:
+        if (
+            self._lib.SSL_get_version(self._ssl) != b"TLSv1.3"
+            or self._lib.SSL_get0_group_name(self._ssl) != _GROUP
+        ):
             self.close()
             raise LineError("not the line that was asked for")
         self.open = True
@@ -320,7 +348,7 @@ class Line:
         if not self.open:
             raise LineError("the line is not open")
         for at in range(0, len(data), CHUNK):
-            part = data[at:at + CHUNK]
+            part = data[at : at + CHUNK]
             if self._lib.SSL_write(self._ssl, part, len(part)) != len(part):
                 self.open = False
                 self._lib.ERR_clear_error()
@@ -357,7 +385,7 @@ class Closed:
         """Raises OSError if the other side does not have the secret."""
         self.under, self._line, self._left = sock, side.line(), b""
         self._readers, self._over = 0, False
-        self._idle = 0                          # bytes that came since something was said in them
+        self._idle = 0  # bytes that came since something was said in them
         try:
             while True:
                 done = self._line.greet()
@@ -366,7 +394,7 @@ class Closed:
                     break
                 self._more()
         except BaseException:
-            try:                                # (so that the other side hears why)
+            try:  # (so that the other side hears why)
                 self._flush()
             except OSError:
                 pass
@@ -390,13 +418,13 @@ class Closed:
     def recv_into(self, into, *_) -> int:
         while not self._left:
             self._left = self._line.read()
-            self._flush()                       # (TLS may have something to answer by itself)
+            self._flush()  # (TLS may have something to answer by itself)
             if self._left:
                 self._idle = 0
                 break
             if self._line.ended:
                 return 0
-            self._more()                        # (an end that was not said is a cut, and no end)
+            self._more()  # (an end that was not said is a cut, and no end)
         n = min(len(into), len(self._left))
         into[:n], self._left = self._left[:n], self._left[n:]
         return n

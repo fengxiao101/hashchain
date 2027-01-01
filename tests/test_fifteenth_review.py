@@ -40,8 +40,9 @@ class Claims(Lab):
                 slow[0] = False
                 self.now[0] += 11
                 reply = took(path, payload)
-                self.nodes[0].pool.clear()              # and then it lost its pool
+                self.nodes[0].pool.clear()  # and then it lost its pool
                 return reply
+
         self.mood[0], self.on_nap = own, self.blocks_come
         out, stop = self.claim(stranger=True)
         self.assertIsNone(stop, out)
@@ -57,6 +58,7 @@ class Claims(Lab):
             if path.endswith("own-nodes.json"):
                 raise OSError(28, "No space left on device")
             return real(path, data, *args, **kwargs)
+
         with mock.patch.object(files, "replace", full):
             self.on_nap = self.blocks_come
             out, stop = self.claim()
@@ -72,6 +74,7 @@ class Claims(Lab):
             if path.endswith("own-nodes.json"):
                 raise OSError(28, "No space left on device")
             return real(path, data, *args, **kwargs)
+
         with mock.patch.object(files, "replace", full):
             self.on_nap = self.blocks_come
             out, stop = self.claim()
@@ -104,7 +107,10 @@ class Claims(Lab):
         """6: 429 from the user's own node kept the claim from every other."""
         self.lock()
         self.mood[0] = lambda method, path, payload: (
-            (429, {"error": "node is busy checking signatures; try again"}) if method == "POST" else None)
+            (429, {"error": "node is busy checking signatures; try again"})
+            if method == "POST"
+            else None
+        )
         self.on_nap = lambda: self.blocks_come(self.nodes[1].pool.payments())
         out, stop = self.claim(stranger=True)
         self.assertIsNone(stop, out)
@@ -122,6 +128,7 @@ class Claims(Lab):
                 if answer is None:
                     raise OSError("no answer")
                 return answer
+
         self.mood[0], self.on_nap = own, self.blocks_come
         out, stop = self.claim()
         self.assertNotIn("still yours alone", out + stop)
@@ -136,9 +143,11 @@ class Claims(Lab):
         self.on_nap = self.blocks_come
         self.assertIsNone(self.claim()[1])
         self.on_nap = self.last = None
-        for amount in (5000, 6000):                 # each goes through the record
+        for amount in (5000, 6000):  # each goes through the record
             self.block([], self.addr("maker"), count=150)
-            out, stop = self.run_it("send", self.key("me"), cli.format_address(self.addr("maker")), amount)
+            out, stop = self.run_it(
+                "send", self.key("me"), cli.format_address(self.addr("maker")), amount
+            )
             self.assertIsNone(stop, out)
             self.block()
         with open(self.key("me") + ".sent") as f:
@@ -157,12 +166,24 @@ class Forks(Base):
         """1 of the node's half: the first block, which holds nothing, was
         charged with all the next one holds. Past the budget every pin went
         but the newest, and a fork was replayed from the first block."""
-        with mock.patch.object(chain_module, "STATE_CHECKPOINT", 10), \
-                mock.patch.object(chain_module, "PINNED_BUDGET", 60):
+        with (
+            mock.patch.object(chain_module, "STATE_CHECKPOINT", 10),
+            mock.patch.object(chain_module, "PINNED_BUDGET", 60),
+        ):
             n = self.node(1)
-            for i in range(12):                     # 96 accounts: more than the budget
-                self.block(n, [signed(PARAMS, 1, i, 9000, [(addr(1000 + 8 * i + j), 100_000)
-                                                            for j in range(8)])])
+            for i in range(12):  # 96 accounts: more than the budget
+                self.block(
+                    n,
+                    [
+                        signed(
+                            PARAMS,
+                            1,
+                            i,
+                            9000,
+                            [(addr(1000 + 8 * i + j), 100_000) for j in range(8)],
+                        )
+                    ],
+                )
             self.assertGreater(len(n.chain.state()), 60)
             for _ in range(60):
                 self.block(n)
@@ -212,6 +233,7 @@ class Forks(Base):
 
 class Still:
     """A clock that moves only when it is told to."""
+
     def __init__(self, t):
         self.t = t
 
@@ -224,7 +246,7 @@ class FastMiners(Base):
         """Seen live: two miners whose blocks came quickly were dated up to
         the limit. The other's tip was always a second too early, its whole
         chain was refused for it, and they never joined."""
-        ours, theirs = self.node(4), self.node(1)       # (each its own chain, from the second block)
+        ours, theirs = self.node(4), self.node(1)  # (each its own chain, from the second block)
         for _ in range(12):
             self.block(theirs)
         tip = theirs.chain.headers[theirs.chain.tip]
@@ -245,17 +267,22 @@ class FastMiners(Base):
         headers = [n.chain.headers[h] for h in n.chain.main]
         behind = headers[-1].timestamp - n.chain.params.max_future_seconds - 1
         client = light.LightClient(n.chain.params, lambda: behind)
-        self.assertTrue(client.sync(lambda height: [h.encode() for h in headers[height:height + 500]]))
+        self.assertTrue(
+            client.sync(lambda height: [h.encode() for h in headers[height : height + 500]])
+        )
         self.assertEqual(client.height, n.chain.height - 1)
 
     def test_a_miner_ahead_of_the_clock_waits(self):
         n = self.node(2)
-        n.chain._clock = Still(n.chain.headers[n.chain.tip].timestamp - n.chain.params.max_future_seconds)
+        n.chain._clock = Still(
+            n.chain.headers[n.chain.tip].timestamp - n.chain.params.max_future_seconds
+        )
         naps, height = [], n.chain.height
 
         def nap(seconds):
             naps.append(seconds)
             n._running = len(naps) < 5
+
         n._running = True
         with mock.patch.object(node_module.time, "sleep", nap):
             n._mine_loop(MINER)
@@ -274,14 +301,20 @@ class Strays(Base):
             rounds.append(time.monotonic())
             if len(rounds) == 2:
                 enough.set()
+
         block = {"block": other.chain.blocks[other.chain.tip].encode().hex()}
-        with mock.patch.object(n, "_sync_round", round_), mock.patch.object(node_module, "SYNC_INTERVAL", 20):
+        with (
+            mock.patch.object(n, "_sync_round", round_),
+            mock.patch.object(node_module, "SYNC_INTERVAL", 20),
+        ):
             n._running = True
             thread = threading.Thread(target=n._sync_loop, args=("http://n0",), daemon=True)
             thread.start()
             self.assertEqual(n.handle_post("/block", block)[0], 409)
             self.assertTrue(enough.wait(10), "waited for its next round")
-            self.assertGreater(rounds[1] - rounds[0], 1.9, "or a flood of them would keep it asking")
+            self.assertGreater(
+                rounds[1] - rounds[0], 1.9, "or a flood of them would keep it asking"
+            )
             n._running = False
             n.handle_post("/block", block)
             thread.join(10)
@@ -290,8 +323,11 @@ class Strays(Base):
     def test_one_that_took_no_work_does_not(self):
         n, other = self.node(1), self.node(3)
         tip = other.chain.blocks[other.chain.tip]
-        bad = next(b for b in (replace(tip, header=replace(tip.header, nonce=i)) for i in range(1000))
-                   if int.from_bytes(b.hash, "big") > b.header.target)
+        bad = next(
+            b
+            for b in (replace(tip, header=replace(tip.header, nonce=i)) for i in range(1000))
+            if int.from_bytes(b.hash, "big") > b.header.target
+        )
         n._note_stray(bad.header)
         n._note_stray(replace(tip.header, target=2**255))
         self.assertEqual(n._strays, 0)
@@ -309,13 +345,17 @@ class Peers(Base):
         ours, theirs, url = self.pair()
         self.addCleanup(theirs.stop)
         real = theirs.handle_get
-        theirs.handle_get = lambda path: (200, {"headers": "junk"}) if path.startswith("/headers") else real(path)
+        theirs.handle_get = lambda path: (
+            (200, {"headers": "junk"}) if path.startswith("/headers") else real(path)
+        )
         with mock.patch.object(node_module, "SYNC_RETRIES", ()):
             self.assertFalse(ours._sync_round(url))
         self.assertIn(url, ours._rests)
         # A node that is only busy is not: it is asked again at once.
         ours._rests.clear()
-        theirs.handle_get = lambda path: (503, {"error": "busy"}) if path.startswith("/headers") else real(path)
+        theirs.handle_get = lambda path: (
+            (503, {"error": "busy"}) if path.startswith("/headers") else real(path)
+        )
         with mock.patch.object(node_module, "SYNC_RETRIES", ()):
             ours._sync_round(url)
         self.assertNotIn(url, ours._rests)
@@ -329,9 +369,15 @@ class Peers(Base):
         self.addCleanup(theirs.stop)
         real = theirs.handle_get
         for path_of, status in (("/status", 200), ("/headers", 503)):
-            theirs.handle_get = lambda path: (status, dict(real(path)[1], pad="x" * 200_000)) \
-                if path.startswith(path_of) else real(path)
-            with mock.patch.object(node_module, "SYNC_RETRIES", ()), self.assertRaises((OSError, ValueError)):
+            theirs.handle_get = lambda path: (
+                (status, dict(real(path)[1], pad="x" * 200_000))
+                if path.startswith(path_of)
+                else real(path)
+            )
+            with (
+                mock.patch.object(node_module, "SYNC_RETRIES", ()),
+                self.assertRaises((OSError, ValueError)),
+            ):
                 ours._sync_from(url)
 
     def test_blocks_nobody_has_do_not_keep_others_from_being_mended(self):
@@ -346,14 +392,18 @@ class Peers(Base):
         for _ in range(4):
             ours._mend(url)
         self.assertEqual(len(ours._damaged), 130)
-        self.assertEqual(len(asked), 130 + theirs.chain.height, "asked again for what it does not have")
+        self.assertEqual(
+            len(asked), 130 + theirs.chain.height, "asked again for what it does not have"
+        )
         ours._store = None
 
     def test_a_full_disk_is_reported_when_a_block_is_pushed(self):
         """6: the connection was closed and nobody was told."""
         n = self.node(1)
         block = mine(n.chain.build_block(addr(9)), 0, 10**7)
-        with mock.patch.object(n, "submit_block", side_effect=OSError(28, "No space left on device")):
+        with mock.patch.object(
+            n, "submit_block", side_effect=OSError(28, "No space left on device")
+        ):
             self.assertEqual(n.handle_post("/block", {"block": block.encode().hex()})[0], 503)
         self.assertIn("No space left", n.last_disk_error)
 

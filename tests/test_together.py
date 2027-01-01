@@ -39,14 +39,22 @@ def grow(chain, count, miner, begin, end, txs=()):
 
 def copy(chain, params=WALLET, upto=None) -> Chain:
     other = Chain(params)
-    for h in chain.main[1:None if upto is None else upto + 1]:
+    for h in chain.main[1 : None if upto is None else upto + 1]:
         other.add_block(chain.blocks[h])
     return other
 
 
 def votes(chain, source, target, names="abc") -> list:
-    return [says(x, (source, chain.main[source]), (target, chain.main[target]), chain.params.chain_id, rules=chain.params.edition_at(target))
-            for x in names]
+    return [
+        says(
+            x,
+            (source, chain.main[source]),
+            (target, chain.main[target]),
+            chain.params.chain_id,
+            rules=chain.params.edition_at(target),
+        )
+        for x in names
+    ]
 
 
 class Case(unittest.TestCase):
@@ -57,7 +65,11 @@ class Case(unittest.TestCase):
         self.addCleanup(catch_up.stop)
 
     def node(self, chain, params=WALLET, notaries=True, start=True, **more) -> Node:
-        n = Node(params, notaries=Notaries(params.chain_id, addresses("abcd")) if notaries else None, **more)
+        n = Node(
+            params,
+            notaries=Notaries(params.chain_id, addresses("abcd")) if notaries else None,
+            **more,
+        )
         for h in chain.main[1:] if chain else ():
             n.chain.add_block(chain.blocks[h])
         self.addCleanup(n.stop)
@@ -72,7 +84,15 @@ class Case(unittest.TestCase):
     def mine_on(self, n, count=1, txs=None):
         n.chain._clock = time.time
         for _ in range(count):
-            self.assertTrue(n.submit_block(mine(n.chain.build_block(THIEF, n.pool.payments() if txs is None else txs), 0, 10**7)))
+            self.assertTrue(
+                n.submit_block(
+                    mine(
+                        n.chain.build_block(THIEF, n.pool.payments() if txs is None else txs),
+                        0,
+                        10**7,
+                    )
+                )
+            )
 
 
 class RulesTests(Case):
@@ -93,8 +113,12 @@ class RulesTests(Case):
         rules = lambda height: 5 if height >= AT else 4
         block = lambda h, who=HONEST: (h, who)
         for order in (1, -1):
-            old, new = (Notaries(WALLET.chain_id, addresses("abcd"), None, r) for r in (lambda height: 4, rules))
-            said = [says(x, block(5), block(10), WALLET.chain_id, rules=4) for x in "abc"]             # before the change: the same for both
+            old, new = (
+                Notaries(WALLET.chain_id, addresses("abcd"), None, r)
+                for r in (lambda height: 4, rules)
+            )
+            # before the change: the same for both
+            said = [says(x, block(5), block(10), WALLET.chain_id, rules=4) for x in "abc"]
             said += [says(x, block(10), block(20, THIEF), WALLET.chain_id, rules=4) for x in "abc"]
             said += [says(x, block(10), block(20), WALLET.chain_id, rules=5) for x in "abc"]
             for n in (old, new):
@@ -132,7 +156,9 @@ class RulesTests(Case):
                 seen = [(a, b) for edition, a, b in cast if edition == by(b)]
                 for i, (a, b) in enumerate(seen):
                     for c, d in seen[:i]:
-                        self.assertFalse(b == d or a < c and d < b or c < a and b < d, (change, moved, cast))
+                        self.assertFalse(
+                            b == d or a < c and d < b or c < a and b < d, (change, moved, cast)
+                        )
         # It goes on at once where the change took it back.
         book = Book(None, kept.append, rules[0])
         change = 12
@@ -144,18 +170,34 @@ class RulesTests(Case):
         self.assertTrue(book.may_vote((10, HONEST), (15, HONEST)))
         with self.assertRaises(TooLate):
             Book({"votes": [[4, [20, "00" * 32], [25, "00" * 32]]] * VOTES_KEPT}, None, rules[1])
-        self.assertGreater(VOTES_KEPT * EVERY * WALLET.block_seconds, 7 * 86400)     # so late may they come
+        # so late may they come
+        self.assertGreater(VOTES_KEPT * EVERY * WALLET.block_seconds, 7 * 86400)
 
     def sign(self, name, n, *more):
-        return self.command("notary", key(name).file, "--depth", 3, "--time", 1, "--trust-node", n.url, "--alone", *more)
+        return self.command(
+            "notary",
+            key(name).file,
+            "--depth",
+            3,
+            "--time",
+            1,
+            "--trust-node",
+            n.url,
+            "--alone",
+            *more,
+        )
 
     def test_a_change_of_rules_that_the_notaries_slept_through(self):
         old, new = self.old, self.new
         for name in "abc":
-            self.addCleanup(lambda name=name: [os.unlink(key(name).file + end) for end in (".notary", ".notary.mark")])
+            self.addCleanup(
+                lambda name=name: [
+                    os.unlink(key(name).file + end) for end in (".notary", ".notary.mark")
+                ]
+            )
         grow(old, 20, HONEST, self.now - 390, self.now - 100)
         n = self.node(old)
-        for name in "abc":                                                  # nobody has told them yet
+        for name in "abc":  # nobody has told them yet
             self.assertIn("signed block 25", self.sign(name, n, "--first-time"))
         self.mine_on(n, 5)
         for name in "abc":
@@ -164,15 +206,18 @@ class RulesTests(Case):
         said = n.notaries.all()
         grow(new, 60, THIEF, self.now - 390, self.now)
         good = self.node(new, self.new_params, notaries=False)
-        with mock.patch.object(n, "newer", lambda by=0: AT):                # and now they are
+        with mock.patch.object(n, "newer", lambda by=0: AT):  # and now they are
             self.mine_on(n, 5)
             out = self.sign("a", n)
             self.assertIn("SILENT: from block 12 on others follow later rules", out)
             self.assertNotRegex(out, r":\d\d signed block")
 
-        # Whoever has the newer release goes by no such vote: a node that is behind, a newcomer, and the notaries themselves.
+        # Whoever has the newer release goes by no such vote: a node that is behind, a newcomer, and
+        # the notaries themselves.
         for upto in (25, 0):
-            late = self.node(copy(new, self.new_params, upto), self.new_params, start=False, peers=[good.url])
+            late = self.node(
+                copy(new, self.new_params, upto), self.new_params, start=False, peers=[good.url]
+            )
             late.hear(said)
             late._sync_round(good.url)
             self.assertEqual((late.chain.height, late.chain.settled), (new.height, 0))
@@ -194,14 +239,26 @@ class RulesTests(Case):
         which each had gone on, and each waited for the others for good."""
         old, new = self.old, self.new
         for name in "abcd":
-            self.addCleanup(lambda name=name: [os.path.exists(key(name).file + end) and os.unlink(key(name).file + end)
-                                               for end in (".notary", ".notary.mark")])
-        for links, names in (((0, 5), (5, 10), (10, 15), (15, 20), (20, 25)), "ab"), (((0, 5), (5, 10), (5, 15), (15, 20)), "c"), (((0, 5),), "d"):
-            for name in names:                                              # (c heard of block 10 late, d fell asleep)
-                named = lambda height: [height, old.main[height].hex() if height <= 10 else THIEF.hex()]
+            self.addCleanup(
+                lambda name=name: [
+                    os.path.exists(key(name).file + end) and os.unlink(key(name).file + end)
+                    for end in (".notary", ".notary.mark")
+                ]
+            )
+        for links, names in (
+            (((0, 5), (5, 10), (10, 15), (15, 20), (20, 25)), "ab"),
+            (((0, 5), (5, 10), (5, 15), (15, 20)), "c"),
+            (((0, 5),), "d"),
+        ):
+            for name in names:  # (c heard of block 10 late, d fell asleep)
+                named = lambda height: [
+                    height,
+                    old.main[height].hex() if height <= 10 else THIEF.hex(),
+                ]
                 record = {"votes": [[4, named(a), named(b)] for a, b in links]}
+                circle = circle_of(addresses("abcd"), 3).hex()
                 with open(key(name).file + ".notary", "w") as f:
-                    json.dump({f"{WALLET.chain_id.hex()}.{circle_of(addresses('abcd'), 3).hex()}": record}, f)
+                    json.dump({f"{WALLET.chain_id.hex()}.{circle}": record}, f)
         grow(new, 60, HONEST, self.now - 390, self.now)
         up = self.node(new, self.new_params)
         with mock.patch.dict(chain_module.CHANGES, {"wallet-test": ((AT, 5),)}):
@@ -222,11 +279,30 @@ class RulesTests(Case):
         new, path = copy(old, params), lambda name: key(name).file + ".notary"
         grow(new, 40, HONEST, self.now - 390, self.now)
         for name in "abc":
-            self.addCleanup(lambda name=name: [os.unlink(path(name) + end) for end in ("", ".mark") if os.path.exists(path(name) + end)])
+            self.addCleanup(
+                lambda name=name: [
+                    os.unlink(path(name) + end)
+                    for end in ("", ".mark")
+                    if os.path.exists(path(name) + end)
+                ]
+            )
             with open(path(name), "w") as f:
-                json.dump({f"{WALLET.chain_id.hex()}.{circle_of(addresses('abcd'), 3).hex()}": {"votes": [
-                    [4, *([h, old.main[h].hex()] for h in link)]
-                    for link in ((0, 5), (5, 10), (10, 15), (10, 20) if name == "a" else (15, 20))]}}, f)
+                json.dump(
+                    {
+                        f"{WALLET.chain_id.hex()}.{circle_of(addresses('abcd'), 3).hex()}": {
+                            "votes": [
+                                [4, *([h, old.main[h].hex()] for h in link)]
+                                for link in (
+                                    (0, 5),
+                                    (5, 10),
+                                    (10, 15),
+                                    (10, 20) if name == "a" else (15, 20),
+                                )
+                            ]
+                        }
+                    },
+                    f,
+                )
         up = self.node(new, params)
         with mock.patch.dict(chain_module.CHANGES, {"wallet-test": ((22, 5),)}):
             for _ in range(4):
@@ -238,25 +314,35 @@ class RulesTests(Case):
 
     def test_old_votes_find_room_among_many_later_ones(self):
         n = Notaries(WALLET.chain_id, addresses("abcd"), None, lambda height: 4)
-        block, late = lambda h: (h, bytes([h]) * 32), Notaries(WALLET.chain_id, addresses("abcd"), None, lambda height: 4)
+        block, late = lambda h: (h, bytes([h]) * 32), Notaries(
+            WALLET.chain_id, addresses("abcd"), None, lambda height: 4
+        )
         cast = lambda x, a, b: says(x, block(a), block(b), WALLET.chain_id, rules=4)
         n.take([cast(x, 0, 60 + 5 * i) for i in range(10) for x in "bc"])
-        self.assertEqual(n.take([cast("b", 0, 5)])[0], [])              # (nothing stands on that: it would be room for anything)
+        # (nothing stands on that: it would be room for anything)
+        self.assertEqual(n.take([cast("b", 0, 5)])[0], [])
         n.take([cast("a", 5, 10)])
         for x in "bc":
             self.assertEqual(len(n.take([cast(x, 0, 5)])[0]), 1)
-            self.assertEqual(n.take([cast(x, 0, 5)])[0], [])            # no news twice
+            self.assertEqual(n.take([cast(x, 0, 5)])[0], [])  # no news twice
         late.take(n.all())
-        self.assertEqual(late.digest(), n.digest())                     # what is kept so starts no talk between nodes
+        self.assertEqual(late.digest(), n.digest())  # what is kept so starts no talk between nodes
         n.take([cast("a", 0, 5)])
         self.assertEqual(n.agreed, block(5))
         n.take([cast(x, *link) for link in ((5, 115), (115, 120)) for x in "abc"])
-        self.assertEqual((n.signed, [len(m) for m in n.carrying.values()], len(n.foul)), (block(115), [0] * 4, 0))
+        self.assertEqual(
+            (n.signed, [len(m) for m in n.carrying.values()], len(n.foul)), (block(115), [0] * 4, 0)
+        )
         # A false one fills no more than its own few places.
         many = Notaries(WALLET.chain_id, addresses("abcd"), None, lambda height: 4)
-        many.take([cast(x, 5 * (i + 8 * (x == "b")), 200 + 5 * i) for x in "ab" for i in range(1, 9)] + [cast("d", 0, 200 + 5 * i) for i in range(8)])
+        many.take(
+            [cast(x, 5 * (i + 8 * (x == "b")), 200 + 5 * i) for x in "ab" for i in range(1, 9)]
+            + [cast("d", 0, 200 + 5 * i) for i in range(8)]
+        )
         many.take([cast("d", 0, 5 * i) for i in range(1, 17)])
-        self.assertEqual(sorted(b[0] for _, b in many.carrying[addresses("d")[0]]), [5 * i for i in range(9, 17)])
+        self.assertEqual(
+            sorted(b[0] for _, b in many.carrying[addresses("d")[0]]), [5 * i for i in range(9, 17)]
+        )
 
     def test_whoever_holds_the_votes_needs_no_node_to_say_so(self):
         alice, old = key("alice"), Chain(WALLET)
@@ -276,7 +362,9 @@ class RulesTests(Case):
 
     def test_two_later_votes_for_one_height(self):
         """By one false notary, one shown here and one there."""
-        one, other = (Notaries(WALLET.chain_id, addresses("abcd"), None, lambda height: 4) for _ in "ab")
+        one, other = (
+            Notaries(WALLET.chain_id, addresses("abcd"), None, lambda height: 4) for _ in "ab"
+        )
         for n, who in ((one, HONEST), (other, THIEF)):
             n.take([says("a", (10, HONEST), (20, who), WALLET.chain_id, rules=5)])
         self.assertNotEqual(one.digest(), other.digest())
@@ -288,25 +376,52 @@ class RulesTests(Case):
         chain = copy(self.old)
         grow(chain, 20, HONEST, self.now - 390, self.now)
         n, real, asked, path = self.node(chain), wallet.notaries_of, [], key("a").file + ".notary"
-        self.addCleanup(lambda: [os.unlink(path + end) for end in ("", ".mark") if os.path.exists(path + end)])
+        self.addCleanup(
+            lambda: [os.unlink(path + end) for end in ("", ".mark") if os.path.exists(path + end)]
+        )
 
         def sometimes(params):
-            asked.extend([1] if os.path.exists(path) else ())       # (it signs already)
+            asked.extend([1] if os.path.exists(path) else ())  # (it signs already)
             if len(asked) == 1:
                 raise cli.Stop("error: notaries.json cannot be read")
             return real(params)
+
         with patched(wallet, "notaries_of", sometimes):
-            out = self.command("notary", key("a").file, "--depth", 3, "--time", 8, "--trust-node", n.url, "--alone", "--first-time")
+            out = self.command(
+                "notary",
+                key("a").file,
+                "--depth",
+                3,
+                "--time",
+                8,
+                "--trust-node",
+                n.url,
+                "--alone",
+                "--first-time",
+            )
         self.assertGreater(len(asked), 1)
         self.assertIn("signed block", out)
         self.assertNotIn("cannot be read", out)
 
     def test_what_was_final_by_other_rules_becomes_no_anchor(self):
         with tempfile.TemporaryDirectory() as folder:
-            for edition, params, kept in ((4, WALLET, (20, HONEST)), (4, self.new_params, None), (5, self.new_params, (20, HONEST))):
+            for edition, params, kept in (
+                (4, WALLET, (20, HONEST)),
+                (4, self.new_params, None),
+                (5, self.new_params, (20, HONEST)),
+            ):
                 with open(os.path.join(folder, "notary.dat"), "w") as f:
-                    json.dump({"statements": [says("a", (20, HONEST), (25, HONEST), WALLET.chain_id).encode().hex()],
-                               "final": [20, HONEST.hex(), edition]}, f)
+                    json.dump(
+                        {
+                            "statements": [
+                                says("a", (20, HONEST), (25, HONEST), WALLET.chain_id)
+                                .encode()
+                                .hex()
+                            ],
+                            "final": [20, HONEST.hex(), edition],
+                        },
+                        f,
+                    )
                 self.assertEqual(wallet.final_in(params, folder), kept)
 
     def test_an_old_release_hears_that_its_notaries_went_on(self):
@@ -324,7 +439,12 @@ class RulesTests(Case):
         n._mine_loop(HONEST)
         self.assertEqual(n.chain.height, height)
         n.url = f"http://127.0.0.1:{n.start()}"
-        self.assertIn("others follow later rules", self.command("send", key("a").file, cli.format_address(HONEST), 1000, "--trust-node", n.url))
+        self.assertIn(
+            "others follow later rules",
+            self.command(
+                "send", key("a").file, cli.format_address(HONEST), 1000, "--trust-node", n.url
+            ),
+        )
 
 
 class DeadTests(Case):
@@ -344,9 +464,11 @@ class DeadTests(Case):
         n = self.node(base)
         n.hear(votes(base, 0, 10) + votes(base, 10, 15))
         own = "--trust-node", n.url, "--allow-stale"
-        pay = lambda to, amount: self.command("send", alice.file, cli.format_address(to.addr), amount, *own)
+        pay = lambda to, amount: self.command(
+            "send", alice.file, cli.format_address(to.addr), amount, *own
+        )
         self.assertIn("sent as payment number 0", pay(bob, 100000))
-        first, = n.pool.payments()
+        (first,) = n.pool.payments()
         theirs, rival = copy(base), copy(base)
         grow(theirs, 1, HONEST, now - 1490, now - 1480, [first])
         grow(theirs, 99, HONEST, now - 1470, now)
@@ -354,16 +476,18 @@ class DeadTests(Case):
         for h in rival.main[21:]:
             n.submit_block(rival.blocks[h], earned=True)
         self.assertEqual((n.chain.height, n.chain.settled), (155, 10))
-        out = self.command("send", alice.file, cli.format_address(carol.addr), 70000, "--wait", 3, *own)
+        out = self.command(
+            "send", alice.file, cli.format_address(carol.addr), 70000, "--wait", 3, *own
+        )
         self.assertIn("sent as payment number 0", out)
         self.assertNotIn("forgotten", out)
         self.mine_on(n)
-        self.assertIn("your notaries have", pay(bob, 100000))               # a twin, and it says why
+        self.assertIn("your notaries have", pay(bob, 100000))  # a twin, and it says why
         self.assertIn("STOPPED: this exact payment is already on record", pay(bob, 100000))
         self.mine_on(n, 12)
         self.assertIn("STOPPED: this exact payment is already on record", pay(bob, 100000))
 
-        for h in theirs.main[21:]:                                          # the line is mended
+        for h in theirs.main[21:]:  # the line is mended
             n.submit_block(theirs.blocks[h], earned=True)
         n.hear(votes(theirs, 15, 60) + votes(theirs, 60, 65))
         self.assertEqual(n.chain.settled, 60)
@@ -386,7 +510,9 @@ class DeadTests(Case):
             n.submit_block(base.blocks[h], earned=True)
         out = self.command("pending", alice.file, *own)
         self.assertNotIn("never can be mined", out)
-        self.assertIn("EXPIRED, and dead for good once your notaries have signed so far: number 0", out)
+        self.assertIn(
+            "EXPIRED, and dead for good once your notaries have signed so far: number 0", out
+        )
         n.hear(votes(base, 0, 50) + votes(base, 50, 55))
         self.assertIn("now never can be mined", self.command("pending", alice.file, *own))
 
@@ -403,7 +529,9 @@ class DeadTests(Case):
         n = self.node(base)
         n.hear(votes(base, 0, 5) + votes(base, 5, 10))
         own = "--trust-node", n.url, "--allow-stale"
-        self.command("send", alice.file, cli.format_address(HONEST), 100000, "--expires-in", 30, *own)
+        self.command(
+            "send", alice.file, cli.format_address(HONEST), 100000, "--expires-in", 30, *own
+        )
         theirs, rival = copy(base), copy(base)
         grow(theirs, 15, HONEST, now - 1490, now)
         grow(rival, 40, THIEF, now - 1490, now)
@@ -423,7 +551,13 @@ class DeadTests(Case):
         base = Chain(WALLET)
         grow(base, 3, mal.addr, now - 260, now - 240)
         grow(base, 3, alice.addr, now - 230, now - 200)
-        lock = mal.act((LOCK, ZERO_HASH, 1_000_000, alice.addr, hashlib.sha256(secret).digest(), 60), 0, 1, params=WALLET, expires=50)
+        lock = mal.act(
+            (LOCK, ZERO_HASH, 1_000_000, alice.addr, hashlib.sha256(secret).digest(), 60),
+            0,
+            1,
+            params=WALLET,
+            expires=50,
+        )
         grow(base, 1, HONEST, now - 190, now - 180, [lock])
         grow(base, 13, HONEST, now - 170, now - 30)
         name = H(b"escrow", lock.txid)
@@ -431,11 +565,28 @@ class DeadTests(Case):
         n.hear(votes(base, 0, 10) + votes(base, 10, 15))
         theirs, rival = copy(base), copy(base)
         grow(theirs, 20, HONEST, now - 25, now + 30)
-        grow(rival, 41, THIEF, now - 25, now + 25)                          # it is past the deadline there
-        grow(rival, 1, THIEF, now + 26, now + 27, [mal.act((REFUND, name), 1, 1, params=WALLET, expires=0)])
+        grow(rival, 41, THIEF, now - 25, now + 25)  # it is past the deadline there
+        grow(
+            rival,
+            1,
+            THIEF,
+            now + 26,
+            now + 27,
+            [mal.act((REFUND, name), 1, 1, params=WALLET, expires=0)],
+        )
         grow(rival, 14, THIEF, now + 28, now + 40)
         done = []
-        ask = lambda wait: self.command("claim", alice.file, name.hex(), secret.hex(), "--trust-node", n.url, "--allow-stale", "--wait", wait)
+        ask = lambda wait: self.command(
+            "claim",
+            alice.file,
+            name.hex(),
+            secret.hex(),
+            "--trust-node",
+            n.url,
+            "--allow-stale",
+            "--wait",
+            wait,
+        )
         t = threading.Thread(target=lambda: done.append(ask(100)))
         if started_again:
             self.assertIn("SECRET IS OUT", ask(4))
@@ -447,6 +598,7 @@ class DeadTests(Case):
             while not what() and time.time() < end:
                 time.sleep(0.1)
             self.assertTrue(what(), done)
+
         until(n.pool.payments)
         for h in rival.main[21:]:
             n.submit_block(rival.blocks[h], earned=True)
@@ -454,12 +606,12 @@ class DeadTests(Case):
         if started_again:
             t.start()
         time.sleep(8)
-        self.assertTrue(t.is_alive(), done)                                 # it goes on
+        self.assertTrue(t.is_alive(), done)  # it goes on
         for h in theirs.main[21:]:
             n.submit_block(theirs.blocks[h], earned=True)
         n.hear(votes(theirs, 15, 30) + votes(theirs, 30, 35))
         self.assertIsNotNone(n.chain.escrow(name))
-        until(n.pool.payments)                                              # and gives it out again by itself
+        until(n.pool.payments)  # and gives it out again by itself
         had = n.chain.account(alice.addr)[0]
         self.mine_on(n)
         self.assertGreater(n.chain.account(alice.addr)[0], had)
@@ -475,19 +627,41 @@ class VaultTests(Case):
 
     def setUp(self):
         super().setUp()
-        self.now, self.own, self.rescuer, self.thief = int(time.time()), key("alice"), key("resc"), key("mal")
+        self.now, self.own, self.rescuer, self.thief = (
+            int(time.time()),
+            key("alice"),
+            key("resc"),
+            key("mal"),
+        )
 
     def world(self, delay, before, asked_at, after):
         now, c = self.now, Chain(WALLET)
-        start = now - 6 * (after + 2)                                       # (what was final is not old yet)
+        start = now - 6 * (after + 2)  # (what was final is not old yet)
         grow(c, 3, self.own.addr, now - 600, now - 560)
-        fill = self.own.act((VAULT, ZERO_HASH, 100_000_000, self.rescuer.addr, delay), 0, 1, params=WALLET, expires=200)
+        fill = self.own.act(
+            (VAULT, ZERO_HASH, 100_000_000, self.rescuer.addr, delay),
+            0,
+            1,
+            params=WALLET,
+            expires=200,
+        )
         self.vault = H(b"vault", fill.txid)
         grow(c, before - 4, HONEST, now - 550, now - 500)
         grow(c, 1, HONEST, now - 490, now - 480, [fill])
         if asked_at:
             grow(c, asked_at - c.height - 1, HONEST, now - 470, start - 3)
-            grow(c, 1, HONEST, start - 2, start - 1, [self.own.act((ASK, self.vault, 100_000_000, self.thief.addr), 1, 1, params=WALLET)])
+            grow(
+                c,
+                1,
+                HONEST,
+                start - 2,
+                start - 1,
+                [
+                    self.own.act(
+                        (ASK, self.vault, 100_000_000, self.thief.addr), 1, 1, params=WALLET
+                    )
+                ],
+            )
         grow(c, after, HONEST, start, now - 1)
         return c
 
@@ -514,8 +688,12 @@ class VaultTests(Case):
             c = self.world(delay, 5, None, 26)
             other = self.stopped(c, (0, 20), (20, 25))
             with mock.patch.object(cli.vaults, "BLIND_SECONDS", 1):
-                out = self.command("vault-watch", self.vault.hex(), "--node", other.url, "--time", 5)
-            self.assertTrue(out.endswith(code) and ("CANNOT SEE" in out) == bool(code), (delay, out))
+                out = self.command(
+                    "vault-watch", self.vault.hex(), "--node", other.url, "--time", 5
+                )
+            self.assertTrue(
+                out.endswith(code) and ("CANNOT SEE" in out) == bool(code), (delay, out)
+            )
             self.assertEqual("whoever shows the rest may keep back" in out, bool(code))
 
     def made_up(self, other, **changed):
@@ -545,7 +723,11 @@ class VaultTests(Case):
             self.assertTrue(out.endswith("3"), out)
 
     def test_what_one_false_block_makes_up_is_told_as_not_final(self):
-        for changed, words in (({"asked": 1000, "to": THIEF, "ready": 99}, "asked for"), ({}, "HAS LEFT IT"), ({"amount": 1}, "HAS LEFT IT")):
+        for changed, words in (
+            ({"asked": 1000, "to": THIEF, "ready": 99}, "asked for"),
+            ({}, "HAS LEFT IT"),
+            ({"amount": 1}, "HAS LEFT IT"),
+        ):
             fresh_wallet()
             other = self.stopped(self.world(8640, 5, None, 26), (0, 20), (20, 25))
             self.made_up(other, **changed)
@@ -558,7 +740,13 @@ class VaultTests(Case):
         now, c = self.now, Chain(WALLET)
         grow(c, 3, self.own.addr, now - 280, now - 270)
         grow(c, 22, HONEST, now - 260, now - 60)
-        fill = self.own.act((VAULT, ZERO_HASH, 100_000_000, self.rescuer.addr, 8640), 0, 1, params=WALLET, expires=200)
+        fill = self.own.act(
+            (VAULT, ZERO_HASH, 100_000_000, self.rescuer.addr, 8640),
+            0,
+            1,
+            params=WALLET,
+            expires=200,
+        )
         self.vault = H(b"vault", fill.txid)
         grow(c, 1, HONEST, now - 55, now - 50, [fill])
         grow(c, 5, HONEST, now - 45, now - 1)
@@ -572,7 +760,9 @@ class VaultTests(Case):
         guard = cli.vaults.Guard([b"v" * 32])
         full = cli.vaults.Vault(ZERO_HASH, 100, HONEST, HONEST, 8640, 0, HONEST, 0)
         client = mock.Mock(vouched="your own node", age=1, height=34, whole=None)
-        with mock.patch.object(cli.vaults, "look", lambda nodes, client, name: full if client.height > 30 else None):
+        with mock.patch.object(
+            cli.vaults, "look", lambda nodes, client, name: full if client.height > 30 else None
+        ):
             self.assertEqual((guard.alarms(None, client), guard.blind(client)), ([], None))
             client.height = 20
             self.assertEqual(guard.alarms(None, client), [])
@@ -587,7 +777,9 @@ class VaultTests(Case):
         client = mock.Mock(vouched=wallet.BY_NOTARIES, age=1, height=20, whole=whole)
         for delay, blind in ((8640, None), (12, "may keep back")):
             v = cli.vaults.Vault(ZERO_HASH, 100, HONEST, HONEST, delay, 0, HONEST, 0)
-            with mock.patch.object(cli.vaults, "look", lambda nodes, client, name: v if client is whole else None):
+            with mock.patch.object(
+                cli.vaults, "look", lambda nodes, client, name: v if client is whole else None
+            ):
                 for client.height in (20, 25, 29):
                     whole.height = client.height + 10
                     self.assertEqual(guard.alarms(None, client), [])
@@ -598,7 +790,9 @@ class VaultTests(Case):
             self.assertIn("NOT THERE", guard.alarms(None, client)[0][1])
         # One false block that shows it gives no more time than until that height is final.
         guard, client.height, whole.height = cli.vaults.Guard([name]), 20, 30
-        with mock.patch.object(cli.vaults, "look", lambda nodes, client, name: v if client is whole else None):
+        with mock.patch.object(
+            cli.vaults, "look", lambda nodes, client, name: v if client is whole else None
+        ):
             self.assertEqual(guard.alarms(None, client), [])
             client.height, whole.height = 30, 40
             self.assertIn("NOT THERE", guard.alarms(None, client)[0][1])
@@ -610,7 +804,9 @@ class VaultTests(Case):
             client = mock.Mock(vouched=wallet.BY_NOTARIES, age=1, height=20, whole=whole)
             v = cli.vaults.Vault(ZERO_HASH, 100, THIEF, THIEF, 12, 0, bytes(32), 0)
             shown = v
-            with mock.patch.object(cli.vaults, "look", lambda nodes, client, name: shown if client is whole else v):
+            with mock.patch.object(
+                cli.vaults, "look", lambda nodes, client, name: shown if client is whole else v
+            ):
                 self.assertEqual(guard.alarms(None, client), [])
                 whole.height, shown = 31, v._replace(asked=40, to=HONEST, ready=43)
                 self.assertEqual(bool(guard.alarms(None, client)), not expected)
@@ -622,7 +818,9 @@ class VaultTests(Case):
         other = self.stopped(c, (0, 25), (25, 30), (30, 35))
         out = self.command("vault", self.vault.hex(), "--node", other.url)
         self.assertRegex(out, r"about \d+ seconds from now|paid NOW")
-        out = self.command("vault-rescue", self.rescuer.file, self.vault.hex(), "--node", other.url, "--wait", 0)
+        out = self.command(
+            "vault-rescue", self.rescuer.file, self.vault.hex(), "--node", other.url, "--wait", 0
+        )
         self.assertIn("HURRY", out)
         self.assertIn("offers a fee of 12500000", out)
 
@@ -636,9 +834,23 @@ class PeopleTests(Case):
         self.chain = Chain(WALLET)
         grow(self.chain, 3, self.alice.addr, now - 280, now - 260)
         grow(self.chain, 3, HONEST, now - 250, now - 220, ())
-        grow(self.chain, 1, HONEST, now - 219, now - 210, [self.alice.pay(self.bob.addr, 5000, 0, params=WALLET)])
+        grow(
+            self.chain,
+            1,
+            HONEST,
+            now - 219,
+            now - 210,
+            [self.alice.pay(self.bob.addr, 5000, 0, params=WALLET)],
+        )
         grow(self.chain, 12, HONEST, now - 200, now - 90)
-        grow(self.chain, 1, HONEST, now - 85, now - 80, [self.alice.pay(self.bob.addr, 700, 1, params=WALLET)])
+        grow(
+            self.chain,
+            1,
+            HONEST,
+            now - 85,
+            now - 80,
+            [self.alice.pay(self.bob.addr, 700, 1, params=WALLET)],
+        )
         grow(self.chain, 9, HONEST, now - 70, now)
 
     def test_whoever_is_paid_sees_whether_it_is_final(self):
@@ -651,8 +863,14 @@ class PeopleTests(Case):
         self.assertRegex(out, r"RECEIVED  700 coin .*<- NOT FINAL")
         out = self.command("verify-balance", bob, *own)
         self.assertIn("balance: 5700", out)
-        self.assertIn("NOT FINAL: your notaries have signed up to block 10, and there it was 5000", out)
-        n.hear(votes(self.chain, 15, 25) + votes(self.chain, 25, 30) if self.chain.height >= 30 else votes(self.chain, 15, 20) + votes(self.chain, 20, 25))
+        self.assertIn(
+            "NOT FINAL: your notaries have signed up to block 10, and there it was 5000", out
+        )
+        n.hear(
+            votes(self.chain, 15, 25) + votes(self.chain, 25, 30)
+            if self.chain.height >= 30
+            else votes(self.chain, 15, 20) + votes(self.chain, 20, 25)
+        )
         self.assertNotIn("NOT FINAL", self.command("history", bob, *own))
         out, _ = run("--notary", "none", "--anchor", "none", "history", bob, *own, trust=False)
         self.assertNotIn("final)", out)
@@ -661,24 +879,45 @@ class PeopleTests(Case):
         n = self.node(self.chain)
         a = [cli.format_address(key(x).addr) for x in "abcde"]
         of = lambda who: [x for one in who for x in ("--notary", one)]
-        say = lambda *argv: "".join(str(x or "") for x in run(*argv, "status", "--node", n.url, trust=False))
-        self.assertIn("twice. Is another one missing?", say(*of([a[0], a[0], a[1], a[2]]), "--notaries-needed", 3))
+        say = lambda *argv: "".join(
+            str(x or "") for x in run(*argv, "status", "--node", n.url, trust=False)
+        )
+        self.assertIn(
+            "twice. Is another one missing?",
+            say(*of([a[0], a[0], a[1], a[2]]), "--notaries-needed", 3),
+        )
         self.assertIsNone(wallet.notaries_of(WALLET))
         out = say(*of(a[:4]))
         self.assertIn("on the network 'wallet-test' (--bits 4", out)
         self.assertIn(f"the mark {circle_of(addresses('abcd'), 3).hex()[:16]}", out)
         self.assertIn("say --notary none before the first --notary", say(*of(a[1:])))
-        for _ in range(2):                                                  # in one go; and said again it changes nothing
+        for _ in range(2):  # in one go; and said again it changes nothing
             out = say("--notary", "none", *of(a[1:]), "--notaries-needed", 3)
             self.assertEqual(wallet.notaries_of(WALLET), (tuple(sorted(addresses("bcde"))), 3))
         self.assertNotIn("the mark", out)
 
     def test_a_window_of_the_old_set_ends(self):
         n, path = self.node(self.chain), key("a").file + ".notary"
-        self.addCleanup(lambda: [os.unlink(path + end) for end in ("", ".mark") if os.path.exists(path + end)])
+        self.addCleanup(
+            lambda: [os.unlink(path + end) for end in ("", ".mark") if os.path.exists(path + end)]
+        )
         done = []
-        t = threading.Thread(target=lambda: done.append(self.command("notary", key("a").file, "--depth", 3, "--time", 60, "--trust-node", n.url,
-                                                                     "--first-time", "--alone")))
+        t = threading.Thread(
+            target=lambda: done.append(
+                self.command(
+                    "notary",
+                    key("a").file,
+                    "--depth",
+                    3,
+                    "--time",
+                    60,
+                    "--trust-node",
+                    n.url,
+                    "--first-time",
+                    "--alone",
+                )
+            )
+        )
         t.start()
         end = time.time() + 30
         while not os.path.exists(path) and time.time() < end:
@@ -693,7 +932,13 @@ class PeopleTests(Case):
     def test_a_node_without_the_hidden_folder_says_what_is_missing(self):
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, "notary.dat"), "w") as f:
-                json.dump({"statements": [votes(self.chain, 10, 15)[0].encode().hex()], "final": [10, self.chain.main[10].hex(), 4]}, f)
+                json.dump(
+                    {
+                        "statements": [votes(self.chain, 10, 15)[0].encode().hex()],
+                        "final": [10, self.chain.main[10].hex(), 4],
+                    },
+                    f,
+                )
             with patched(cli, "Node", side_effect=cli.Stop("started")):
                 out, code = run("node", "--data", folder, trust=False)
         self.assertIn("goes by none now", out)
@@ -704,8 +949,13 @@ class PeopleTests(Case):
         self.command("status", "--trust-node", n.url)
         other = [*BASE[:]]
         other[other.index("wallet-test")] = "another"
-        out, _ = run("balance", cli.format_address(HONEST), "--node", n.url, base=other, trust=False)
-        self.assertIn("that node is of another network, 'wallet-test', than this command names: 'another'", out)
+        out, _ = run(
+            "balance", cli.format_address(HONEST), "--node", n.url, base=other, trust=False
+        )
+        self.assertIn(
+            "that node is of another network, 'wallet-test', than this command names: 'another'",
+            out,
+        )
         out, code = run("balance", cli.format_address(HONEST), base=other, trust=False)
         self.assertIn("Did you leave out --network", out)
 
@@ -715,13 +965,32 @@ class PeopleTests(Case):
         has = n.chain.account(self.alice.addr)[0]
         out = self.command("send", self.alice.file, cli.format_address(to.addr), "all", *own)
         self.assertIn("all that this key holds", out)
-        self.assertIn("are waiting to be mined", self.command("send", self.alice.file, cli.format_address(HONEST), "all", *own))
+        self.assertIn(
+            "are waiting to be mined",
+            self.command("send", self.alice.file, cli.format_address(HONEST), "all", *own),
+        )
         self.mine_on(n)
         self.assertEqual(n.chain.account(self.alice.addr)[0], 0)
         self.assertGreater(n.chain.account(to.addr)[0], has - 20_000)
-        self.assertIn("not enough for the fee", self.command("send", self.alice.file, cli.format_address(HONEST), "all", *own))
-        self.assertIn("error: an address is", self.command("send", self.alice.file, "zz", "all", *own))
-        self.assertIn("none of that token", self.command("send", self.alice.file, cli.format_address(HONEST), "all", "--token", "ab" * 32, *own))
+        self.assertIn(
+            "not enough for the fee",
+            self.command("send", self.alice.file, cli.format_address(HONEST), "all", *own),
+        )
+        self.assertIn(
+            "error: an address is", self.command("send", self.alice.file, "zz", "all", *own)
+        )
+        self.assertIn(
+            "none of that token",
+            self.command(
+                "send",
+                self.alice.file,
+                cli.format_address(HONEST),
+                "all",
+                "--token",
+                "ab" * 32,
+                *own,
+            ),
+        )
 
 
 class DiskTests(Case):
@@ -748,7 +1017,9 @@ class DiskTests(Case):
         the user is told of payments that were undone."""
         real, false, bob = self.worlds()
         with tempfile.TemporaryDirectory() as folder:
-            make = lambda *peers: self.node(None, PARAMS, start=False, datadir=folder, clock=Steady(), peers=list(peers))
+            make = lambda *peers: self.node(
+                None, PARAMS, start=False, datadir=folder, clock=Steady(), peers=list(peers)
+            )
             n = make()
             for chain in (real, false):
                 for h in chain.main[1:]:
@@ -767,11 +1038,14 @@ class DiskTests(Case):
             n._tell_peers = lambda path, payload: told.append(path)
             n.hear(votes(real, 0, 20) + votes(real, 20, 25))
             self.assertEqual((n.chain.tip, n.chain.settled), (false.tip, 0))
-            self.assertIn("/notary", told)                                  # what they said is right, whatever this disk does
+            self.assertIn("/notary", told)  # what they said is right, whatever this disk does
             self.assertTrue(os.path.exists(os.path.join(folder, "notary.dat")))
             self.assertEqual(n.chain.account(bob.addr)[0], 5000)
             n._sync_round(good.url)
-            self.assertEqual((n.chain.settled, n.chain.has((25, real.main[25])), n.chain.account(bob.addr)[0]), (20, True, 0))
+            self.assertEqual(
+                (n.chain.settled, n.chain.has((25, real.main[25])), n.chain.account(bob.addr)[0]),
+                (20, True, 0),
+            )
             self.assertEqual(len(n.pool.payments()), 1)
             self.assertIn("undone", n.troubles()["history_error"])
             n.stop()
@@ -797,9 +1071,15 @@ class DiskTests(Case):
             height = rng.randrange(1, goal.height + 1)
             fork, _ = one._path_from_main(goal.main[height])
             self.assertTrue(one.settle(height, goal.main[height]))
-            best = max(c.total_work for c in chains if c.height >= height and c.main[height] == goal.main[height])
+            best = max(
+                c.total_work
+                for c in chains
+                if c.height >= height and c.main[height] == goal.main[height]
+            )
             self.assertEqual((one.main[height], one.total_work), (goal.main[height], best))
-            self.assertEqual(one.state().root(), next(c for c in chains if c.tip == one.tip).state().root())
+            self.assertEqual(
+                one.state().root(), next(c for c in chains if c.tip == one.tip).state().root()
+            )
 
 
 if __name__ == "__main__":

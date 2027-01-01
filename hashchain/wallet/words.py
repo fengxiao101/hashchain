@@ -7,11 +7,11 @@ import urllib.parse
 from .. import net
 from ..encoding import H, HASH_LEN
 
-DEAD_DEPTH = 10             # blocks past its last one before an unmined payment is called dead
-EXPIRES_IN = 120            # blocks a payment has to be mined, unless told otherwise
-UNTIL_FINAL = 10**9         # confirmations: never so many, so only what notaries signed counts
-SMALLEST_PAYMENT = 7_988    # bytes of the smallest payment there can be
-DRAFT_EXPIRES_IN = 2000     # blocks the owners of a shared account have to sign and send a draft
+DEAD_DEPTH = 10  # blocks past its last one before an unmined payment is called dead
+EXPIRES_IN = 120  # blocks a payment has to be mined, unless told otherwise
+UNTIL_FINAL = 10**9  # confirmations: never so many, so only what notaries signed counts
+SMALLEST_PAYMENT = 7_988  # bytes of the smallest payment there can be
+DRAFT_EXPIRES_IN = 2000  # blocks the owners of a shared account have to sign and send a draft
 
 
 class Stop(Exception):
@@ -36,7 +36,8 @@ class SecretOut(Stop):
 
 class NotShown(Stop):
     """A claim was signed, but nobody is known to have it."""
-    until = 0.0                 # when trying again stops being wise
+
+    until = 0.0  # when trying again stops being wise
 
 
 class NumberTaken(Stop):
@@ -97,13 +98,14 @@ def is_here(url: str) -> bool:
     """Whether a node is on this machine, so that nobody is on the line."""
     try:
         return ipaddress.ip_address(urllib.parse.urlsplit(url).hostname).is_loopback
-    except ValueError:                      # a name can mean another machine tomorrow
+    except ValueError:  # a name can mean another machine tomorrow
         return False
 
 
 def who(addr: bytes) -> str:
     """An address as it is shown to somebody who may go by it: see people.py."""
-    from .. import people                    # (which needs this module)
+    from .. import people  # (which needs this module)
+
     return people.who(addr)
 
 

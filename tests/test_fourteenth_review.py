@@ -17,7 +17,17 @@ from unittest import mock
 from hashchain import chain as chain_module
 from hashchain import files, light, net, sig, wallet
 from hashchain import node as node_module
-from hashchain.chain import (CLAIM, LOCK, REFUND, ZERO_HASH, CannotCheck, Tx, address, escrow_key, mine)
+from hashchain.chain import (
+    CLAIM,
+    LOCK,
+    REFUND,
+    ZERO_HASH,
+    CannotCheck,
+    Tx,
+    address,
+    escrow_key,
+    mine,
+)
 from hashchain.encoding import H
 from hashchain.node import Node
 from .helpers import cli, patched
@@ -38,15 +48,18 @@ class Lab(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder, self.now = folder.name, [self.P.genesis_time + 1000]
         self.nodes = [Node(self.P, clock=self.clock) for _ in range(2)]
-        self.mood, self.on_nap, self.shown = [None, None], None, []     # shown: (node, height) of each
-        self.last = None                    # of the blocks that come by themselves
+        self.mood, self.on_nap, self.shown = [None, None], None, []  # shown: (node, height) of each
+        self.last = None  # of the blocks that come by themselves
         for target, name, what in (
-                (wallet, "http_json", self.http), (files, "to_disk", lambda fd: None),
-                (files, "folder_to_disk", lambda path: None),
-                (wallet, "steady", lambda: self.now[0]), (cli, "steady", lambda: self.now[0]),
-                (wallet, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
-                (cli, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
-                (light, "time", mock.Mock(time=lambda: self.now[0]))):
+            (wallet, "http_json", self.http),
+            (files, "to_disk", lambda fd: None),
+            (files, "folder_to_disk", lambda path: None),
+            (wallet, "steady", lambda: self.now[0]),
+            (cli, "steady", lambda: self.now[0]),
+            (wallet, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
+            (cli, "time", mock.Mock(time=lambda: self.now[0], sleep=self.nap)),
+            (light, "time", mock.Mock(time=lambda: self.now[0])),
+        ):
             patch = (patched if target in (wallet, cli) else mock.patch.object)(target, name, what)
             patch.start()
             self.addCleanup(patch.stop)
@@ -73,15 +86,19 @@ class Lab(unittest.TestCase):
         i, path = int(url.split("//n")[1][0]), "/" + url.split("/", 3)[3]
         if connected is not None:
             if self.mood[i]:
-                self.mood[i]("CONNECT", path, payload)          # may raise: nobody is there
+                self.mood[i]("CONNECT", path, payload)  # may raise: nobody is there
             connected()
         if self.mood[i]:
-            reply = self.mood[i](method, path, payload)     # may raise, answer, or let it through
+            reply = self.mood[i](method, path, payload)  # may raise, answer, or let it through
             if reply is not None:
                 return reply
         if payload and SECRET.hex() in payload.get("tx", ""):
             self.shown.append((i, self.chain.height))
-        return self.nodes[i].handle_get(path) if method == "GET" else self.nodes[i].handle_post(path, payload)
+        return (
+            self.nodes[i].handle_get(path)
+            if method == "GET"
+            else self.nodes[i].handle_post(path, payload)
+        )
 
     def key(self, name):
         path = os.path.join(self.folder, name)
@@ -94,8 +111,13 @@ class Lab(unittest.TestCase):
     def block(self, txs=None, miner=MINER, count=1, wait=10):
         for _ in range(count):
             self.now[0] += wait
-            block = mine(self.chain.build_block(
-                miner, self.nodes[0].pool.payments() if txs is None else txs), 0, 10**7)
+            block = mine(
+                self.chain.build_block(
+                    miner, self.nodes[0].pool.payments() if txs is None else txs
+                ),
+                0,
+                10**7,
+            )
             for n in self.nodes:
                 self.assertTrue(n.submit_block(block, relay=False))
         return block
@@ -109,15 +131,26 @@ class Lab(unittest.TestCase):
 
     def signed(self, who, action=(), outputs=(), fee=900, expires=0):
         key = self.key(who)
-        tx = Tx(self.P.chain_id, 1, sig.public_key(key)[1], self.chain.account(self.addr(who))[1], fee,
-                tuple(outputs), b"", tuple(action), expires)
+        tx = Tx(
+            self.P.chain_id,
+            1,
+            sig.public_key(key)[1],
+            self.chain.account(self.addr(who))[1],
+            fee,
+            tuple(outputs),
+            b"",
+            tuple(action),
+            expires,
+        )
         return replace(tx, sig=sig.sign(key, tx.signing_message()))
 
     def run_it(self, *argv, stranger=False, trust=True):
-        wallet._noted[:] = [0.0] * len(wallet._noted)                 # each run is a program of its own
+        wallet._noted[:] = [0.0] * len(wallet._noted)  # each run is a program of its own
         out, stop = io.StringIO(), None
         argv = ["hashchain", "--network", "lab", "--bits", "4", "--memory", "0", *map(str, argv)]
-        argv += (["--trust-node", "http://n0"] if trust else []) + (["--node", "http://n1"] if stranger else [])
+        argv += (["--trust-node", "http://n0"] if trust else []) + (
+            ["--node", "http://n1"] if stranger else []
+        )
         with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out):
             try:
                 cli.main()
@@ -129,8 +162,17 @@ class Lab(unittest.TestCase):
         """An escrow of the maker's that pays `me`."""
         self.block([], self.addr("me"), 2)
         self.block([], self.addr("maker"), 2)
-        lock = self.signed("maker", (LOCK, ZERO_HASH, AMOUNT, self.addr("me"), hashlib.sha256(SECRET).digest(),
-                                     self.chain.height + blocks))
+        lock = self.signed(
+            "maker",
+            (
+                LOCK,
+                ZERO_HASH,
+                AMOUNT,
+                self.addr("me"),
+                hashlib.sha256(SECRET).digest(),
+                self.chain.height + blocks,
+            ),
+        )
         self.block([lock])
         self.block([])
         self.escrow, self.deadline = H(b"escrow", lock.txid), lock.action[5]
@@ -166,6 +208,7 @@ class WhoHasTheSecret(Lab):
                     naps[0] += 1
                     if naps[0] == when:
                         raise KeyboardInterrupt
+
                 self.mood[0], self.on_nap = down, interrupt
                 self.assertIn("interrupted", self.claim()[1])
                 self.mood[0] = self.on_nap = None
@@ -180,6 +223,7 @@ class WhoHasTheSecret(Lab):
         def down(method, path, payload):
             if method == "POST":
                 raise ConnectionRefusedError(61, "refused")
+
         self.mood[0], self.on_nap = down, mock.Mock(side_effect=KeyboardInterrupt)
         self.claim()
         self.mood[0], self.on_nap = None, self.blocks_come
@@ -190,15 +234,22 @@ class WhoHasTheSecret(Lab):
     def test_a_node_too_busy_to_look_has_not_seen_it(self):
         """M1b: whoever fills the node's places from outside chose when the
         wallet would call the secret out."""
+
         def silent():
             raise OSError("no answer")
-        for answer in (lambda: (503, {}), lambda: (503, {"error": "cannot check signatures"}), silent):
+
+        for answer in (
+            lambda: (503, {}),
+            lambda: (503, {"error": "cannot check signatures"}),
+            silent,
+        ):
             self.lock()
             self.shown.clear()
 
             def busy(method, path, payload):
                 if method == "POST" and self.left() > 1:
                     return answer()
+
             self.mood[0], self.on_nap, self.last = busy, lambda: self.blocks_come([]), None
             out, stop = self.claim()
             self.assertNotIn("SECRET IS OUT", out + stop)
@@ -219,7 +270,9 @@ class WhoHasTheSecret(Lab):
     def test_the_users_own_node_says_no(self):
         """L1: the secret then went to strangers, who had no better use for it."""
         self.lock()
-        self.mood[0] = lambda method, path, payload: (400, {"error": "full"}) if method == "POST" else None
+        self.mood[0] = lambda method, path, payload: (
+            (400, {"error": "full"}) if method == "POST" else None
+        )
         out, stop = self.claim("--wait", 0, stranger=True)
         self.assertIn("still yours alone", stop)
         self.assertEqual(self.shown, [])
@@ -239,6 +292,7 @@ class WhoHasTheSecret(Lab):
             if method == "POST":
                 self.now[0] += 19
                 raise OSError("no answer")
+
         self.mood[0] = hangs
         out, stop = self.claim("--wait", 0, stranger=True)
         self.assertIn("asking your own node took too long", stop)
@@ -251,6 +305,7 @@ class WhoHasTheSecret(Lab):
         def silent(method, path, payload):
             if method == "POST":
                 raise OSError("no answer")
+
         self.mood[0] = silent
         self.assertIn("it may have it", self.claim("--wait", 0)[1])
         self.mood[0] = None
@@ -280,13 +335,14 @@ class OnceItIsOut(Lab):
                 if self.left() == 4:
                     for n in self.nodes:
                         n.pool.clear()
-                    self.block([old], wait=0)       # takes the claim's number
-                    self.now[0] += 60               # and the next is slow
+                    self.block([old], wait=0)  # takes the claim's number
+                    self.now[0] += 60  # and the next is slow
                     phase[0], self.last = "slow", self.now[0]
                     return
                 self.blocks_come([])
             elif self.now[0] - self.last > 20:
                 self.blocks_come()
+
         self.on_nap = nap
         out, stop = self.claim()
         self.assertEqual(phase, ["slow"])
@@ -298,7 +354,10 @@ class OnceItIsOut(Lab):
         for trouble in ("disk", "openssl", "view"):
             with self.subTest(trouble):
                 self.lock()
-                old, state = self.signed("me", outputs=((bytes([9]) * 32, 5000),), fee=9000), {"left": 0, "did": 0}
+                old, state = self.signed("me", outputs=((bytes([9]) * 32, 5000),), fee=9000), {
+                    "left": 0,
+                    "did": 0,
+                }
                 self.last = None
 
                 def nap():
@@ -310,6 +369,7 @@ class OnceItIsOut(Lab):
                         state.update(did=1, left=3)
                         self.last = self.now[0]
                     self.blocks_come()
+
                 self.shown.clear()
                 self.on_nap = nap
                 real_save, real_sign, real_view = files.replace, sig.sign, light.LightClient.save
@@ -320,12 +380,21 @@ class OnceItIsOut(Lab):
                             state["left"] -= 1
                             raise error
                         return real(*args, **kwargs)
+
                     return call
+
                 full = OSError(28, "No space left on device")
-                with mock.patch.object(*{
+                with mock.patch.object(
+                    *{
                         "disk": (files, "replace", failing(real_save, full)),
-                        "openssl": (sig, "sign", failing(real_sign, sig.SignatureError("signing failed"))),
-                        "view": (light.LightClient, "save", failing(real_view, full))}[trouble]):
+                        "openssl": (
+                            sig,
+                            "sign",
+                            failing(real_sign, sig.SignatureError("signing failed")),
+                        ),
+                        "view": (light.LightClient, "save", failing(real_view, full)),
+                    }[trouble]
+                ):
                     out, stop = self.claim()
                 self.assertEqual(state, {"left": 0, "did": 1})
                 self.assertIsNone(stop, out)
@@ -346,16 +415,21 @@ class OnceItIsOut(Lab):
                     if phase[0] == "gone":
                         raise ConnectionRefusedError(61, "refused")
                     if phase[0] == "empty":
-                        return fresh.handle_get(path) if method == "GET" else fresh.handle_post(path, payload)
+                        return (
+                            fresh.handle_get(path)
+                            if method == "GET"
+                            else fresh.handle_post(path, payload)
+                        )
 
                 def nap():
                     if began[0] and self.now[0] - began[0] > 8 and phase[0] == "gone":
                         phase[0] = back
-                        if back == "stale":         # it kept its chain, but nothing new for a while
+                        if back == "stale":  # it kept its chain, but nothing new for a while
                             self.now[0] += 320
                     if began[0] and self.now[0] - began[0] > (30 if back == "empty" else 340):
                         phase[0] = "ok"
                         self.blocks_come() if self.last else setattr(self, "last", self.now[0])
+
                 self.mood[0], self.on_nap = mood, nap
                 out, stop = self.claim()
                 self.assertEqual(phase, ["ok"])
@@ -392,6 +466,7 @@ class OnceItIsOut(Lab):
         def own(method, path, payload):
             if method == "POST":
                 first.append((self.now[0], SECRET.hex() in payload["tx"]))
+
         self.mood[:] = own, slow
         began = self.now[0]
         self.claim("--wait", 0, stranger=True)
@@ -418,6 +493,7 @@ class OnceItIsOut(Lab):
         def nap():
             self.last = self.last or self.now[0]
             self.blocks_come([theirs] if self.there() else [])
+
         self.on_nap = nap
         out, stop = self.run_it("refund", self.key("maker"), self.escrow.hex(), "--wait", 200)
         self.assertIsNone(stop, out)
@@ -432,14 +508,24 @@ class TheClock(Lab):
                 self.lock()
                 self.now[0] += 10
                 draft = self.chain.build_block(MINER, [])
-                dated = mine(replace(draft, header=replace(draft.header, timestamp=int(self.now[0]) + ahead)), 0, 10**7)
+                dated = mine(
+                    replace(
+                        draft, header=replace(draft.header, timestamp=int(self.now[0]) + ahead)
+                    ),
+                    0,
+                    10**7,
+                )
                 for n in self.nodes:
                     self.assertTrue(n.submit_block(dated, relay=False))
-                self.now[0] += 100                                  # ten blocks go by, and are kept back
+                self.now[0] += 100  # ten blocks go by, and are kept back
                 client = wallet.open_view(self.P, wallet.Nodes(["http://n0"]), ["http://n0"], True)
-                self.assertGreaterEqual(wallet.likely_now(client, self.P), self.chain.height + 10 - 1)
-                self.now[0] += 50                                   # and five more while we were busy
-                self.assertGreaterEqual(wallet.likely_now(client, self.P), self.chain.height + 15 - 1)
+                self.assertGreaterEqual(
+                    wallet.likely_now(client, self.P), self.chain.height + 10 - 1
+                )
+                self.now[0] += 50  # and five more while we were busy
+                self.assertGreaterEqual(
+                    wallet.likely_now(client, self.P), self.chain.height + 15 - 1
+                )
 
     def test_one_long_pause_is_not_many_blocks(self):
         self.block([], count=5)
@@ -458,10 +544,12 @@ class OneSecretForTwo(Lab):
         self.lock(60)
         first = self.escrow
         self.lock(60)
-        self.assertIsNone(self.run_it("claim", self.key("me"), first.hex(), SECRET.hex(), "--wait", 0)[1])
+        self.assertIsNone(
+            self.run_it("claim", self.key("me"), first.hex(), SECRET.hex(), "--wait", 0)[1]
+        )
         self.block()
         self.block([], count=self.left() - 2)
-        out, stop = self.claim("--wait", 0)         # two blocks left: too late for a secret, not for this
+        out, stop = self.claim("--wait", 0)  # two blocks left: too late for a secret, not for this
         self.assertIsNone(stop, out)
         self.block()
         self.assertFalse(self.there())
@@ -475,6 +563,7 @@ class OneSecretForTwo(Lab):
             if method == "POST":
                 self.nodes[0].handle_post(path, payload)
                 raise OSError("the answer was lost")
+
         self.mood[0] = lost
         self.assertIn("it may have it", self.claim("--wait", 0)[1])
         self.mood[0] = None
@@ -500,17 +589,22 @@ class TheRecord(Lab):
         whole = open(path).read()
         self.assertIn('"settled"', whole)
         at = whole.index('"tx": "') + 7
-        for where in (at + 150, at + 400, whole.index('"asked": ') + 9, whole.index('"since": ') + 9):
+        for where in (
+            at + 150,
+            at + 400,
+            whole.index('"asked": ') + 9,
+            whole.index('"since": ') + 9,
+        ):
             digit = "1" if whole[where] != "1" else "2"
             with open(path, "w") as f:
-                f.write(whole[:where] + digit + whole[where + 1:])
+                f.write(whole[:where] + digit + whole[where + 1 :])
             self.assertIn("is damaged", self.run_it("send", self.key("me"), self.shop, 5000)[1])
 
     def test_a_busy_account_does_not_outgrow_its_record(self):
         """L7: signatures of what was paid long ago filled it, until it could
         not be read back and was called damaged."""
         path = self.paid(wallet.FAR_DEPTH - 2)
-        self.assertGreater(os.path.getsize(path), 15_000)           # may still be undone: kept whole
+        self.assertGreater(os.path.getsize(path), 15_000)  # may still be undone: kept whole
         self.block([], count=5)
         self.run_it("pending", self.key("me"))
         self.assertLess(os.path.getsize(path), 2_000)
@@ -525,26 +619,45 @@ class TheRecord(Lab):
 
     def test_a_second_lock_is_shown_whole(self):
         """L11: the co-signer saw an id where an amount should be."""
-        lock = Tx(self.P.chain_id, 1, bytes(32), 0, 900, (), b"",
-                  (LOCK, ZERO_HASH, 5555, bytes([9]) * 32, b"h" * 32, 77))
+        lock = Tx(
+            self.P.chain_id,
+            1,
+            bytes(32),
+            0,
+            900,
+            (),
+            b"",
+            (LOCK, ZERO_HASH, 5555, bytes([9]) * 32, b"h" * 32, 77),
+        )
         text = wallet.describe(lock)
-        for part in ("5555 coin", cli.format_address(bytes([9]) * 32), "block 77", (b"h" * 32).hex(), "escrow id"):
+        for part in (
+            "5555 coin",
+            cli.format_address(bytes([9]) * 32),
+            "block 77",
+            (b"h" * 32).hex(),
+            "escrow id",
+        ):
             self.assertIn(part, text)
 
 
 class TheTip(Base):
     def rivals(self, n):
         """Two blocks on the same parent, the one with the lower hash first."""
-        return sorted((mine(n.chain.build_block(addr(100 + i), []), 0, 10**7) for i in range(2)),
-                      key=lambda b: b.hash)
+        return sorted(
+            (mine(n.chain.build_block(addr(100 + i), []), 0, 10**7) for i in range(2)),
+            key=lambda b: b.hash,
+        )
 
     def test_a_rival_block_does_not_stop_the_miners(self):
         """HIGH. The newest of two at one height was kept, by hash; the
         tip's own balances went, and with them every block on top of it."""
         for order in (1, -1):
-            with self.subTest(order), tempfile.TemporaryDirectory() as folder, \
-                    mock.patch.object(chain_module, "STATE_CHECKPOINT", 8), \
-                    mock.patch.object(chain_module, "PINNED_BUDGET", 1):
+            with (
+                self.subTest(order),
+                tempfile.TemporaryDirectory() as folder,
+                mock.patch.object(chain_module, "STATE_CHECKPOINT", 8),
+                mock.patch.object(chain_module, "PINNED_BUDGET", 1),
+            ):
                 n = self.node(1, folder)
                 while n.chain.height % 8 != 7:
                     self.block(n)
@@ -571,7 +684,10 @@ class TheTip(Base):
 
     def test_looking_at_old_blocks_does_not_push_the_tip_out(self):
         n = self.node(1)
-        with mock.patch.object(chain_module, "STATE_CACHE", 3), mock.patch.object(chain_module, "STATE_ALWAYS", 2):
+        with (
+            mock.patch.object(chain_module, "STATE_CACHE", 3),
+            mock.patch.object(chain_module, "STATE_ALWAYS", 2),
+        ):
             for _ in range(12):
                 self.block(n)
             for block_hash in n.chain.main[:-1] * 2:
@@ -590,7 +706,8 @@ class TheDisk(Base):
             store, victim = n._store, n.chain.main[10]
             offset, size = store.where(victim)
             before, after = (store.where(n.chain.main[h]) for h in (9, 11))
-            begin, end = before[0] + before[1] - 5, after[0] + 5    # into the one before and the one after
+            # into the one before and the one after
+            begin, end = (before[0] + before[1] - 5, after[0] + 5)
             with open(os.path.join(folder, "blocks.dat"), "r+b") as f:
                 f.seek(0, 2)
                 length = f.tell()
@@ -629,16 +746,22 @@ class Peers(Base):
         self.addCleanup(stranger.stop)
         junk = n.chain.headers[n.chain.tip]
         false = replace(junk, prev=b"\x99" * 32).encode().hex()
-        stranger.handle_get = lambda path: (200, {"headers": [false] * 5}) if path.startswith("/headers") else (
-            200, {"chain_id": n.params.chain_id.hex(), "work": str(10**30)})
+        stranger.handle_get = lambda path: (
+            (200, {"headers": [false] * 5})
+            if path.startswith("/headers")
+            else (200, {"chain_id": n.params.chain_id.hex(), "work": str(10**30)})
+        )
         url = f"http://127.0.0.1:{stranger.start()}"
         self.assertIs(n._sync_round(url), False)
         self.assertIsNone(n._sync_round(url), "asked again at once")
 
     def test_an_answer_with_headers_is_not_megabytes(self):
         n, big = self.node(5), self.node(0)
-        big.handle_get = lambda path: (200, {"headers": [], "x": "a" * 2_000_000}) if path.startswith("/headers") \
+        big.handle_get = lambda path: (
+            (200, {"headers": [], "x": "a" * 2_000_000})
+            if path.startswith("/headers")
             else (200, {"chain_id": n.params.chain_id.hex(), "work": str(10**30)})
+        )
         url = f"http://127.0.0.1:{big.start()}"
         with self.assertRaisesRegex(ValueError, "too large"):
             n._peer_headers(url, 1)
@@ -648,8 +771,10 @@ class Peers(Base):
         peers were left alone and forgotten."""
         n, other = self.node(0), self.node(6)
         url = f"http://127.0.0.1:{other.start()}"
-        for error, where in ((OSError(28, "No space left on device"), "last_disk_error"),
-                             (CannotCheck("no OpenSSL here"), "last_check_error")):
+        for error, where in (
+            (OSError(28, "No space left on device"), "last_disk_error"),
+            (CannotCheck("no OpenSSL here"), "last_check_error"),
+        ):
             with self.subTest(where), mock.patch.object(node_module, "SYNC_FREE_HEADERS", 2):
                 with mock.patch.object(n.chain, "add_block", side_effect=error):
                     self.assertIs(n._sync_round(url), True)

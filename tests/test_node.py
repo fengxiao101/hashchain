@@ -45,12 +45,12 @@ class NodeTests(unittest.TestCase):
         one, two = self.start(), self.start()
         one.peers, two.peers = [two.url], [one.url]
         self.assertIsNotNone(one.mine_one(self.a.addr, max_tries=10**7))
-        self.assertTrue(wait_until(lambda: two.chain.height == 1))   # pushed by node one
+        self.assertTrue(wait_until(lambda: two.chain.height == 1))  # pushed by node one
 
         tx = self.a.pay(self.b.addr, 250, nonce=0, fee=5)
         status, reply = http_json("POST", two.url + "/tx", {"tx": tx.encode().hex()})
         self.assertEqual((status, reply["txid"]), (200, tx.txid.hex()))
-        self.assertTrue(wait_until(lambda: len(one.pool.items) == 1))   # relayed to node one
+        self.assertTrue(wait_until(lambda: len(one.pool.items) == 1))  # relayed to node one
 
         self.assertIsNotNone(one.mine_one(MINER, max_tries=10**7))
         two.sync_once()
@@ -58,7 +58,7 @@ class NodeTests(unittest.TestCase):
         for n in (one, two):
             self.assertEqual(n.chain.account(self.b.addr), (250, 0))
             self.assertEqual(n.chain.account(MINER), (PARAMS.reward + 5, 0))
-            with n.lock:                        # (the tip moves a moment before the pool is tidied)
+            with n.lock:  # (the tip moves a moment before the pool is tidied)
                 self.assertEqual(len(n.pool.items), 0)
         _, account = http_json("GET", f"{two.url}/account/{self.b.addr.hex()}")
         self.assertEqual(account["balance"], 250)
@@ -111,7 +111,12 @@ class NodeTests(unittest.TestCase):
             ("POST", "/block", {"block": "zz"}, 400),
             ("POST", "/block", {"block": "00" * 10}, 400),
             ("POST", "/block", {"nothing": 1}, 400),
-            ("POST", "/block", {"block": forge(one.chain, prev=bytes([9]) * 32).encode().hex()}, 409),
+            (
+                "POST",
+                "/block",
+                {"block": forge(one.chain, prev=bytes([9]) * 32).encode().hex()},
+                409,
+            ),
             ("POST", "/tx", {"tx": "00" * 5000}, 400),
             ("POST", "/elsewhere", {}, 404),
             ("GET", "/block/hash/nothex", None, 400),
@@ -124,8 +129,9 @@ class NodeTests(unittest.TestCase):
         request = urllib.request.Request(one.url + "/block", data=b"[1,2]", method="POST")
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen(request, timeout=5)
-        request = urllib.request.Request(one.url + "/block", data=b"x", method="POST",
-                                         headers={"Content-Length": str(10**9)})
+        request = urllib.request.Request(
+            one.url + "/block", data=b"x", method="POST", headers={"Content-Length": str(10**9)}
+        )
         with self.assertRaises(Exception):
             urllib.request.urlopen(request, timeout=5)
         self.assertEqual(one.chain.tip, tip)
@@ -138,12 +144,19 @@ class NodeTests(unittest.TestCase):
         fake_tip = bytes([5]) * 32
         victim.peers = ["http://liar"]
         replies = {
-            "/status": {"chain_id": PARAMS.chain_id.hex(), "height": 10**9, "work": str(10**30),
-                        "tip": fake_tip.hex()},
+            "/status": {
+                "chain_id": PARAMS.chain_id.hex(),
+                "height": 10**9,
+                "work": str(10**30),
+                "tip": fake_tip.hex(),
+            },
             "/block/hash/" + fake_tip.hex(): {"block": real.encode().hex()},
         }
         original = node_module.http_json
-        node_module.http_json = lambda method, url, payload=None: (200, replies[url[len("http://liar"):]])
+        node_module.http_json = lambda method, url, payload=None: (
+            200,
+            replies[url[len("http://liar") :]],
+        )
         try:
             victim.sync_once()
         finally:

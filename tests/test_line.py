@@ -101,8 +101,19 @@ class WalletTests(Case):
         self.assertIn("5000", run("history", cli.format_address(self.alice.addr), trust=False)[0])
         heard = b"".join(data for _, data in self.between.heard)
         self.assertGreater(len(heard), 10_000)
-        for word in (b"HTTP", b"GET", b"POST", b"height", b"/proof", self.alice.addr.hex().encode(), MINER.hex().encode(), self.alice.addr,
-                     SECRET, SECRET.hex().encode(), line.key_of(SECRET, line.WALLET)[1]):
+        for word in (
+            b"HTTP",
+            b"GET",
+            b"POST",
+            b"height",
+            b"/proof",
+            self.alice.addr.hex().encode(),
+            MINER.hex().encode(),
+            self.alice.addr,
+            SECRET,
+            SECRET.hex().encode(),
+            line.key_of(SECRET, line.WALLET)[1],
+        ):
             self.assertNotIn(word, heard)
 
     def test_whatever_is_done_to_it(self):
@@ -118,10 +129,17 @@ class WalletTests(Case):
                 if count[0] != at + 1:
                     return data
                 i = rng.randrange(len(data))
-                return (data[:i] + bytes([data[i] ^ 1 << rng.randrange(8)]) + data[i + 1:],             # one bit
-                        None, data[:i] or None,                                                         # cut
-                        data + data, data + os.urandom(20),                                             # more than was said
-                        rng.choice(old), data)[how]                                                     # from another time
+                # from another time
+                return (
+                    data[:i] + bytes([data[i] ^ 1 << rng.randrange(8)]) + data[i + 1 :],  # one bit
+                    None,
+                    data[:i] or None,  # cut
+                    data + data,
+                    data + os.urandom(20),  # more than was said
+                    rng.choice(old),
+                    data,
+                )[how]
+
             self.between.bend = bend
             try:
                 self.assertEqual(self.ask("/headers/from/1", limit=0.7), right)
@@ -140,9 +158,19 @@ class WalletTests(Case):
             self.between.to = false.start()
             sent = []
             with self.assertRaises(net.NoLine):
-                net.http_json("POST", self.between.url + "/tx", {"tx": "00"}, connected=lambda: sent.append(1))
-            self.assertEqual(sent, [])                              # nothing was given away, and the wallet knows that
-            out, stop = run("send", self.alice.file, cli.format_address(MINER), 5000, "--trust-node", self.between.url, trust=False)
+                net.http_json(
+                    "POST", self.between.url + "/tx", {"tx": "00"}, connected=lambda: sent.append(1)
+                )
+            self.assertEqual(sent, [])  # nothing was given away, and the wallet knows that
+            out, stop = run(
+                "send",
+                self.alice.file,
+                cli.format_address(MINER),
+                5000,
+                "--trust-node",
+                self.between.url,
+                trust=False,
+            )
             self.assertIn("did not prove that it is your node", out + str(stop))
             self.assertEqual(false.pool.payments(), [])
 
@@ -151,12 +179,45 @@ class WalletTests(Case):
         own server, one that asks for no secret at all."""
         with tempfile.TemporaryDirectory() as folder:
             cert, private = os.path.join(folder, "c.pem"), os.path.join(folder, "k.pem")
-            subprocess.run([sig.openssl(), "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj",
-                            "/CN=127.0.0.1", "-keyout", private, "-out", cert], check=True, capture_output=True)
+            subprocess.run(
+                [
+                    sig.openssl(),
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:P-256",
+                    "-nodes",
+                    "-subj",
+                    "/CN=127.0.0.1",
+                    "-keyout",
+                    private,
+                    "-out",
+                    cert,
+                ],
+                check=True,
+                capture_output=True,
+            )
             with socket.create_server(("127.0.0.1", 0)) as s:
                 port = s.getsockname()[1]
-            server = subprocess.Popen([sig.openssl(), "s_server", "-accept", f"127.0.0.1:{port}", "-cert", cert, "-key", private, "-tls1_3",
-                                       "-www"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            server = subprocess.Popen(
+                [
+                    sig.openssl(),
+                    "s_server",
+                    "-accept",
+                    f"127.0.0.1:{port}",
+                    "-cert",
+                    cert,
+                    "-key",
+                    private,
+                    "-tls1_3",
+                    "-www",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
             self.addCleanup(server.wait)
             self.addCleanup(server.kill)
             self.between.to = port
@@ -166,7 +227,8 @@ class WalletTests(Case):
                     break
                 except OSError:
                     time.sleep(0.1)
-            plain = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)         # (that server does work, for whoever is content with it)
+            # (that server does work, for whoever is content with it)
+            plain = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             plain.check_hostname, plain.verify_mode = False, ssl.CERT_NONE
             with plain.wrap_socket(socket.create_connection(("127.0.0.1", port), 5)) as s:
                 self.assertEqual(s.version(), "TLSv1.3")
@@ -179,7 +241,11 @@ class WalletTests(Case):
                 ctx = real(lib, server, asks)
                 lib.SSL_CTX_set_verify(ctx, 0, None)
                 return ctx
-            with mock.patch.object(line._Library, "context", lax), mock.patch.dict(net._sides, clear=True):
+
+            with (
+                mock.patch.object(line._Library, "context", lax),
+                mock.patch.dict(net._sides, clear=True),
+            ):
                 with self.assertRaisesRegex(net.NoLine, "did not show that it has the secret"):
                     self.ask()
             with mock.patch.object(line._library(), "SSL_session_reused", lambda ssl: 1):
@@ -187,7 +253,9 @@ class WalletTests(Case):
                     self.ask()
 
     def test_a_recording_said_again_to_the_node(self):
-        self.ask("/tx", "POST", {"tx": self.alice.pay(MINER, 5000, 0, 20000, PARAMS).encode().hex()})
+        self.ask(
+            "/tx", "POST", {"tx": self.alice.pay(MINER, 5000, 0, 20000, PARAMS).encode().hex()}
+        )
         self.assertEqual(len(self.node.pool.payments()), 1)
         said, asked = [data for out, data in self.between.heard if out], []
         with mock.patch.object(self.node, "handle_post", lambda *args: asked.append(args)):
@@ -206,25 +274,46 @@ class WalletTests(Case):
     def test_a_machine_that_cannot_says_so_and_asks_nothing(self):
         """However it came about, and if it was only this once."""
         real = sig.openssl_version
-        troubles = (lambda path: "", lambda path: (_ for _ in ()).throw(subprocess.TimeoutExpired("openssl", 10)),
-                        lambda path: (_ for _ in ()).throw(BlockingIOError(35, "fork")), lambda path: "OpenSSL 9.9")
+        troubles = (
+            lambda path: "",
+            lambda path: (_ for _ in ()).throw(subprocess.TimeoutExpired("openssl", 10)),
+            lambda path: (_ for _ in ()).throw(BlockingIOError(35, "fork")),
+            lambda path: "OpenSSL 9.9",
+        )
         for trouble in troubles:
-            with mock.patch.object(sig, "openssl_version", trouble), mock.patch.dict(line._loaded, clear=True), \
-                    mock.patch.dict(net._sides, clear=True):
+            with (
+                mock.patch.object(sig, "openssl_version", trouble),
+                mock.patch.dict(line._loaded, clear=True),
+                mock.patch.dict(net._sides, clear=True),
+            ):
                 self.assertRaises(net.NoLine, self.ask)
-                out, stop = run("send", self.alice.file, cli.format_address(MINER), 5000, "--trust-node", self.between.url, trust=False)
+                out, stop = run(
+                    "send",
+                    self.alice.file,
+                    cli.format_address(MINER),
+                    5000,
+                    "--trust-node",
+                    self.between.url,
+                    trust=False,
+                )
                 self.assertIn("nothing was asked", out + str(stop))
-                with mock.patch.object(sig, "openssl_version", real):       # (it is over: that must not be remembered)
+                # (it is over: that must not be remembered)
+                with mock.patch.object(sig, "openssl_version", real):
                     self.assertEqual(line.available(), trouble is not troubles[-1])
         self.assertEqual(self.node.pool.payments(), [])
         self.assertNotIn(b"HTTP", b"".join(data for _, data in self.between.heard))
         self.assertEqual((sig.openssl_version, self.ask()[0]), (real, 200))
 
     def test_what_a_user_may_allow_where_it_cannot(self):
-        with mock.patch.object(line, "_library", side_effect=line.LineError("none")), mock.patch.dict(net._sides, clear=True), \
-                mock.patch.object(net, "OPEN_LINE", True):
+        with (
+            mock.patch.object(line, "_library", side_effect=line.LineError("none")),
+            mock.patch.dict(net._sides, clear=True),
+            mock.patch.object(net, "OPEN_LINE", True),
+        ):
             self.assertEqual(self.ask()[0], 200)
-        self.assertIn(net.PROOF.encode(), b"".join(data for out, data in self.between.heard if not out))
+        self.assertIn(
+            net.PROOF.encode(), b"".join(data for out, data in self.between.heard if not out)
+        )
 
     def test_plain_ones_are_served_as_before(self):
         net.SECRETS = {}
@@ -238,7 +327,6 @@ class WalletTests(Case):
             except ConnectionError:
                 pass
 
-
     def named(self, use, known):
         net.SECRETS = {}
         net.PEER_SECRETS.clear()
@@ -251,13 +339,22 @@ class WalletTests(Case):
         self.addCleanup(net._proven.clear)
 
         def look_up(host, *rest, **more):
-            return real("127.0.0.1" if host.lower().rstrip(".") == "bobs-mac.local" else host, *rest, **more)
-        names = {"127.0.0.1": ("127.0.0.1", "localhost", "LOCALHOST"), "Bobs-Mac.local": ("bobs-mac.local", "BOBS-MAC.LOCAL", "bobs-mac.local.")}
+            return real(
+                "127.0.0.1" if host.lower().rstrip(".") == "bobs-mac.local" else host, *rest, **more
+            )
+
+        names = {
+            "127.0.0.1": ("127.0.0.1", "localhost", "LOCALHOST"),
+            "Bobs-Mac.local": ("bobs-mac.local", "BOBS-MAC.LOCAL", "bobs-mac.local."),
+        }
         with mock.patch.object(socket, "getaddrinfo", look_up):
             for known, same in names.items():
                 for met in same:
-                    self.named("PEER_SECRETS", f"{known}:{port}")       # (this node has it for its wallet: so it fails, and never in plain)
-                    self.assertRaises(net.NoLine, net.http_json, "GET", f"http://{met}:{port}/status")
+                    # (this node has it for its wallet: so it fails, and never in plain)
+                    self.named("PEER_SECRETS", f"{known}:{port}")
+                    self.assertRaises(
+                        net.NoLine, net.http_json, "GET", f"http://{met}:{port}/status"
+                    )
                     self.named("SECRETS", f"{known}:{port}")
                     self.assertEqual(net.http_json("GET", f"http://{met}:{port}/status")[0], 200)
                 for met in (*names["127.0.0.1"], *names["Bobs-Mac.local"], "[::ffff:127.0.0.1]"):
@@ -273,37 +370,56 @@ class WalletTests(Case):
         def look_up(host, *rest, **more):
             asked.append(host)
             return real("127.0.0.1" if host == "friend.example" else host, *rest, **more)
+
         self.named("PEER_SECRETS", f"friend.example:{port}")
         with mock.patch.object(socket, "getaddrinfo", look_up):
             for _ in range(2):
-                self.assertRaises(net.NoLine, net.http_json, "GET", f"http://friend.example:{port}/status")
-                self.assertEqual(net.http_json("GET", self.between.url + "/status")[0], 200)     # another neighbour, as before
-        self.assertEqual(asked.count("friend.example"), 2)          # (and nobody looks a name up but to go there)
+                self.assertRaises(
+                    net.NoLine, net.http_json, "GET", f"http://friend.example:{port}/status"
+                )
+                # another neighbour, as before
+                self.assertEqual(net.http_json("GET", self.between.url + "/status")[0], 200)
+        # (and nobody looks a name up but to go there)
+        self.assertEqual(asked.count("friend.example"), 2)
 
     def test_the_place_of_a_name(self):
         self.addCleanup(net._proven.clear)
         net._proven.clear()
         for place in (("10.0.0.1", 1), ("::1", 1, 0, 0), ("::ffff:10.0.0.2", 1, 0, 0)):
             net._proved("a", place)
-        self.assertEqual(net._proven, {("::1", 1, 0): "a", ("10.0.0.2", 1, 0): "a"})        # (10.0.0.1 may be anybody by now)
+        # (10.0.0.1 may be anybody by now)
+        self.assertEqual(net._proven, {("::1", 1, 0): "a", ("10.0.0.2", 1, 0): "a"})
         net._proved("b", ("fe80::1%en0", 1, 0, 4))
         self.assertNotIn(net._plain(("fe80::1%en1", 1, 0, 5)), net._proven)
         self.assertIn(net._plain(("fe80::1%en0", 1, 0, 4)), net._proven)
 
     def test_the_wallet_says_when_it_asks_in_plain_beside_a_hidden_node(self):
-        with patched(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]), \
-                patched(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET}):
-            self.assertIn("may be asked in plain", run("status", "--node", self.between.url, trust=False)[0])
-        with patched(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]), \
-                patched(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET, self.between.url: SECRET}):
-            self.assertNotIn("in plain", run("status", "--node", self.between.url, trust=False)[0])     # (it has a secret itself)
+        with (
+            patched(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]),
+            patched(wallet, "node_secrets", lambda: {"http://bobs-mac.local:1": SECRET}),
+        ):
+            self.assertIn(
+                "may be asked in plain", run("status", "--node", self.between.url, trust=False)[0]
+            )
+        with (
+            patched(wallet, "own_nodes", lambda *_: ["http://bobs-mac.local:1"]),
+            patched(
+                wallet,
+                "node_secrets",
+                lambda: {"http://bobs-mac.local:1": SECRET, self.between.url: SECRET},
+            ),
+        ):
+            # (it has a secret itself)
+            self.assertNotIn("in plain", run("status", "--node", self.between.url, trust=False)[0])
 
     def test_a_node_taken_back_for_one_network_keeps_its_secret_for_the_other(self):
         url = self.between.url
         run("status", "--trust-node", url, trust=False)
         base = ["--network", "mistyped", "--bits", "4", "--memory", "0"]
         run("status", "--trust-node", url, base=base, trust=False)
-        self.assertIn("is kept", run("status", "--forget-node", url, "--node", url, base=base, trust=False)[0])
+        self.assertIn(
+            "is kept", run("status", "--forget-node", url, "--node", url, base=base, trust=False)[0]
+        )
         self.assertEqual(wallet.node_secrets(), {url: SECRET})
         run("status", "--forget-node", url, "--node", url, trust=False)
         self.assertEqual(wallet.node_secrets(), {})
@@ -325,22 +441,24 @@ class NodeTests(Case):
         """Whoever is on the line cannot answer for a friend, but can let a
         node hear itself: all of it, or all but the first question of each
         round. It must know then that nobody was there."""
-        node = Node(PARAMS, peer_secrets={self.between.url: OTHER})         # (none in `peers`: no rounds but these)
+        # (none in `peers`: no rounds but these)
+        node = Node(PARAMS, peer_secrets={self.between.url: OTHER})
         self.addCleanup(node.stop)
         net.SECRETS = {}
         self.between.to = node.start()
         for what in ("/status", "/headers/from/1", "/peers"):
             with self.assertRaises(net.NoLine):
                 net.http_json("GET", self.between.url + what)
-        self.assertGreater(len(self.between.heard), 5)                      # it did speak to itself
-        self.assertEqual(line._ours, set())                                 # and nothing is left of it
+        self.assertGreater(len(self.between.heard), 5)  # it did speak to itself
+        self.assertEqual(line._ours, set())  # and nothing is left of it
         node._sync_round(self.between.url)
         self.assertFalse(node._heard)
-        with mock.patch.object(line, "_ours", NoneOfOurs()):                # (what it is that prevents it)
+        with mock.patch.object(line, "_ours", NoneOfOurs()):  # (what it is that prevents it)
             self.assertEqual(net.http_json("GET", self.between.url + "/status")[0], 200)
 
     def test_much_that_says_nothing(self):
-        """From somebody who has the secret: OpenSSL takes any number of requests for new keys, and answers each."""
+        """From somebody who has the secret: OpenSSL takes any number of requests for new keys, and
+        answers each."""
         a, b = socket.socketpair()
         self.addCleanup(a.close)
         self.addCleanup(b.close)
@@ -352,6 +470,7 @@ class NodeTests(Case):
             except line.LineError as error:
                 ended.append(str(error))
             b.close()
+
         t = threading.Thread(target=serve)
         t.start()
         closed, lib = line.Closed(a, client), line._library()
@@ -390,25 +509,64 @@ class NodeTests(Case):
             def start(node, *rest):
                 made.append(node)
                 raise SystemExit("started")
+
             with mock.patch.object(Node, "start", start):
-                for argv in (("--answer-secret", files[0], "--peer-secret", "http://10.0.0.1:1", files[0]),
-                             ("--peer-secret", "http://10.0.0.2:1", files[0], "--peer-secret", "http://10.0.0.1:1", files[0])):
+                for argv in (
+                    ("--answer-secret", files[0], "--peer-secret", "http://10.0.0.1:1", files[0]),
+                    (
+                        "--peer-secret",
+                        "http://10.0.0.2:1",
+                        files[0],
+                        "--peer-secret",
+                        "http://10.0.0.1:1",
+                        files[0],
+                    ),
+                ):
                     self.assertIn("a file of its own", run("node", *argv)[1])
-                self.assertIn("twice", run("node", "--peer-secret", "http://A:1", files[0], "--peer-secret", "http://a:1", files[1])[1])
-                run("node", "--peer", f"http://LocalHost:{port}", "--peer", "http://10.0.0.1", "--peer", "http://10.0.0.2/node1/",
-                    "--peer-secret", f"localhost:{port}", files[1])
-        self.assertEqual(made[0].peers, [self.between.url, "http://10.0.0.1:80", "http://10.0.0.2:80/node1"])
+                self.assertIn(
+                    "twice",
+                    run(
+                        "node",
+                        "--peer-secret",
+                        "http://A:1",
+                        files[0],
+                        "--peer-secret",
+                        "http://a:1",
+                        files[1],
+                    )[1],
+                )
+                run(
+                    "node",
+                    "--peer",
+                    f"http://LocalHost:{port}",
+                    "--peer",
+                    "http://10.0.0.1",
+                    "--peer",
+                    "http://10.0.0.2/node1/",
+                    "--peer-secret",
+                    f"localhost:{port}",
+                    files[1],
+                )
+        self.assertEqual(
+            made[0].peers, [self.between.url, "http://10.0.0.1:80", "http://10.0.0.2:80/node1"]
+        )
         self.assertEqual(list(made[0]._peer_secrets), [self.between.url])
 
     def test_each_by_its_own_secret(self):
-        never = mock.patch.object(line, "_ours", NoneOfOurs())          # (both ends are in this program)
+        never = mock.patch.object(line, "_ours", NoneOfOurs())  # (both ends are in this program)
         never.start()
         self.addCleanup(never.stop)
         node = Node(PARAMS, answer_secret=OTHER, peer_secrets={"http://10.0.0.1:1": SECRET})
         self.addCleanup(node.stop)
         url = f"http://127.0.0.1:{node.start()}"
-        for held, use, good in ((OTHER, "SECRETS", True), (SECRET, "PEER_SECRETS", True), (b"\x08" * 32, "SECRETS", False),
-                                (OTHER, "PEER_SECRETS", False), (SECRET, "SECRETS", False)):       # (nor one for another use)
+        # (nor one for another use)
+        for held, use, good in (
+            (OTHER, "SECRETS", True),
+            (SECRET, "PEER_SECRETS", True),
+            (b"\x08" * 32, "SECRETS", False),
+            (OTHER, "PEER_SECRETS", False),
+            (SECRET, "SECRETS", False),
+        ):
             net.SECRETS = {}
             net.PEER_SECRETS.clear()
             getattr(net, use)[url] = held
@@ -423,7 +581,8 @@ class NodeTests(Case):
         self.addCleanup(self.node.stop)
         mine_on(self.node, self.alice.addr, count=5)
         self.between.to = self.node.start()
-        never = mock.patch.object(line, "_ours", NoneOfOurs())          # (two nodes in one program: only here)
+        # (two nodes in one program: only here)
+        never = mock.patch.object(line, "_ours", NoneOfOurs())
         never.start()
         self.addCleanup(never.stop)
         b = Node(PARAMS, peers=[self.between.url], peer_secrets={self.between.url: SECRET})
@@ -437,7 +596,7 @@ class NodeTests(Case):
         heard = b"".join(data for _, data in self.between.heard)
         self.assertGreater(len(heard), 5000)
         self.assertNotIn(b"HTTP", heard)
-        false = Node(PARAMS)                                        # somebody else's node in its place, with more work
+        false = Node(PARAMS)  # somebody else's node in its place, with more work
         self.addCleanup(false.stop)
         mine_on(false, MINER, count=9)
         self.between.to = false.start()
@@ -445,19 +604,24 @@ class NodeTests(Case):
         self.assertEqual(b.chain.tip, self.node.chain.tip)
 
     def test_its_place_is_safe_while_the_node_works(self):
-        """When all places are taken, whoever keeps the node waiting goes, and not whoever waits for the node."""
+        """When all places are taken, whoever keeps the node waiting goes, and not whoever waits for
+        the node."""
         seen, real = [], self.node.handle_get
 
         def look(path):
             seen.extend(place.waits_since for place in self.node._server._places.values())
             return real(path)
+
         with mock.patch.object(self.node, "handle_get", look):
             self.ask()
         self.assertEqual(seen, [None])
 
     def test_whoever_begins_and_says_no_more(self):
         """A handshake begun holds a place no longer than a request begun."""
-        with mock.patch.object(net, "HTTP_TIMEOUT", 1), mock.patch.object(net, "REQUEST_DEADLINE", 2):
+        with (
+            mock.patch.object(net, "HTTP_TIMEOUT", 1),
+            mock.patch.object(net, "REQUEST_DEADLINE", 2),
+        ):
             idle = [socket.create_connection(("127.0.0.1", self.between.to), 5) for _ in range(6)]
             hello = line.Side(False, lambda: [(SECRET, line.WALLET)]).line()
             hello.greet()
@@ -474,7 +638,9 @@ class NodeTests(Case):
 
     def test_junk(self):
         """It is C that reads this. 4,000 bent greetings, and it still answers."""
-        rng, side = random.Random(3), line.Side(True, lambda: [(OTHER, line.WALLET), (SECRET, line.WALLET)])
+        rng, side = random.Random(3), line.Side(
+            True, lambda: [(OTHER, line.WALLET), (SECRET, line.WALLET)]
+        )
         client = line.Side(False, lambda: [(SECRET, line.WALLET)])
         for i in range(4000):
             a, b = client.line(), side.line()
@@ -485,7 +651,7 @@ class NodeTests(Case):
                     for _ in range(rng.choice((0, 0, 1, 1, 3, 40)) if data else 0):
                         data[rng.randrange(len(data))] = rng.randrange(256)
                     if data and rng.random() < 0.2:
-                        data = data[:rng.randrange(len(data))] + os.urandom(rng.randrange(3000))
+                        data = data[: rng.randrange(len(data))] + os.urandom(rng.randrange(3000))
                     b.feed(bytes(data))
                     b.greet()
                     a.feed(b.take())
@@ -495,8 +661,15 @@ class NodeTests(Case):
                 a.close()
                 b.close()
                 a.close()
-        for use in (lambda: a.read(), lambda: a.write(b"x"), lambda: a.take(), lambda: a.greet(), lambda: a.feed(b"x")):
-            self.assertRaises(line.LineError, use)                  # (one that was given back is an error, not a crash)
+        for use in (
+            lambda: a.read(),
+            lambda: a.write(b"x"),
+            lambda: a.take(),
+            lambda: a.greet(),
+            lambda: a.feed(b"x"),
+        ):
+            # (one that was given back is an error, not a crash)
+            self.assertRaises(line.LineError, use)
         self.assertEqual(self.ask()[0], 200)
 
 
@@ -523,8 +696,14 @@ class LineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "s")
             self.assertIsNone(run("node-secret", path)[1])
-            with mock.patch.object(line, "available", lambda: False), mock.patch.object(Node, "start", side_effect=SystemExit("started")):
-                self.assertIn("Nothing was started", run("node", "--peer-secret", "http://127.0.0.1:1", path)[1])
+            with (
+                mock.patch.object(line, "available", lambda: False),
+                mock.patch.object(Node, "start", side_effect=SystemExit("started")),
+            ):
+                self.assertIn(
+                    "Nothing was started",
+                    run("node", "--peer-secret", "http://127.0.0.1:1", path)[1],
+                )
                 self.assertEqual(run("node", "--answer-secret", path)[1], "started")
 
 

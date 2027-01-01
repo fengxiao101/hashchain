@@ -39,12 +39,12 @@ from .encoding import H, HASH_LEN
 from .state import Far, Gone, State, StateDamaged, _Branch, _hash
 
 TAG = b"HCSTATE1\n"
-CROWN = 8                           # levels of each tree that stay in memory
-SLICES = 1 << CROWN                 # parts in which the rest is tidied
-CACHED = 40_000                     # parts read lately that are kept: some 25 MB
-LEAST = 64 * 1024 * 1024            # files smaller than this together are not worth tidying
-MOST_CHECKPOINT = 256 * 1024 * 1024     # more than one ever has
-_CHILD = struct.Struct(">BIQ32s")   # kind, file, offset and size, hash
+CROWN = 8  # levels of each tree that stay in memory
+SLICES = 1 << CROWN  # parts in which the rest is tidied
+CACHED = 40_000  # parts read lately that are kept: some 25 MB
+LEAST = 64 * 1024 * 1024  # files smaller than this together are not worth tidying
+MOST_CHECKPOINT = 256 * 1024 * 1024  # more than one ever has
+_CHILD = struct.Struct(">BIQ32s")  # kind, file, offset and size, hash
 _EMPTY, _FAR, _BRANCH, _PACK = 0, 1, 2, 3
 
 
@@ -54,10 +54,12 @@ def rules_digest() -> bytes:
     parts = []
     for name in ("chain", "effort", "encoding", "exchange", "sig", "state", "witness"):
         try:
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"), "rb") as f:
+            with open(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"), "rb"
+            ) as f:
                 parts.append(H(b"program", f.read()))
         except OSError:
-            return os.urandom(HASH_LEN)     # not known, so never the same
+            return os.urandom(HASH_LEN)  # not known, so never the same
     return H(b"rules", b"".join(parts))
 
 
@@ -67,7 +69,7 @@ class _File:
 
     def __init__(self, shelf: "Shelf", number: int, fd: int, end: int):
         self.shelf, self.number, self.fd, self.end = shelf, number, fd, end
-        self.unsure = False             # something in it may not be on the disk itself yet
+        self.unsure = False  # something in it may not be on the disk itself yet
 
     def __del__(self):
         with contextlib.suppress(OSError):
@@ -83,8 +85,11 @@ class Kept:
 
 
 def _child(node) -> bytes:
-    return _CHILD.pack(_EMPTY, 0, 0, bytes(HASH_LEN)) if node is None else \
-        _CHILD.pack(_FAR, node.file.number, node.place, node.hash)
+    return (
+        _CHILD.pack(_EMPTY, 0, 0, bytes(HASH_LEN))
+        if node is None
+        else _CHILD.pack(_FAR, node.file.number, node.place, node.hash)
+    )
 
 
 class Shelf:
@@ -94,15 +99,15 @@ class Shelf:
         """`rules`: a digest of the program's own rules. A checkpoint made
         under others is not used: see `chain.rules_digest`."""
         self._path, self._about = os.path.abspath(path), bytes(network_id) + bytes(rules)
-        self._files = {}                # number -> _File, those in use
-        self._last = None               # the one that is added to
-        self._new = None                # and that for the parts of the tree that are tidy, meanwhile
+        self._files = {}  # number -> _File, those in use
+        self._last = None  # the one that is added to
+        self._new = None  # and that for the parts of the tree that are tidy, meanwhile
         self._cache, self._lock = OrderedDict(), threading.Lock()
-        self.damaged = False            # found out while reading: everything must be made again
-        self._after = 0                 # bytes there were after the last tidying
-        self._tidying = None            # the next part to carry over, or None
-        self._first = 0                 # files below this number are not needed any more
-        self._due = 0                   # bytes that tidying is behind
+        self.damaged = False  # found out while reading: everything must be made again
+        self._after = 0  # bytes there were after the last tidying
+        self._tidying = None  # the next part to carry over, or None
+        self._first = 0  # files below this number are not needed any more
+        self._due = 0  # bytes that tidying is behind
 
     # ---- reading -------------------------------------------------------
 
@@ -129,7 +134,7 @@ class Shelf:
 
     def _read(self, far: Far, depth: int):
         try:
-            raw = os.pread(far.file.fd, far.place & 0xffff, far.place >> 16)
+            raw = os.pread(far.file.fd, far.place & 0xFFFF, far.place >> 16)
             if raw[:1] == b"P":
                 node = raw[1:]
                 if node and _hash(node, depth) == far.hash:
@@ -137,15 +142,20 @@ class Shelf:
             elif raw[:1] == b"B" and len(raw) == 1 + 2 * _CHILD.size:
                 sides = [_CHILD.unpack_from(raw, 1 + i * _CHILD.size) for i in (0, 1)]
                 if H(b"state-node", sides[0][3] + sides[1][3]) == far.hash:
-                    return _Branch(*(self._far(*side, far.file) for side in sides), (sides[0][3], sides[1][3]))
+                    return _Branch(
+                        *(self._far(*side, far.file) for side in sides), (sides[0][3], sides[1][3])
+                    )
         except Gone:
             raise
-        except Exception:               # (a disk that does not read, bytes that are not even an entry)
+        except Exception:  # (a disk that does not read, bytes that are not even an entry)
             pass
-        if self._files.get(far.file.number) is far.file:        # (else it was found before, and made again)
+        # (else it was found before, and made again)
+        if self._files.get(far.file.number) is far.file:
             self.damaged = True
-        raise StateDamaged("what this node keeps on disk about balances is damaged; they are worked "
-                           "out again from the blocks")
+        raise StateDamaged(
+            "what this node keeps on disk about balances is damaged; they are worked out again "
+            "from the blocks"
+        )
 
     def _far(self, kind: int, number: int, place: int, node_hash: bytes, said_in: _File = None):
         if kind == _EMPTY and node_hash == bytes(HASH_LEN):
@@ -158,7 +168,9 @@ class Shelf:
             # name others that have gone, and whoever reads it has an old
             # snapshot. (Going by the number it names instead, one flipped bit
             # there was taken for that, and the node stood still for good.)
-            if said_in and (said_in.number < self._first or self._files.get(said_in.number) is not said_in):
+            if said_in and (
+                said_in.number < self._first or self._files.get(said_in.number) is not said_in
+            ):
                 raise Gone("balances that old are not kept")
             raise ValueError("no such file")
         return Far(file, place, node_hash)
@@ -202,7 +214,7 @@ class Shelf:
             batch = _Batch(self._new, below=self._new.number)
             for state in states:
                 self._slice(state._tree, self._tidying, batch)
-            self._due -= batch.done() + 1000        # (an empty one is not free either)
+            self._due -= batch.done() + 1000  # (an empty one is not free either)
             self._tidying += 1
         if self._tidying == SLICES:
             self._last, self._first = self._new, self._new.number
@@ -237,10 +249,20 @@ class Shelf:
         parts = [self._about, struct.pack(">QQI", self._after, written_ever, self._first)]
         # (With how far the tidying has got: a node that was restarted now and
         # then began it anew each time, and had one more file each time.)
-        parts.append(struct.pack(">III", *(0, 0, self._last.number) if self._tidying is None else
-                                 (1 + self._tidying, self._new.number, self._last.number)))
+        parts.append(
+            struct.pack(
+                ">III",
+                *(
+                    (0, 0, self._last.number)
+                    if self._tidying is None
+                    else (1 + self._tidying, self._new.number, self._last.number)
+                ),
+            )
+        )
         used = sorted((n, f.end) for n, f in self._files.items() if n >= self._first)
-        parts.append(struct.pack(">I", len(used)) + b"".join(struct.pack(">IQ", *each) for each in used))
+        parts.append(
+            struct.pack(">I", len(used)) + b"".join(struct.pack(">IQ", *each) for each in used)
+        )
         parts.append(struct.pack(">I", len(kept)))
         for k in kept:
             parts.append(k.block_hash + struct.pack(">QQQ", k.height, k.when, len(k.state)))
@@ -269,10 +291,11 @@ class Shelf:
         everything is empty."""
         try:
             found = self._open()
-        except Exception:               # whatever is wrong with it: the blocks are there
+        except Exception:  # whatever is wrong with it: the blocks are there
             found = None
         if found is None:
-            self._files, self._last, self._new = {}, None, None     # (what was opened is closed first: it may be too many)
+            # (what was opened is closed first: it may be too many)
+            self._files, self._last, self._new = ({}, None, None)
             self.renew()
             return None
         self._remove_others()
@@ -280,8 +303,12 @@ class Shelf:
 
     def _open(self):
         raw = files.read(self._path, MOST_CHECKPOINT)
-        body, check = raw[len(TAG):-HASH_LEN], raw[-HASH_LEN:]
-        if not raw.startswith(TAG) or check != H(b"state-checkpoint", body) or not body.startswith(self._about):
+        body, check = raw[len(TAG) : -HASH_LEN], raw[-HASH_LEN:]
+        if (
+            not raw.startswith(TAG)
+            or check != H(b"state-checkpoint", body)
+            or not body.startswith(self._about)
+        ):
             return None
         at = len(self._about)
 
@@ -290,6 +317,7 @@ class Shelf:
             found = struct.unpack_from(form, body, at)
             at += struct.calcsize(form)
             return found
+
         self._after, written_ever, self._first = take(">QQI")
         tidying, new, last = take(">III")
         for _ in range(take(">I")[0]):
@@ -311,18 +339,19 @@ class Shelf:
             if kind == _PACK:
                 _, size = take(">BH")
                 at += size
-                return body[at - size:at]
+                return body[at - size : at]
             return self._far(*take(_CHILD.format))
+
         kept = []
         for _ in range(take(">I")[0]):
-            block_hash = body[at:at + HASH_LEN]
+            block_hash = body[at : at + HASH_LEN]
             at += HASH_LEN
             height, when, count = take(">QQQ")
             state = State()
             state._tree, state._count = crown(0), count
             kept.append(Kept(block_hash, height, when, state))
-        count, = take(">I")
-        left_out = {body[at + i:at + i + HASH_LEN] for i in range(0, HASH_LEN * count, HASH_LEN)}
+        (count,) = take(">I")
+        left_out = {body[at + i : at + i + HASH_LEN] for i in range(0, HASH_LEN * count, HASH_LEN)}
         at += HASH_LEN * count
         return (kept, written_ever, left_out) if at == len(body) and kept else None
 
@@ -353,19 +382,19 @@ class _Batch:
     """Parts that are written together, and only then let go in memory."""
 
     def __init__(self, file: _File, below: int = 0):
-        self._file, self._below = file, below           # what is in files before that is carried over
+        self._file, self._below = file, below  # what is in files before that is carried over
         self._parts, self._size = [], 0
-        self._moved = {}                # id of a part in memory, or place of a far one -> where it is now
+        self._moved = {}  # id of a part in memory, or place of a far one -> where it is now
         self._fresh, self._swaps = [], []
 
     def replace(self, branch: _Branch, depth: int, side: str) -> None:
         """Have what is on that side of this branch written."""
-        _hash(branch, depth)            # (now it knows its hashes)
+        _hash(branch, depth)  # (now it knows its hashes)
         self._swaps.append((branch, side, self.carry(getattr(branch, side), depth + 1)))
 
     def _add(self, raw: bytes, node_hash: bytes) -> Far:
-        if len(raw) > 0xffff:
-            raise ValueError("a part too large to write")       # (none is: twelve entries)
+        if len(raw) > 0xFFFF:
+            raise ValueError("a part too large to write")  # (none is: twelve entries)
         far = Far(self._file, (self._file.end + self._size) << 16 | len(raw), node_hash)
         self._parts.append(raw)
         self._size += len(raw)
@@ -382,10 +411,14 @@ class _Batch:
             key = node.file.number, node.place
             far = self._moved.get(key)
             if far is None:
-                raw = os.pread(node.file.fd, node.place & 0xffff, node.place >> 16)
-                if raw[:1] != b"P":     # (a pack is copied as it is: whoever reads it checks it)
+                raw = os.pread(node.file.fd, node.place & 0xFFFF, node.place >> 16)
+                if raw[:1] != b"P":  # (a pack is copied as it is: whoever reads it checks it)
                     near = node.file.shelf.fetch(node, depth)
-                    raw = b"B" + _child(self.carry(near.left, depth + 1)) + _child(self.carry(near.right, depth + 1))
+                    raw = (
+                        b"B"
+                        + _child(self.carry(near.left, depth + 1))
+                        + _child(self.carry(near.right, depth + 1))
+                    )
                 far = self._moved[key] = self._add(raw, node.hash)
             return far
         far = self._moved.get(id(node))
@@ -397,7 +430,8 @@ class _Batch:
                 self._swaps += [(node, "left", left), (node, "right", right)]
             else:
                 far = self._add(b"P" + node, _hash(node, depth))
-            self._fresh.append((far, depth, node))      # (held here as well, or another could get its id)
+            # (held here as well, or another could get its id)
+            self._fresh.append((far, depth, node))
             self._moved[id(node)] = far
         return far
 
@@ -412,6 +446,6 @@ class _Batch:
                 raw, at = raw[wrote:], at + wrote
             self._file.end = at
         for branch, side, part in self._swaps:
-            setattr(branch, side, part)     # the same, only elsewhere
+            setattr(branch, side, part)  # the same, only elsewhere
         self._file.shelf._remember(self._fresh)
         return self._size

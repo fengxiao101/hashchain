@@ -2,7 +2,7 @@
 
 A pool holds coin and one token. This module is the arithmetic and nothing
 else: whole numbers in, whole numbers out, no state, no signatures. The
-rules are argued in docs/stage16-plan.md; what must always hold is tried in
+rules are argued in docs/history/stage16-plan.md; what must always hold is tried in
 tests/test_exchange.py:
 
 - **One price for all in a block.** What a payment gets does not depend on
@@ -22,9 +22,9 @@ from bisect import bisect_left
 from math import isqrt
 from typing import NamedTuple
 
-FEE_KEPT = 997                  # of each 1,000 offered, this much trades; the rest stays in the pool
+FEE_KEPT = 997  # of each 1,000 offered, this much trades; the rest stays in the pool
 FEE_OF = 1000
-LOCKED = 1000                   # shares that belong to nobody, for ever, so that a pool is never empty
+LOCKED = 1000  # shares that belong to nobody, for ever, so that a pool is never empty
 
 
 class Pool(NamedTuple):
@@ -34,9 +34,9 @@ class Pool(NamedTuple):
 
 
 class Order(NamedTuple):
-    sells_coin: bool            # or else it sells the token
+    sells_coin: bool  # or else it sells the token
     amount: int
-    least: int                  # of the other thing, or no trade
+    least: int  # of the other thing, or no trade
 
 
 def opening(coin: int, tokens: int):
@@ -53,6 +53,7 @@ def _trades(amount: int) -> int:
 class _Limit:
     """The highest price a buyer pays, or the lowest a seller takes, as the
     fraction over / under. Compared without dividing: exact."""
+
     __slots__ = ("over", "under")
 
     def __init__(self, over: int, under: int):
@@ -67,8 +68,9 @@ class _Limit:
 
 class _Side(NamedTuple):
     """One order, ready to be compared."""
+
     limit: _Limit
-    brings: int                 # what of it trades, the fee taken off
+    brings: int  # what of it trades, the fee taken off
     place: int
 
 
@@ -90,25 +92,31 @@ def _clear(pool: Pool, buyers: list, sellers: list) -> tuple:
     for s in sellers:
         sold[bisect_left(limits, s.limit)] += s.brings
     for i in range(len(limits) - 1, -1, -1):
-        bought[i] += bought[i + 1]              # by all who pay this limit or more
+        bought[i] += bought[i + 1]  # by all who pay this limit or more
     for i in range(1, len(limits)):
-        sold[i] += sold[i - 1]                  # by all who take this limit or less
+        sold[i] += sold[i - 1]  # by all who take this limit or less
 
     def makes(coin, tokens):
         return _Limit(pool.coin + coin, pool.tokens + tokens)
-    low, high = 0, len(limits)                  # the first limit that is not below the price it makes
+
+    low, high = 0, len(limits)  # the first limit that is not below the price it makes
     while low < high:
         middle = (low + high) // 2
         if limits[middle] < makes(bought[middle], sold[middle]):
             low = middle + 1
         else:
             high = middle
-    under = limits[low - 1] if low else None    # the price is between these two, or on one of them
+    under = limits[low - 1] if low else None  # the price is between these two, or on one of them
     over = limits[low] if low < len(limits) else None
     if over is not None and makes(bought[low], sold[low]) == over:
-        return over, [b for b in buyers if not b.limit < over] + [s for s in sellers if not over < s.limit], []
+        return (
+            over,
+            [b for b in buyers if not b.limit < over] + [s for s in sellers if not over < s.limit],
+            [],
+        )
     whole = ([] if over is None else [b for b in buyers if not b.limit < over]) + (
-        [] if under is None else [s for s in sellers if not under < s.limit])
+        [] if under is None else [s for s in sellers if not under < s.limit]
+    )
     price, edge = makes(bought[low], sold[low - 1] if low else 0), []
     if under is not None and price < under:
         price, edge = under, [b for b in buyers if b.limit == under]
@@ -121,8 +129,11 @@ def _room(pool: Pool, orders: list, price: _Limit, whole: list, coin_side: bool)
     """How much those on the edge can bring until they have made `price`."""
     coin = pool.coin + sum(w.brings for w in whole if orders[w.place].sells_coin)
     tokens = pool.tokens + sum(w.brings for w in whole if not orders[w.place].sells_coin)
-    return (tokens * price.over // price.under - coin if coin_side else
-            coin * price.under // price.over - tokens)
+    return (
+        tokens * price.over // price.under - coin
+        if coin_side
+        else coin * price.under // price.over - tokens
+    )
 
 
 def trade(pool: Pool, orders: list) -> tuple:
@@ -155,16 +166,23 @@ def trade(pool: Pool, orders: list) -> tuple:
                     too_late.add(e.place)
         for w in whole:
             sells_coin = orders[w.place].sells_coin
-            got[w.place] = orders[w.place].amount, (w.brings * price.under // price.over if sells_coin else
-                                                    w.brings * price.over // price.under)
+            got[w.place] = orders[w.place].amount, (
+                w.brings * price.under // price.over
+                if sells_coin
+                else w.brings * price.over // price.under
+            )
         coin, tokens = pool.coin, pool.tokens
         for order, g in zip(orders, got):
             if g:
-                coin, tokens = (coin + g[0], tokens - g[1]) if order.sells_coin else (coin - g[1], tokens + g[0])
+                coin, tokens = (
+                    (coin + g[0], tokens - g[1])
+                    if order.sells_coin
+                    else (coin - g[1], tokens + g[0])
+                )
         if not too_late:
             if min(coin, tokens) > 0 and coin * tokens >= pool.coin * pool.tokens:
                 return Pool(coin, tokens, pool.shares), got
-            too_late.add(in_part)       # the rounding of a part would cost the pool more than its fee
+            too_late.add(in_part)  # the rounding of a part would cost the pool more than its fee
         # There was no room for these, or for less than whole units allow. They
         # do not trade, so it must be as if they had not been there. (Fewer
         # each time, so this ends. With nobody on the edge the price is
@@ -206,7 +224,9 @@ def deposit(pool: Pool, offers: list) -> tuple:
     taken of both as fits what the pool holds; the rest goes back."""
     got, coin, tokens, shares = [], 0, 0, 0
     for offered_coin, offered_tokens, least in offers:
-        made = min(offered_coin * pool.shares // pool.coin, offered_tokens * pool.shares // pool.tokens)
+        made = min(
+            offered_coin * pool.shares // pool.coin, offered_tokens * pool.shares // pool.tokens
+        )
         if made < max(1, least):
             got.append(None)
             continue

@@ -33,7 +33,7 @@ class FakePeer:
         self.replies, self.asked = replies, []
 
     def __call__(self, method, url, payload=None, **_):
-        path = url[len("http://fake"):]
+        path = url[len("http://fake") :]
         self.asked.append(path)
         reply = self.replies(path) if callable(self.replies) else self.replies[path]
         return 200, reply
@@ -69,16 +69,21 @@ class HardeningTests(unittest.TestCase):
         return n
 
     def status(self, work, tip=b"\x05" * 32):
-        return {"chain_id": PARAMS.chain_id.hex(), "height": 10**6, "work": str(work),
-                "tip": tip.hex()}
+        return {
+            "chain_id": PARAMS.chain_id.hex(),
+            "height": 10**6,
+            "work": str(work),
+            "tip": tip.hex(),
+        }
 
     # ---- sync ----
 
     def test_peer_claiming_work_without_doing_it_gets_no_downloads(self):
         victim = self.node(blocks=2)
         fake = unsolved(forge(victim.chain, miner=OTHER, solve=False).header)
-        peer = FakePeer({"/status": self.status(10**40),
-                         "/headers/from/3": {"headers": [fake.encode().hex()]}})
+        peer = FakePeer(
+            {"/status": self.status(10**40), "/headers/from/3": {"headers": [fake.encode().hex()]}}
+        )
         victim.peers = ["http://fake"]
         with peer:
             victim.sync_once()
@@ -95,14 +100,19 @@ class HardeningTests(unittest.TestCase):
             if path == "/status":
                 return self.status(10**40)
             height = int(path.rsplit("/", 1)[1])
-            return {"headers": [lighter.blocks[h].header.encode().hex()
-                                for h in lighter.main[height:height + 500]]}
+            return {
+                "headers": [
+                    lighter.blocks[h].header.encode().hex()
+                    for h in lighter.main[height : height + 500]
+                ]
+            }
+
         victim.peers = ["http://fake"]
         with FakePeer(replies) as peer:
             victim.sync_once()
         self.assertEqual(victim.chain.height, 3)
         self.assertFalse([p for p in peer.asked if p.startswith("/block/")])
-        self.assertIn("/headers/from/1", peer.asked)               # it did look back to the fork
+        self.assertIn("/headers/from/1", peer.asked)  # it did look back to the fork
 
     def test_peer_whose_blocks_do_not_match_its_headers(self):
         honest, victim = self.node(blocks=3), self.node()
@@ -113,9 +123,14 @@ class HardeningTests(unittest.TestCase):
                 return self.status(10**40)
             if path.startswith("/headers/from/"):
                 height = int(path.rsplit("/", 1)[1])
-                return {"headers": [honest.chain.blocks[h].header.encode().hex()
-                                    for h in honest.chain.main[height:height + 500]]}
+                return {
+                    "headers": [
+                        honest.chain.blocks[h].header.encode().hex()
+                        for h in honest.chain.main[height : height + 500]
+                    ]
+                }
             return {"block": decoy.encode().hex()}
+
         victim.peers = ["http://fake"]
         with FakePeer(replies):
             victim.sync_once()
@@ -124,8 +139,13 @@ class HardeningTests(unittest.TestCase):
     def test_malformed_header_replies(self):
         victim = self.node(blocks=1)
         victim.peers = ["http://fake"]
-        for reply in ({"headers": "nope"}, {"headers": ["zz"]}, {"headers": ["00" * 10]},
-                      {"headers": ["00"] * 501}, {}):
+        for reply in (
+            {"headers": "nope"},
+            {"headers": ["zz"]},
+            {"headers": ["00" * 10]},
+            {"headers": ["00"] * 501},
+            {},
+        ):
             with FakePeer({"/status": self.status(10**40), "/headers/from/2": reply}):
                 victim.sync_once()
             self.assertEqual(victim.chain.height, 1)
@@ -145,15 +165,15 @@ class HardeningTests(unittest.TestCase):
         node_module.MAX_PUSH_DEPTH = 2
         try:
             n = self.node(blocks=6, serve=True)
-            old = side_block(n.chain, n.chain.main[1], OTHER)        # height 2, tip is 6
+            old = side_block(n.chain, n.chain.main[1], OTHER)  # height 2, tip is 6
             with self.assertRaisesRegex(Invalid, "too far below the tip"):
                 n.submit_block(old)
             status, _ = http_json("POST", n.url + "/block", {"block": old.encode().hex()})
             self.assertEqual(status, 400)
             self.assertNotIn(old.hash, n.chain.blocks)
-            near = side_block(n.chain, n.chain.main[4], OTHER)       # height 5: close enough
+            near = side_block(n.chain, n.chain.main[4], OTHER)  # height 5: close enough
             self.assertTrue(n.submit_block(near, relay=False))
-            late = self.node()                                       # a new node still catches up
+            late = self.node()  # a new node still catches up
             late.peers = [n.url]
             late.sync_once()
             self.assertEqual(late.chain.tip, n.chain.tip)
@@ -170,13 +190,13 @@ class HardeningTests(unittest.TestCase):
         n.pool.fee_rate, pool.MAX_COUNT = 1, 2
         try:
             with self.assertRaisesRegex(Invalid, "fee too low"):
-                n.submit_tx(self.a.pay(MINER, 5, nonce=0, fee=7))    # about 7.9 kB needs 8
+                n.submit_tx(self.a.pay(MINER, 5, nonce=0, fee=7))  # about 7.9 kB needs 8
             n.submit_tx(self.a.pay(MINER, 5, nonce=0, fee=10))
             n.submit_tx(self.b.pay(MINER, 5, nonce=0, fee=20))
             with self.assertRaisesRegex(Invalid, "pool is full"):
                 n.submit_tx(self.c.pay(MINER, 5, nonce=0, fee=9))
             with self.assertRaisesRegex(Invalid, "pool is full"):
-                n.submit_tx(self.c.pay(MINER, 5, nonce=0, fee=10))   # a tie does not evict
+                n.submit_tx(self.c.pay(MINER, 5, nonce=0, fee=10))  # a tie does not evict
             n.submit_tx(self.c.pay(MINER, 5, nonce=0, fee=30))
             self.assertEqual(sorted(t.fee for t in n.pool.payments()), [20, 30])
             self.assertEqual(len(n.pool.items), 2)
@@ -203,7 +223,7 @@ class HardeningTests(unittest.TestCase):
         for s in idle:
             s.close()
         time.sleep(0.5)
-        self.assertEqual(http_json("GET", n.url + "/status")[0], 200)   # slots came back
+        self.assertEqual(http_json("GET", n.url + "/status")[0], 200)  # slots came back
 
     def test_data_folder_cannot_be_shared(self):
         with tempfile.TemporaryDirectory() as datadir:

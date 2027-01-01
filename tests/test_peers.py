@@ -4,9 +4,20 @@ the node, fill its table, or point it at something that is not a peer."""
 import random
 import unittest
 
-from hashchain.peers import (GOOD_PEER_GRACE, MAX_FAILURES, MAX_HEARSAY_PER_RANGE, MAX_KNOWN, MAX_OUTBOUND, MAX_OUTBOUND_PER_RANGE,
-                             MAX_PER_RANGE, MAX_PER_SOURCE, MAX_SHARED, AddressBook, network_range,
-                             parse_peer)
+from hashchain.peers import (
+    GOOD_PEER_GRACE,
+    MAX_FAILURES,
+    MAX_HEARSAY_PER_RANGE,
+    MAX_KNOWN,
+    MAX_OUTBOUND,
+    MAX_OUTBOUND_PER_RANGE,
+    MAX_PER_RANGE,
+    MAX_PER_SOURCE,
+    MAX_SHARED,
+    AddressBook,
+    network_range,
+    parse_peer,
+)
 
 
 def url(a, b, c=1, d=1, port=8001):
@@ -20,20 +31,45 @@ def book(anchors=(), allow_private=False, seed=1):
 class AddressRules(unittest.TestCase):
     def test_only_a_bare_public_ip_and_port(self):
         self.assertIsNotNone(parse_peer("http://8.8.8.8:8001"))
-        for bad in ("https://8.8.8.8:8001", "http://8.8.8.8", "http://8.8.8.8:80",
-                    "http://8.8.8.8:8001/", "http://8.8.8.8:8001/admin", "http://8.8.8.8:8001?x=1",
-                    "http://user:pw@8.8.8.8:8001", "http://example.com:8001", "http://[::1]:8001",
-                    "http://8.8.8.8:99999", "http://8.8.8.8:0", "http://008.8.8.8:8001",
-                    "http://8.8.8:8001", "http://999.8.8.8:8001", " http://8.8.8.8:8001",
-                    "http://8.8.8.8:8001\n", "http://8.8.8.8:8001#x", "file:///etc/passwd",
-                    "http://0.0.0.0:8001", "http://224.0.0.1:8001", "http://255.255.255.255:8001",
-                    "", None, 5, ["http://8.8.8.8:8001"], "http://8.8.8.8:8001" + " " * 50,
-                    "http://٨.8.8.8:8001"):
+        for bad in (
+            "https://8.8.8.8:8001",
+            "http://8.8.8.8",
+            "http://8.8.8.8:80",
+            "http://8.8.8.8:8001/",
+            "http://8.8.8.8:8001/admin",
+            "http://8.8.8.8:8001?x=1",
+            "http://user:pw@8.8.8.8:8001",
+            "http://example.com:8001",
+            "http://[::1]:8001",
+            "http://8.8.8.8:99999",
+            "http://8.8.8.8:0",
+            "http://008.8.8.8:8001",
+            "http://8.8.8:8001",
+            "http://999.8.8.8:8001",
+            " http://8.8.8.8:8001",
+            "http://8.8.8.8:8001\n",
+            "http://8.8.8.8:8001#x",
+            "file:///etc/passwd",
+            "http://0.0.0.0:8001",
+            "http://224.0.0.1:8001",
+            "http://255.255.255.255:8001",
+            "",
+            None,
+            5,
+            ["http://8.8.8.8:8001"],
+            "http://8.8.8.8:8001" + " " * 50,
+            "http://٨.8.8.8:8001",
+        ):
             self.assertIsNone(parse_peer(bad), bad)
 
     def test_private_and_loopback_only_when_the_operator_allows(self):
-        for private in ("http://127.0.0.1:8001", "http://10.0.0.5:8001", "http://192.168.1.9:8001",
-                        "http://172.16.0.1:8001", "http://169.254.169.254:8001"):
+        for private in (
+            "http://127.0.0.1:8001",
+            "http://10.0.0.5:8001",
+            "http://192.168.1.9:8001",
+            "http://172.16.0.1:8001",
+            "http://169.254.169.254:8001",
+        ):
             self.assertIsNone(parse_peer(private), private)
             self.assertFalse(book().add(private, "s"))
         self.assertIsNotNone(parse_peer("http://127.0.0.1:8001", allow_private=True))
@@ -49,7 +85,7 @@ class Surrounding(unittest.TestCase):
     def test_one_network_range_can_hold_only_a_few(self):
         b = book()
         kept = sum(b.add(url(45, 67, i // 250, i % 250 + 1), f"source{i}") for i in range(2000))
-        self.assertEqual(kept, MAX_HEARSAY_PER_RANGE)       # addresses others merely listed
+        self.assertEqual(kept, MAX_HEARSAY_PER_RANGE)  # addresses others merely listed
         # Nodes announcing themselves fill the rest of the range, then
         # replace hearsay, and that is all the range can ever hold.
         kept = sum(b.add(url(45, 67, 9, i + 1), f"hello:45.67.9.{i + 1}") for i in range(200))
@@ -63,7 +99,7 @@ class Surrounding(unittest.TestCase):
         for i in range(200):
             b.add(url(77, 5, 1, i + 1), f"liar{i}")
         self.assertTrue(b.add(url(77, 5, 9, 9), "hello:77.5.9.9"))
-        for i in range(40):                                 # and many more real nodes
+        for i in range(40):  # and many more real nodes
             b.add(url(77, 5, 8, i + 1), f"hello:77.5.8.{i + 1}")
         real = sum(1 for e in b._entries.values() if e.source.startswith("hello:"))
         self.assertEqual(real, MAX_PER_RANGE)
@@ -102,8 +138,12 @@ class Surrounding(unittest.TestCase):
         request advanced, so an attacker could keep the one or two spare
         places on the same kind for ever."""
         for anchors, extra in ((7, 3), (6, 1), (7, 1), (6, 3)):
-            b = AddressBook([f"http://203.0.{i}.5:8001" for i in range(anchors)], False,
-                            random.Random(anchors * 10 + extra), clock=lambda: 0)
+            b = AddressBook(
+                [f"http://203.0.{i}.5:8001" for i in range(anchors)],
+                False,
+                random.Random(anchors * 10 + extra),
+                clock=lambda: 0,
+            )
             working, failing, untried = url(40, 1), url(100, 1), url(150, 1)
             for u in (working, failing):
                 b.add(u, "s" + u)
@@ -112,9 +152,9 @@ class Surrounding(unittest.TestCase):
             b.add(untried, "u")
             visits = {working: 0, failing: 0, untried: 0}
             for _ in range(2000):
-                for u in b.outbound()[anchors:]:        # the round the node acts on
+                for u in b.outbound()[anchors:]:  # the round the node acts on
                     visits[u] += 1
-                for _ in range(extra):                  # the attacker's extra looks
+                for _ in range(extra):  # the attacker's extra looks
                     b.outbound()
             for u, count in visits.items():
                 self.assertGreater(count, 200, (anchors, extra, u))
@@ -126,8 +166,12 @@ class Surrounding(unittest.TestCase):
         for anchors in range(0, 8):
             rng = random.Random(anchors)
             now = [0]
-            b = AddressBook([f"http://203.0.{i}.5:8001" for i in range(anchors)], False, rng,
-                            clock=lambda: now[0])
+            b = AddressBook(
+                [f"http://203.0.{i}.5:8001" for i in range(anchors)],
+                False,
+                rng,
+                clock=lambda: now[0],
+            )
             honest = [url(100 + i, 1) for i in range(20)]
             evil = [url(40 + i, 1) for i in range(8)]
             for i, u in enumerate(honest + evil):
@@ -235,7 +279,7 @@ class Surrounding(unittest.TestCase):
                     (b.mark_bad if rng.random() < 0.02 else b.mark_good)(u)
                 else:
                     visited_untried.add(u)
-                    b.mark_good(u)              # the untried ones are honest too
+                    b.mark_good(u)  # the untried ones are honest too
         self.assertEqual(visited_untried, set(untried))
         # 7 places a round beside the anchor: honest peers must hold most of
         # them over time, as they are most of the table.
@@ -278,7 +322,7 @@ class Housekeeping(unittest.TestCase):
         for u in (honest, other):
             b.add(u, "s" + u)
             b.mark_good(u)
-        for _ in range(500):                    # unreachable for a long while
+        for _ in range(500):  # unreachable for a long while
             now[0] += 2
             b.mark_bad(honest)
         self.assertIn(honest, b)
@@ -286,7 +330,7 @@ class Housekeeping(unittest.TestCase):
         # but is not passed on to others.
         self.assertEqual(sorted(b.outbound()), sorted([other, honest]))
         self.assertEqual(b.share(), [other])
-        b.mark_good(honest)                     # it comes back
+        b.mark_good(honest)  # it comes back
         self.assertEqual(sorted(b.share()), sorted([honest, other]))
         # Only a full day of continuous failure removes it.
         b.mark_bad(honest)
@@ -322,7 +366,7 @@ class Housekeeping(unittest.TestCase):
         self.assertEqual(len(b), MAX_KNOWN)
         for u in list(b._entries):
             b.mark_good(u)
-        self.assertFalse(b.add(url(200, 200, 200, 200), "new"))     # full of peers that answered
+        self.assertFalse(b.add(url(200, 200, 200, 200), "new"))  # full of peers that answered
 
 
 if __name__ == "__main__":

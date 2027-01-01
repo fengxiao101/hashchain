@@ -18,15 +18,16 @@ from .encoding import H
 @dataclass(frozen=True)
 class Event:
     height: int
-    what: str               # "mined", "in", "out", "locked"; "claimed" (by this address), "given" (claimed from it),
-                            # "refunded" (to it), "lost" (refunded to another); "claim?", "trade", "other";
-                            # "vaulted" (by or for this address), "asked" (of its vault, or for it), "vault-in" and "vault-out"
-                            # (paid from a vault), "rescued" (by it), "unpaid" (rescued from its vault), "vault?"
-    amount: int = None      # None: the block does not say
-    asset: bytes = ZERO_HASH            # ZERO_HASH: coin
-    other: bytes = None     # who paid, or was paid, or locked it
+    # "mined", "in", "out", "locked"; "claimed" (by this address), "given" (claimed from it),
+    # "refunded" (to it), "lost" (refunded to another); "claim?", "trade", "other"; "vaulted" (by or
+    # for this address), "asked" (of its vault, or for it), "vault-in" and "vault-out" (paid from a
+    # vault), "rescued" (by it), "unpaid" (rescued from its vault), "vault?"
+    what: str
+    amount: int = None  # None: the block does not say
+    asset: bytes = ZERO_HASH  # ZERO_HASH: coin
+    other: bytes = None  # who paid, or was paid, or locked it
     tx: Tx = None
-    escrow: bytes = None    # or the vault's
+    escrow: bytes = None  # or the vault's
 
 
 def in_block(block, address: bytes, params, escrows: dict) -> list:
@@ -58,7 +59,7 @@ def in_block(block, address: bytes, params, escrows: dict) -> list:
             asset, amount, by, payee = known
             gets, others = ("claimed", "given") if tx.kind == CLAIM else ("refunded", "lost")
             if tx.kind == REFUND:
-                by, payee = payee, by               # now `payee` is who gets it, `by` the other one
+                by, payee = payee, by  # now `payee` is who gets it, `by` the other one
             if address == payee:
                 found.append(Event(height, gets, amount, asset, by, tx, tx.action[1]))
             if address == by:
@@ -68,7 +69,17 @@ def in_block(block, address: bytes, params, escrows: dict) -> list:
             made = H(b"vault", tx.txid)
             escrows[made] = [asset, amount, sender, rescuer, 0, ZERO_HASH]
             if address in (sender, rescuer):
-                found.append(Event(height, "vaulted", amount, asset, rescuer if address == sender else sender, tx, made))
+                found.append(
+                    Event(
+                        height,
+                        "vaulted",
+                        amount,
+                        asset,
+                        rescuer if address == sender else sender,
+                        tx,
+                        made,
+                    )
+                )
         elif tx.kind in (ASK, PAY, RESCUE):
             name = tx.action[1]
             known = escrows.get(name)
@@ -76,23 +87,55 @@ def in_block(block, address: bytes, params, escrows: dict) -> list:
                 if known:
                     known[4:] = tx.action[2:]
                 if address in (sender, tx.action[3], known and known[3]):
-                    found.append(Event(height, "asked", tx.action[2], known and known[0], tx.action[3], tx, name))
-                elif known is None:         # (whose rescue key could it be? It does not say)
+                    found.append(
+                        Event(
+                            height,
+                            "asked",
+                            tx.action[2],
+                            known and known[0],
+                            tx.action[3],
+                            tx,
+                            name,
+                        )
+                    )
+                elif known is None:  # (whose rescue key could it be? It does not say)
                     found.append(Event(height, "vault?", None, None, sender, tx, name))
-            elif known is None:             # (it says neither how much nor, for a payment, to whom)
+            elif known is None:  # (it says neither how much nor, for a payment, to whom)
                 found.append(Event(height, "vault?", None, None, sender, tx, name))
             else:
                 asset, amount, owner, rescuer, asked, to = known
                 gone, payee = (asked, to) if tx.kind == PAY else (amount, rescuer)
                 known[1:] = amount - gone, owner, rescuer, 0, ZERO_HASH
                 if address == payee:
-                    found.append(Event(height, "vault-in" if tx.kind == PAY else "rescued", gone, asset, owner, tx, name))
+                    found.append(
+                        Event(
+                            height,
+                            "vault-in" if tx.kind == PAY else "rescued",
+                            gone,
+                            asset,
+                            owner,
+                            tx,
+                            name,
+                        )
+                    )
                 if address == owner:
-                    found.append(Event(height, "vault-out" if tx.kind == PAY else "unpaid", gone, asset, payee, tx, name))
+                    found.append(
+                        Event(
+                            height,
+                            "vault-out" if tx.kind == PAY else "unpaid",
+                            gone,
+                            asset,
+                            payee,
+                            tx,
+                            name,
+                        )
+                    )
         elif sender == address:
             found.append(Event(height, "trade" if tx.kind in TRADES else "other", tx=tx))
     if block.header.miner == address:
-        found.append(Event(height, "mined", params.reward_at(height) + sum(tx.fee for tx in block.txs)))
+        found.append(
+            Event(height, "mined", params.reward_at(height) + sum(tx.fee for tx in block.txs))
+        )
     return found
 
 
@@ -106,7 +149,8 @@ def read(header_at, block_of, params, address: bytes, low: int, high: int) -> tu
         block = block_of(header_at(height))
         if block is None:
             missing.append(height)
-            # What was asked of a vault in there, or left it, is not known. So nothing is, from here on.
+            # What was asked of a vault in there, or left it, is not known. So nothing is, from here
+            # on.
             for name in [name for name, what in escrows.items() if isinstance(what, list)]:
                 del escrows[name]
         else:

@@ -14,11 +14,11 @@ whoever reads it has the coins.
 
 from .encoding import H
 
-LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"       # no I, L, O or U
+LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # no I, L, O or U
 ALIKE = str.maketrans({"I": "1", "L": "1", "O": "0", " ": None, "-": None, "\t": None})
 VERSION = 1
-HELD = 10                   # bytes of the key in a line: sixteen letters
-CHECK = 4                   # letters of its check: one slip in a million gets by, and then the digest finds it
+HELD = 10  # bytes of the key in a line: sixteen letters
+CHECK = 4  # letters of its check: one slip in a million gets by, and then the digest finds it
 
 
 class BadLine(ValueError):
@@ -43,11 +43,11 @@ def _digest(kind: int, secret: bytes) -> bytes:
 def lines_of(kind: int, secret: bytes) -> list:
     """The sheet for a secret of `kind` (which says how long it is)."""
     parts = [bytes([VERSION, kind, len(secret)]) + _digest(kind, secret)]
-    parts += [secret[i:i + HELD] for i in range(0, len(secret), HELD)]
+    parts += [secret[i : i + HELD] for i in range(0, len(secret), HELD)]
     sheet = []
     for place, part in enumerate(parts):
         text = _letters(part) + _check(place, part)
-        sheet.append(" ".join(text[i:i + 4] for i in range(0, len(text), 4)))
+        sheet.append(" ".join(text[i : i + 4] for i in range(0, len(text), 4)))
     return sheet
 
 

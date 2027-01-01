@@ -11,14 +11,258 @@ from ..net import http_json
 from .nodes import Nodes
 from .record import Entry, _sure
 from .view import SLOW_CLOCK, _noted, likely_now, need_vouched
-from .words import DEAD_DEPTH, UNTIL_FINAL, Done, Gone, NotShown, NumberTaken, Over, Refused, SecretOut, Shallow, Stop
+from .words import (
+    DEAD_DEPTH,
+    UNTIL_FINAL,
+    Done,
+    Gone,
+    NotShown,
+    NumberTaken,
+    Over,
+    Refused,
+    SecretOut,
+    Shallow,
+    Stop,
+)
 
-ROUND_SECONDS = 30          # longest one look at the chain may take while watching it
-OFFER_AGAIN = 15            # seconds between giving nodes the payment again while waiting
+ROUND_SECONDS = 30  # longest one look at the chain may take while watching it
+OFFER_AGAIN = 15  # seconds between giving nodes the payment again while waiting
 
 
-def await_mined(entry: Entry, known: set, params: Params, nodes: Nodes, view, wait: float,
-                need: int, say=print, offered: float = None) -> int:
+class _Watch:
+    """A payment on its way, and what was seen of it so far."""
+
+    def __init__(self, entry, known, params, nodes, view, wait, need, say, offered):
+        self.entry, self.tx, self.known = entry, entry.tx, known
+        self.params, self.nodes, self.view = params, nodes, view
+        self.wait, self.deadline, self.need, self.say = wait, steady() + wait, need, say
+        self.offered = steady() if offered is None else offered
+        self.client = None  # looked for below, where a node that is away ends nothing
+        self.examined = {}  # block -> what was in it: see `_look_in`
+        self.seen = None  # the height at which it is mined, as far as is known
+        self.told = False
+
+    def until_mined(self) -> int:
+        while True:
+            try:
+                self.client = self.view(self.client, min(self.deadline, steady() + ROUND_SECONDS))
+                need_vouched(self.client, "saying what became of a payment")
+                complete, by_other = self._walk()
+                if self.seen is not None and (
+                    self.client.height - self.seen + 1 >= self.need
+                    or self.client.final >= self.seen
+                ):
+                    self._say_mined(by_other)
+                    return self.seen
+                if self.seen is None and complete:
+                    self._not_mined_yet()
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, Invalid):
+                pass  # a node is away, busy, or sent junk: keep watching
+            except Stop as stop:
+                # (those: a node away or changing)
+                if not str(stop).startswith(("error:", "STOPPED:")):
+                    raise
+            if steady() >= self.deadline:
+                self._out_of_time()
+            time.sleep(
+                min(2, max(0.2, self.params.block_seconds / 2), max(0.05, self.deadline - steady()))
+            )
+
+    def _say_mined(self, by_other: bool) -> None:
+        deep, final = self.client.height - self.seen + 1, self.client.final >= self.seen
+        if by_other:
+            did = "claimed" if self.tx.kind == CLAIM else "sent back"
+            self.say(
+                f"{did}: another {self.tx.kind} of this escrow was mined in block {self.seen}, "
+                f"{deep} blocks deep. Whoever sent it, it pays the same person"
+            )
+            return
+        if not self.client.params.notaries:
+            sure = "a deeper block is harder to undo"
+        elif final:
+            sure = "enough of your notaries signed what came of it: it is final"
+        else:
+            sure = "your notaries have not signed so far yet: until then it can be undone"
+        self.say(
+            f"mined: this payment is in block {self.seen}, {deep} blocks deep (block and headers "
+            f"checked; {sure})"
+        )
+
+    def _left(self) -> float:
+        remaining = self.deadline - steady()
+        if remaining <= 0:
+            raise TimeoutError("out of time")
+        return remaining
+
+    def _look_in(self, header) -> tuple:
+        """(ids in the block, id of the payment in it with our number, how
+        it settled the escrow we claim: a claim, a refund, or None)."""
+        block_hash = header.hash
+        if block_hash not in self.examined:
+            block = self.nodes.block(self.params, header, min(self._left(), ROUND_SECONDS))
+            ours = [
+                t.txid for t in block.txs if t.sender == self.tx.sender and t.nonce == self.tx.nonce
+            ]
+            settled = [
+                t.kind
+                for t in block.txs
+                if self.tx.kind in (CLAIM, REFUND)
+                and t.kind in (CLAIM, REFUND)
+                and t.action[1] == self.tx.action[1]
+            ]
+            self.examined[block_hash] = (
+                {t.txid for t in block.txs},
+                ours[0] if ours else None,
+                settled[0] if settled else None,
+            )
+        return self.examined[block_hash]
+
+    def _walk(self) -> tuple:
+        """Look for it from the tip down. Returns (whether the walk came to what was known at
+        sending, whether it was somebody else's payment that settled the escrow)."""
+        self.seen, complete, taken, by_other = None, False, None, False
+        for height in range(self.client.height, self.client.base - 1, -1):
+            if height == 0 or self.client.hash_at(height) in self.known:
+                complete = True
+                break
+            ids, took_number, settled = self._look_in(self.client.at(height))
+            rival = next((r for r in self.entry.rivals if r in ids), None)
+            # by whichever version, and whoever sent it: it pays
+            if settled == self.tx.kind and settled:
+                self.seen, by_other = height, self.tx.txid not in ids and rival is None
+                break
+            if settled:
+                self._settled_otherwise(height, settled)
+                complete = False  # it may yet be undone
+                break
+            if rival is not None:
+                raise Stop(
+                    f"NOT MINED: an earlier version of this payment (id {rival.hex()[:16]}...) was "
+                    f"mined instead, in block {height}. {self._fragile()}"
+                )
+            if self.tx.txid in ids:
+                self.seen = height
+                break
+            if took_number is not None:  # seen in the block itself, not inferred
+                if self.tx.kind == CLAIM:  # the escrow may have been settled further down
+                    taken = taken or height
+                    continue
+                raise NumberTaken(
+                    f"NOT MINED: block {height} holds another payment from this key with number "
+                    f"{self.tx.nonce}. {self._fragile()}"
+                )
+        if taken is not None and self.seen is None and complete:
+            raise NumberTaken(
+                f"NOT MINED: block {taken} holds another payment from this key with number "
+                f"{self.tx.nonce}. The escrow is still there to be claimed under the next number."
+            )
+        return complete, by_other
+
+    def _settled_otherwise(self, height: int, settled: str) -> None:
+        """The escrow went the other way, in the block at this height. Unless that may yet be
+        undone, it is over."""
+        if self.client.final < height and (
+            self.params.notaries or self.client.height - height + 1 < self.need
+        ):
+            if not self.told and self.client.height - height + 1 >= self.need:
+                self.told = True
+                self.say(
+                    f"the escrow was {'sent back' if settled == REFUND else 'claimed'} in block "
+                    f"{height}, but your notaries have not signed so far. Until they do that can "
+                    "be undone, so this goes on"
+                )
+            return
+        raise Over(
+            f"NOT CLAIMED IN TIME: the escrow was sent back to whoever made it, in block {height}."
+            if settled == REFUND
+            else f"NOT SENT BACK: the escrow was claimed in time, in block {height}."
+        )
+
+    def _fragile(self) -> str:
+        settles = (
+            "your notaries have signed so far"
+            if self.params.notaries
+            else f"it is {DEAD_DEPTH} blocks deep"
+        )
+        return (
+            f"This version never can be, unless that block is undone; once {settles} it cannot. "
+            "(The wallet waits for that before it lets you send the same again.)"
+        )
+
+    def _not_mined_yet(self) -> None:
+        # Every block since sending has been looked through, and our
+        # number is in none of them. The deep ones need no second
+        # look; and one of them must stay known, however long this
+        # lasts, or the walk has nowhere to stop.
+        if self.client.height - DEAD_DEPTH >= self.client.base:
+            self.known.add(self.client.hash_at(self.client.height - DEAD_DEPTH))
+            recent = {
+                self.client.hash_at(h)
+                for h in range(self.client.height - DEAD_DEPTH, self.client.height + 1)
+            }
+            for block_hash in [h for h in self.examined if h not in recent]:
+                del self.examined[block_hash]
+        if self.tx.expires and self.tx.expires < _sure(self.client):
+            raise Over(
+                f"NOT MINED, and it never will be: its last block was {self.tx.expires}. Send it "
+                "again if it is still wanted."
+            )
+        # (then no block can take it)
+        late = self.tx.kind == CLAIM and self.client.height >= self.tx.expires
+        if not late and steady() - self.offered > min(OFFER_AGAIN, self.params.block_seconds):
+            self.offered = steady()
+            self.nodes.rested()
+            outcome, reason = self.nodes.offer(self.tx, min(self._left(), ROUND_SECONDS))
+            if self.tx.kind == CLAIM and (self.nodes.own_said or outcome) == "refused":
+                raise Refused(f"the node does not take the claim as it stands: {reason}.")
+
+    def _out_of_time(self) -> None:
+        if self.seen is not None and self.need == UNTIL_FINAL:
+            raise Stop(
+                f"NOT FINAL after {int(self.wait)} seconds. The payment is in block {self.seen}, "
+                f"{self.client.height - self.seen + 1} deep, and your notaries have not signed so "
+                "far. 'notaries' shows whether they are away, 'history' what became of the "
+                "payment. Do not send it again"
+            )
+        depth = (
+            f" It was seen {self.client.height - self.seen + 1} blocks deep; {self.need} were "
+            "asked for."
+            if self.seen is not None
+            else ""
+        )
+        raise Stop(
+            f"NOT MINED after {int(self.wait)} seconds.{depth} The payment may still be mined"
+            + (f", up to block {self.tx.expires}" if self.tx.expires else "")
+            + (
+                ". The chain shown is past that, but your notaries have not signed so far, and "
+                "theirs may hold it"
+                if self.params.notaries
+                and self.tx.expires
+                and self.client is not None
+                and self.client.height > self.tx.expires
+                else ""
+            )
+            + ". It is on record. "
+            + (
+                "Do not send it again; check later, or use 'bump' to pay more for it."
+                if self.tx.kind != CLAIM
+                else "ITS SECRET IS OUT: run the same claim again now, and leave it running. That "
+                "is safe: an escrow can be settled only once."
+            )
+        )
+
+
+def await_mined(
+    entry: Entry,
+    known: set,
+    params: Params,
+    nodes: Nodes,
+    view,
+    wait: float,
+    need: int,
+    say=print,
+    offered: float = None,
+) -> int:
     """A node taking a payment is not a block taking it. Watch the chain
     until this payment is `need` blocks deep, or is certainly dead, or time
     runs out; say which. Returns the height it was mined at.
@@ -28,132 +272,19 @@ def await_mined(entry: Entry, known: set, params: Params, nodes: Nodes, view, wa
     for by its id. The walk goes back to where the chain joins what was
     known, so a reorganisation hides nothing.
     """
-    tx, deadline = entry.tx, steady() + wait
-    client = None                   # looked for below, where a node that is away ends nothing
-    examined, offered, told = {}, steady() if offered is None else offered, False
-
-    def left() -> float:
-        remaining = deadline - steady()
-        if remaining <= 0:
-            raise TimeoutError("out of time")
-        return remaining
-
-    def look_in(header) -> tuple:
-        """(ids in the block, id of the payment in it with our number, how
-        it settled the escrow we claim: a claim, a refund, or None)."""
-        block_hash = header.hash
-        if block_hash not in examined:
-            block = nodes.block(params, header, min(left(), ROUND_SECONDS))
-            ours = [t.txid for t in block.txs if t.sender == tx.sender and t.nonce == tx.nonce]
-            settled = [t.kind for t in block.txs if tx.kind in (CLAIM, REFUND)
-                       and t.kind in (CLAIM, REFUND) and t.action[1] == tx.action[1]]
-            examined[block_hash] = ({t.txid for t in block.txs}, ours[0] if ours else None,
-                                    settled[0] if settled else None)
-        return examined[block_hash]
-
-    seen = None
-    while True:
-        try:
-            client = view(client, min(deadline, steady() + ROUND_SECONDS))
-            need_vouched(client, "saying what became of a payment")
-            seen, complete, taken, by_other = None, False, None, False
-            for height in range(client.height, client.base - 1, -1):
-                if height == 0 or client.hash_at(height) in known:
-                    complete = True
-                    break
-                ids, took_number, settled = look_in(client.at(height))
-                rival = next((r for r in entry.rivals if r in ids), None)
-                if settled == tx.kind and settled:  # by whichever version, and whoever sent it: it pays
-                    seen, by_other = height, tx.txid not in ids and rival is None
-                    break
-                if settled:                     # the other way
-                    if client.final < height and (params.notaries or client.height - height + 1 < need):
-                        complete = False        # it may yet be undone
-                        if not told and client.height - height + 1 >= need:
-                            told = True
-                            say(f"the escrow was {'sent back' if settled == REFUND else 'claimed'} in block {height}, but your notaries "
-                                f"have not signed so far. Until they do that can be undone, so this goes on")
-                        break
-                    raise Over(f"NOT CLAIMED IN TIME: the escrow was sent back to whoever made it, in "
-                               f"block {height}." if settled == REFUND else
-                               f"NOT SENT BACK: the escrow was claimed in time, in block {height}.")
-                fragile = (f"This version never can be, unless that block is undone; once "
-                           f"{'your notaries have signed so far' if params.notaries else f'it is {DEAD_DEPTH} blocks deep'} it cannot. (The wallet waits for that before "
-                           f"it lets you send the same again.)")
-                if rival is not None:
-                    raise Stop(f"NOT MINED: an earlier version of this payment (id "
-                               f"{rival.hex()[:16]}...) was mined instead, in block {height}. {fragile}")
-                if tx.txid in ids:
-                    seen = height
-                    break
-                if took_number is not None:     # seen in the block itself, not inferred
-                    if tx.kind == CLAIM:        # the escrow may have been settled further down
-                        taken = taken or height
-                        continue
-                    raise NumberTaken(f"NOT MINED: block {height} holds another payment from this key "
-                                      f"with number {tx.nonce}. {fragile}")
-            if taken is not None and seen is None and complete:
-                raise NumberTaken(f"NOT MINED: block {taken} holds another payment from this key with "
-                                  f"number {tx.nonce}. The escrow is still there to be claimed under the "
-                                  f"next number.")
-            if seen is not None and (client.height - seen + 1 >= need or client.final >= seen):
-                deep = client.height - seen + 1
-                say(f"{'claimed' if tx.kind == CLAIM else 'sent back'}: another {tx.kind} of this escrow was "
-                    f"mined in block {seen}, {deep} blocks deep. "
-                    f"Whoever sent it, it pays the same person" if by_other else
-                    f"mined: this payment is in block {seen}, {deep} blocks deep "
-                    f"(block and headers checked; " + (
-                        "a deeper block is harder to undo)" if not client.params.notaries else
-                        "enough of your notaries signed what came of it: it is final)"
-                        if client.final >= seen else
-                        "your notaries have not signed so far yet: until then it can be undone)"))
-                return seen
-            if seen is None and complete:
-                # Every block since sending has been looked through, and our
-                # number is in none of them. The deep ones need no second
-                # look; and one of them must stay known, however long this
-                # lasts, or the walk has nowhere to stop.
-                if client.height - DEAD_DEPTH >= client.base:
-                    known.add(client.hash_at(client.height - DEAD_DEPTH))
-                    recent = {client.hash_at(h) for h in range(client.height - DEAD_DEPTH, client.height + 1)}
-                    for block_hash in [h for h in examined if h not in recent]:
-                        del examined[block_hash]
-                if tx.expires and tx.expires < _sure(client):
-                    raise Over(f"NOT MINED, and it never will be: its last block was {tx.expires}. "
-                               f"Send it again if it is still wanted.")
-                late = tx.kind == CLAIM and client.height >= tx.expires     # no block can take it
-                if not late and steady() - offered > min(OFFER_AGAIN, params.block_seconds):
-                    offered = steady()
-                    nodes.rested()
-                    outcome, reason = nodes.offer(tx, min(left(), ROUND_SECONDS))
-                    if tx.kind == CLAIM and (nodes.own_said or outcome) == "refused":
-                        raise Refused(f"the node does not take the claim as it stands: {reason}.")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, Invalid):
-            pass                            # a node is away, busy, or sent junk: keep watching
-        except Stop as stop:
-            if not str(stop).startswith(("error:", "STOPPED:")):    # those: a node away or changing
-                raise
-        if steady() >= deadline:
-            if seen is not None and need == UNTIL_FINAL:
-                raise Stop(f"NOT FINAL after {int(wait)} seconds. The payment is in block {seen}, {client.height - seen + 1} deep, and "
-                           f"your notaries have not signed so far. 'notaries' shows whether they are away, 'history' what "
-                           f"became of the payment. Do not send it again")
-            depth = f" It was seen {client.height - seen + 1} blocks deep; {need} were asked for." \
-                if seen is not None else ""
-            raise Stop(f"NOT MINED after {int(wait)} seconds.{depth} The payment may still be "
-                       f"mined" + (f", up to block {tx.expires}" if tx.expires else "")
-                       + (f". The chain shown is past that, but your notaries have not signed so far, and theirs may hold it"
-                          if params.notaries and tx.expires and client is not None and client.height > tx.expires else "")
-                       + ". It is on record. "
-                       + ("Do not send it again; check later, or use 'bump' to pay more for it."
-                          if tx.kind != CLAIM else
-                          "ITS SECRET IS OUT: run the same claim again now, and leave it running. That is "
-                          "safe: an escrow can be settled only once."))
-        time.sleep(min(2, max(0.2, params.block_seconds / 2), max(0.05, deadline - steady())))
+    return _Watch(entry, known, params, nodes, view, wait, need, say, offered).until_mined()
 
 
-def objection(out: bool, forced: bool, left: int, margin: int, height: int, deadline: int,
-              rivals: int = 0, waiting: int = 0):
+def objection(
+    out: bool,
+    forced: bool,
+    left: int,
+    margin: int,
+    height: int,
+    deadline: int,
+    rivals: int = 0,
+    waiting: int = 0,
+):
     """Why a claim must not be given out now, or None. The ONE place where
     that is decided (tests/test_objection.py goes through every case).
 
@@ -162,9 +293,9 @@ def objection(out: bool, forced: bool, left: int, margin: int, height: int, dead
     `waiting`: earlier payments that could be mined in its place, and that it
     would have to wait behind."""
     if height >= deadline:
-        return "over"               # no block could take it
+        return "over"  # no block could take it
     if out:
-        return None                 # nothing is left to protect but the coin, and no guess ends that
+        return None  # nothing is left to protect but the coin, and no guess ends that
     if left < 1:
         return "over"
     if forced:
@@ -191,21 +322,25 @@ def blocks_unseen(client: LightClient, own: list):
         lonely = said.get("unheard")
         if type(lonely) is int and lonely > 60 and abs(steady() - _noted[1]) > 60:
             _noted[1] = steady()
-            print(f"NOTE: your own node has heard from no other for {lonely} seconds, so how far the chain has "
-                  f"got is a guess, by the clock")
+            print(
+                f"NOTE: your own node has heard from no other for {lonely} seconds, so how far the "
+                "chain has got is a guess, by the clock"
+            )
         if type(height) is type(unseen) is int:
             told = True
-            if height + unseen > top:                       # (those that it lacks come after those it has)
+            if height + unseen > top:  # (those that it lacks come after those it has)
                 top, client.counted_at = height + unseen, steady()
             silent = said.get("silent")
             quiet.append(silent if type(silent) is int and 0 <= silent < MANY_SECONDS else 0)
-    if quiet:                       # cut off from the others, it knows only for how long
+    if quiet:  # cut off from the others, it knows only for how long
         client.silent_since = steady() - min(quiet)
     return top - client.height if told or client.unseen else None
 
 
-ALONE = ("NOTE: your own node is alone: no neighbour of its network answers it. If others go on without it, what it shows as "
-         "mined can be undone. 'status' says more")
+ALONE = (
+    "NOTE: your own node is alone: no neighbour of its network answers it. If others go on "
+    "without it, what it shows as mined can be undone. 'status' says more"
+)
 
 
 def note_if_alone(own: list, say=print) -> None:
@@ -223,8 +358,10 @@ def note_if_alone(own: list, say=print) -> None:
 
 
 _told = set()
-NOT_KNOWN = ("your own node cannot say how far the chain has got: it does not answer, or has reached no other "
-             "node since it was started")
+NOT_KNOWN = (
+    "your own node cannot say how far the chain has got: it does not answer, or has reached no "
+    "other node since it was started"
+)
 
 
 def blocks_gone(client: LightClient, params: Params, unseen: int) -> int:
@@ -239,10 +376,10 @@ def blocks_gone(client: LightClient, params: Params, unseen: int) -> int:
     return max(client.height + unseen + since, likely_now(client, params))
 
 
-MANY_SECONDS = 10 ** 9
-CLOCK_WRONG = 20                # so many, and the count itself is not to be relied on. (It can be half of what
-                                # is there if mining has slowed; and nobody can make up so many without as
-                                # much work as the whole network does meanwhile)
+MANY_SECONDS = 10**9
+CLOCK_WRONG = 20  # so many, and the count itself is not to be relied on. (It can be half of what
+# is there if mining has slowed; and nobody can make up so many without as
+# much work as the whole network does meanwhile)
 
 
 def why_unseen(client: LightClient) -> str:
@@ -260,15 +397,17 @@ def see_through(attempt, watch, wait: float, say=print, shown=False, out=None) -
     an earlier run has let the secret out already. `out()`: whether it is out
     by now; an attempt can end badly after somebody has taken the claim."""
     end, told = steady() + wait, None
-    until, gone = 0.0, None         # how long to try to show it at all; when the escrow went missing
+    until, gone = 0.0, None  # how long to try to show it at all; when the escrow went missing
 
     def once(text: str) -> None:
         nonlocal told
         if text != told:
             told = text
             say(text)
+
     def trying() -> bool:
         return steady() < (end if shown else until)
+
     # A full disk, a program that will not start, a key that will not sign:
     # none of them takes the secret back.
     trouble = (Stop, OSError, sig.SignatureError, subprocess.SubprocessError, Invalid, ValueError)
@@ -276,8 +415,11 @@ def see_through(attempt, watch, wait: float, say=print, shown=False, out=None) -
     def give_up(error):
         if isinstance(error, Stop) or not shown:
             raise error
-        raise Stop(f"error: {error}. THE SECRET IS OUT and the claim is not mined: run the same claim "
-                   f"again now. That is safe: an escrow can be settled only once.") from None
+        raise Stop(
+            f"error: {error}. THE SECRET IS OUT and the claim is not mined: run the same claim "
+            "again now. That is safe: an escrow can be settled only once."
+        ) from None
+
     while True:
         offered = None
         try:

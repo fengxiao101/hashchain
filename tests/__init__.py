@@ -17,4 +17,4 @@ def _nobody(prompt=""):
     raise AssertionError(f"a test asks at the keyboard, where nobody is: {prompt!r}")
 
 
-builtins.input = _nobody            # (else it waits for ever, and nobody knows for what)
+builtins.input = _nobody  # (else it waits for ever, and nobody knows for what)

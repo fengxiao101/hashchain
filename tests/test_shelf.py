@@ -29,6 +29,7 @@ def addr(i: int) -> bytes:
 def in_memory(node) -> int:
     """How many entries of this tree are in memory."""
     from hashchain.state import _unpack
+
     if isinstance(node, _Branch):
         return in_memory(node.left) + in_memory(node.right)
     return 0 if node is None or isinstance(node, Far) else len(_unpack(node))
@@ -54,8 +55,8 @@ class Disk:
 
     def pwrite(self, fd, data, at):
         self.step()
-        if self.left == 0:              # the power goes in the middle of this write
-            self._pwrite(fd, bytes(data)[:len(data) // 2], at)
+        if self.left == 0:  # the power goes in the middle of this write
+            self._pwrite(fd, bytes(data)[: len(data) // 2], at)
             raise PowerCut
         return self._pwrite(fd, data, at)
 
@@ -75,10 +76,12 @@ class Disk:
     @contextlib.contextmanager
     def __call__(self, left=None):
         self.left = left
-        with mock.patch.object(shelf_module.os, "pwrite", self.pwrite), \
-                mock.patch.object(shelf_module.files, "to_disk", self.to_disk), \
-                mock.patch.object(shelf_module.files, "replace", self.replace), \
-                mock.patch.object(shelf_module.os, "unlink", self.unlink):
+        with (
+            mock.patch.object(shelf_module.os, "pwrite", self.pwrite),
+            mock.patch.object(shelf_module.files, "to_disk", self.to_disk),
+            mock.patch.object(shelf_module.files, "replace", self.replace),
+            mock.patch.object(shelf_module.os, "unlink", self.unlink),
+        ):
             try:
                 yield
             finally:
@@ -101,7 +104,7 @@ class Disk:
                     elif what < 0.5:
                         raw[at:end] = rng.randbytes(end - at)
                 if rng.random() < 0.5:
-                    del raw[rng.randint(sure, len(raw)):]
+                    del raw[rng.randint(sure, len(raw)) :]
             with open(os.path.join(to, name), "wb") as f:
                 f.write(raw)
 
@@ -113,8 +116,8 @@ class World:
         self.rng, self.folder = rng, folder
         self.shelf = Shelf(os.path.join(folder, "state.dat"), NET)
         assert self.shelf.open() is None
-        self.kept = [(bytes(32), State(), {})]      # (name, tree, what is in it)
-        self.promised = {}                          # name -> root, of each checkpoint begun
+        self.kept = [(bytes(32), State(), {})]  # (name, tree, what is in it)
+        self.promised = {}  # name -> root, of each checkpoint begun
         self.count = 0
 
     def grow(self, writes: int) -> None:
@@ -140,7 +143,9 @@ class World:
         self.shelf.tidy([s for _, s, _ in self.kept], self.shelf.put_away([self.kept[-1][1]]))
 
     def keep(self) -> None:
-        self.shelf.keep([Kept(name, i, i, state) for i, (name, state, _) in enumerate(self.kept)], 7)
+        self.shelf.keep(
+            [Kept(name, i, i, state) for i, (name, state, _) in enumerate(self.kept)], 7
+        )
 
     def check(self, test) -> None:
         for _, state, plain in self.kept:
@@ -149,11 +154,12 @@ class World:
             for i in self.rng.sample(range(600), 5):
                 test.assertEqual(state.get(addr(i)), plain.get(addr(i)))
                 proof = state.prove(account_key(addr(i)))
-                test.assertEqual(verify_account_proof(state.root(), addr(i), proof), plain.get(addr(i), (0, 0)))
+                test.assertEqual(
+                    verify_account_proof(state.root(), addr(i), proof), plain.get(addr(i), (0, 0))
+                )
 
 
 SMALL = {"CROWN": 2, "SLICES": 4, "LEAST": 3000, "CACHED": 20}
-
 
 
 class ShelfTests(unittest.TestCase):
@@ -182,7 +188,7 @@ class ShelfTests(unittest.TestCase):
                     world.check(self)
             self.assertFalse(world.shelf.damaged)
             tidied += world.shelf._first > 1
-        self.assertGreater(tidied, 20)          # (or this shows nothing about tidying)
+        self.assertGreater(tidied, 20)  # (or this shows nothing about tidying)
 
     def test_a_checkpoint_gives_back_every_tree(self):
         for seed in range(25):
@@ -197,7 +203,9 @@ class ShelfTests(unittest.TestCase):
                 kept, written, _ = again.open()
                 self.assertEqual(written, 7)
                 self.assertEqual([k.block_hash for k in kept], [name for name, _, _ in world.kept])
-                world.kept = [(k.block_hash, k.state, plain) for k, (_, _, plain) in zip(kept, world.kept)]
+                world.kept = [
+                    (k.block_hash, k.state, plain) for k, (_, _, plain) in zip(kept, world.kept)
+                ]
                 world.shelf = again
                 world.check(self)
                 self.assertFalse(again.damaged)
@@ -236,7 +244,8 @@ class ShelfTests(unittest.TestCase):
             resumed += 1
             for k in found[0]:
                 self.assertEqual(k.state.root(), world.promised.get(k.block_hash, State().root()))
-                self.assertEqual(State(dict(k.state.items())).root(), k.state.root())   # every part can be read
+                # every part can be read
+                self.assertEqual(State(dict(k.state.items())).root(), k.state.root())
             self.assertFalse(again.damaged)
         self.assertGreater(cuts, 100)
         self.assertGreater(resumed, 60)
@@ -256,17 +265,17 @@ class ShelfTests(unittest.TestCase):
             with open(path, "r+b") as f:
                 raw = bytearray(f.read())
                 if not raw:
-                    continue                    # (a new file, just begun)
+                    continue  # (a new file, just begun)
                 how = rng.randrange(4)
                 at = rng.randrange(len(raw))
                 if how == 0:
                     raw[at] ^= 1 << rng.randrange(8)
                 elif how == 1:
-                    raw[at:at + 512] = bytes(len(raw[at:at + 512]))
+                    raw[at : at + 512] = bytes(len(raw[at : at + 512]))
                 elif how == 2:
                     del raw[at:]
-                else:                           # one part in the place of another
-                    raw[at:at + 100] = raw[:len(raw[at:at + 100])]
+                else:  # one part in the place of another
+                    raw[at : at + 100] = raw[: len(raw[at : at + 100])]
                 f.seek(0)
                 f.write(raw)
                 f.truncate()
@@ -301,12 +310,15 @@ class ShelfTests(unittest.TestCase):
                 yield from parts(node.right)
 
         def _raw(far):
-            return os.pread(far.file.fd, far.place & 0xffff, far.place >> 16)
+            return os.pread(far.file.fd, far.place & 0xFFFF, far.place >> 16)
+
         found = list(parts(world.kept[-1][1]._tree))
         tried = {b"B": 0, b"P": 0}
         for far in found:
             raw = _raw(far)
-            others = [o for o in found if o is not far and len(_raw(o)) == len(raw) and _raw(o) != raw]
+            others = [
+                o for o in found if o is not far and len(_raw(o)) == len(raw) and _raw(o) != raw
+            ]
             if not others:
                 continue
             os.pwrite(far.file.fd, _raw(rng.choice(others)), far.place >> 16)
@@ -330,7 +342,7 @@ class ShelfTests(unittest.TestCase):
                 shutil.copy(os.path.join(os.path.dirname(world.shelf._path), name), copy)
             other = Shelf(os.path.join(copy, "state.dat"), network, rules)
             self.assertIsNone(other.open())
-            self.assertEqual(os.listdir(copy), [])          # and nothing of it stays behind
+            self.assertEqual(os.listdir(copy), [])  # and nothing of it stays behind
 
     def test_links_are_not_followed(self):
         world = World(self.folder(), random.Random(1))
@@ -350,16 +362,20 @@ class ShelfTests(unittest.TestCase):
         world.grow(200)
         for step in range(40):
             world.grow(20)
-            with mock.patch.object(shelf_module.os, "pwrite", side_effect=OSError(errno.ENOSPC, "full")):
+            with mock.patch.object(
+                shelf_module.os, "pwrite", side_effect=OSError(errno.ENOSPC, "full")
+            ):
                 for what in (world.away, world.keep):
                     with self.assertRaises(OSError):
                         what()
             if step % 3 == 0:
-                with contextlib.suppress(OSError), \
-                        mock.patch.object(shelf_module.os, "pwrite", lambda fd, raw, at: 0):
-                    world.away()                # a write that wrote nothing
+                with (
+                    contextlib.suppress(OSError),
+                    mock.patch.object(shelf_module.os, "pwrite", lambda fd, raw, at: 0),
+                ):
+                    world.away()  # a write that wrote nothing
             if step % 4 == 0:
-                world.away()                    # there is room again
+                world.away()  # there is room again
             world.check(self)
         self.assertFalse(world.shelf.damaged)
 
@@ -412,6 +428,7 @@ class ShelfTests(unittest.TestCase):
                     pass
                 except Exception as error:
                     wrong.append(repr(error))
+
         threads = [threading.Thread(target=read) for _ in range(4)]
         for t in threads:
             t.start()
@@ -445,9 +462,18 @@ class NodeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for patch in (mock.patch.multiple(shelf_module, **{**SMALL, "LEAST": 20_000}),
-                      mock.patch.multiple(chain_module, AWAY_AFTER=1, KEEP_AFTER=30, KEEP_BLOCKS=7,
-                                          STATE_CHECKPOINT=8, STATE_ALWAYS=5, STATE_CACHE=12)):
+        for patch in (
+            mock.patch.multiple(shelf_module, **{**SMALL, "LEAST": 20_000}),
+            mock.patch.multiple(
+                chain_module,
+                AWAY_AFTER=1,
+                KEEP_AFTER=30,
+                KEEP_BLOCKS=7,
+                STATE_CHECKPOINT=8,
+                STATE_ALWAYS=5,
+                STATE_CACHE=12,
+            ),
+        ):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -469,7 +495,9 @@ class NodeTests(unittest.TestCase):
 
     def worked_through(self, folder=None, **more) -> tuple:
         """A node just started, and how many blocks it had to work through."""
-        with mock.patch.object(chain_module, "_apply_block", wraps=chain_module._apply_block) as applied:
+        with mock.patch.object(
+            chain_module, "_apply_block", wraps=chain_module._apply_block
+        ) as applied:
             n = self.node(folder, **more)
         return n, applied.call_count
 
@@ -481,12 +509,12 @@ class NodeTests(unittest.TestCase):
         n, applied = self.worked_through()
         self.assertEqual(applied, 0)
         self.same(n, plain)
-        for h in n.chain.main[-5:]:                 # wallets ask for these
+        for h in n.chain.main[-5:]:  # wallets ask for these
             self.assertEqual(n.chain.held(h).root(), n.chain.headers[h].state_root)
         self.grow(n, 5, plain)
         self.same(n, plain)
         n.stop()
-        n, applied = self.worked_through(full_check=True)       # that trusts no checkpoint
+        n, applied = self.worked_through(full_check=True)  # that trusts no checkpoint
         self.assertEqual(applied, 45)
         self.same(n, plain)
 
@@ -516,7 +544,8 @@ class NodeTests(unittest.TestCase):
         self.grow(n, 30, plain)
         n.stop()
         from hashchain.shelf import rules_digest
-        for which in (-1, 0):                       # the newest tree, or an old one
+
+        for which in (-1, 0):  # the newest tree, or an old one
             shelf = Shelf(os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, rules_digest())
             kept, written, _ = shelf.open()
             old = sorted(kept[:-1], key=lambda k: k.height)[1]
@@ -560,11 +589,16 @@ class NodeTests(unittest.TestCase):
         n = self.node()
         self.grow(n, 90, plain)
         n.stop()
-        shelf = Shelf(os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest())
+        shelf = Shelf(
+            os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest()
+        )
         tree = shelf.open()[0][-1].state._tree
-        far = next(f for f in (tree.left.left, tree.left.right, tree.right.left, tree.right.right)
-                   if os.pread(shelf._files[f.file.number].fd, 1, f.place >> 16) == b"B")
-        at = (far.place >> 16) + 2                  # the number of the first file that this part names
+        far = next(
+            f
+            for f in (tree.left.left, tree.left.right, tree.right.left, tree.right.right)
+            if os.pread(shelf._files[f.file.number].fd, 1, f.place >> 16) == b"B"
+        )
+        at = (far.place >> 16) + 2  # the number of the first file that this part names
         number = int.from_bytes(os.pread(far.file.fd, 4, at), "big")
         for flipped in (0, number ^ 1 << (number.bit_length() - 1), number + 1000):
             os.pwrite(far.file.fd, flipped.to_bytes(4, "big"), at)
@@ -578,14 +612,21 @@ class NodeTests(unittest.TestCase):
             n = self.node()
             self.same(n, plain)
             n.stop()
-            for name in os.listdir(self.tmp.name):          # (the next one from the same start)
+            for name in os.listdir(self.tmp.name):  # (the next one from the same start)
                 if name.startswith("state.dat"):
                     os.unlink(os.path.join(self.tmp.name, name))
             self.node().stop()
-            shelf = Shelf(os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest())
+            shelf = Shelf(
+                os.path.join(self.tmp.name, "state.dat"),
+                PARAMS.chain_id,
+                shelf_module.rules_digest(),
+            )
             tree = shelf.open()[0][-1].state._tree
-            far = next(f for f in (tree.left.left, tree.left.right, tree.right.left, tree.right.right)
-                       if os.pread(shelf._files[f.file.number].fd, 1, f.place >> 16) == b"B")
+            far = next(
+                f
+                for f in (tree.left.left, tree.left.right, tree.right.left, tree.right.right)
+                if os.pread(shelf._files[f.file.number].fd, 1, f.place >> 16) == b"B"
+            )
             at = (far.place >> 16) + 2
 
     def test_seals_that_do_not_count_before_a_checkpoint(self):
@@ -626,13 +667,16 @@ class NodeTests(unittest.TestCase):
 
             def newer(state, block, *rest, **more):
                 out = real(state, block, *rest, **more)
-                if block.hash == bad:               # one coin less for its miner, say
+                if block.hash == bad:  # one coin less for its miner, say
                     balance, nonce = state[block.header.miner]
                     state[block.header.miner] = (balance - 1, nonce)
                 return out
-            with mock.patch.object(chain_module, "_apply_block", newer), \
-                    mock.patch("hashchain.node.rules_digest", return_value=H(b"newer", digest)):
-                if crash:                           # in the middle of the first start, with a checkpoint made
+
+            with (
+                mock.patch.object(chain_module, "_apply_block", newer),
+                mock.patch("hashchain.node.rules_digest", return_value=H(b"newer", digest)),
+            ):
+                if crash:  # in the middle of the first start, with a checkpoint made
                     with mock.patch.object(chain_module.Chain, "keep_balances", _keep_and_die):
                         with self.assertRaises(PowerCut):
                             self.node(folder)
@@ -644,7 +688,7 @@ class NodeTests(unittest.TestCase):
                 for _ in range(2):
                     n, applied = self.worked_through(folder)
                     self.assertEqual((n.chain.tip, bad in n.chain.headers), (tip, False))
-                    self.assertLess(applied, 5)     # (and it does not cost a whole start each time)
+                    self.assertLess(applied, 5)  # (and it does not cost a whole start each time)
                     n.stop()
 
     def test_what_follows_a_refused_block_waits_as_well_once_that_one_is_in(self):
@@ -653,8 +697,11 @@ class NodeTests(unittest.TestCase):
         self.grow(n, 10)
         n.chain.after_those = {addr(1): n.chain.main[5], addr(2): addr(3)}
         n.chain.keep_balances(always=True)
-        shelf = Shelf(os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest())
-        self.assertEqual(shelf.open()[2], {addr(1)})        # (what follows one that is not in cannot come in either)
+        shelf = Shelf(
+            os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest()
+        )
+        # (what follows one that is not in cannot come in either)
+        self.assertEqual(shelf.open()[2], {addr(1)})
 
     def test_restarts_do_not_leave_files_behind(self):
         """Each began the tidying anew, with one more file."""
@@ -664,7 +711,9 @@ class NodeTests(unittest.TestCase):
             self.grow(n, 2)
             n.stop()
             n = self.node()
-            most = max(most, len([f for f in os.listdir(self.tmp.name) if f.startswith("state.dat.")]))
+            most = max(
+                most, len([f for f in os.listdir(self.tmp.name) if f.startswith("state.dat.")])
+            )
         self.assertLess(most, 5)
 
     def test_too_many_open_files_is_not_the_end(self):
@@ -683,18 +732,25 @@ class NodeTests(unittest.TestCase):
             return real_open(path, *rest, **more)
 
         def folder(path):
-            if opened:                      # nothing more can be opened while that one is
+            if opened:  # nothing more can be opened while that one is
                 with self.assertRaises(OSError):
                     os.fstat(opened[0])
                 opened.clear()
             real_folder(path)
-        def unreadable(*rest):              # (a new error each time: one that is kept would keep the file open)
+
+        def unreadable(*rest):  # (a new error each time: one that is kept would keep the file open)
             raise ValueError("not to be read")
-        shelf = Shelf(os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest())
-        with mock.patch.object(files, "open_ordinary", few), mock.patch.object(files, "folder_to_disk", folder), \
-                mock.patch.object(Shelf, "_far", unreadable):
+
+        shelf = Shelf(
+            os.path.join(self.tmp.name, "state.dat"), PARAMS.chain_id, shelf_module.rules_digest()
+        )
+        with (
+            mock.patch.object(files, "open_ordinary", few),
+            mock.patch.object(files, "folder_to_disk", folder),
+            mock.patch.object(Shelf, "_far", unreadable),
+        ):
             self.assertIsNone(shelf.open())
-        self.assertEqual(opened, [])        # (or nothing was tried here)
+        self.assertEqual(opened, [])  # (or nothing was tried here)
         n = self.node()
         self.assertEqual((n.chain.height, len(n.chain.state())), (60, 60))
 
@@ -709,8 +765,11 @@ class NodeTests(unittest.TestCase):
             if once and once.pop():
                 raise shelf_module.Gone("balances that old are not kept")
             return real(shelf, far, depth)
-        with mock.patch.object(Shelf, "fetch", gone), \
-                mock.patch.object(n.chain, "_start_over", wraps=n.chain._start_over) as again:
+
+        with (
+            mock.patch.object(Shelf, "fetch", gone),
+            mock.patch.object(n.chain, "_start_over", wraps=n.chain._start_over) as again,
+        ):
             self.assertTrue(n.submit_block(extend(plain, addr(7))))
         self.assertEqual(again.call_count, 1)
         self.same(n, plain)
@@ -718,7 +777,8 @@ class NodeTests(unittest.TestCase):
     def test_a_rival_stored_after_the_tip_costs_nothing(self):
         n = self.node()
         self.grow(n, 16)
-        self.assertTrue(n.submit_block(side_block(n.chain, n.chain.main[15], addr(77))))    # (16 is a height that is pinned)
+        # (16 is a height that is pinned)
+        self.assertTrue(n.submit_block(side_block(n.chain, n.chain.main[15], addr(77))))
         n.stop()
         n, applied = self.worked_through()
         self.assertEqual((n.chain.height, len(n.chain.blocks)), (16, 18))
@@ -737,6 +797,7 @@ class NodeTests(unittest.TestCase):
             if "state.dat" in str(path):
                 raise OSError(errno.EROFS, "Read-only file system")
             return real(path, **more)
+
         with mock.patch.object(shelf_module.os, "unlink", read_only):
             for _ in range(2):
                 answers = [n.handle_get("/account/" + addr(i).hex())[0] for i in range(90)]
@@ -747,7 +808,9 @@ class NodeTests(unittest.TestCase):
     def test_a_lock_is_let_go_even_if_the_last_checkpoint_fails(self):
         n = self.node()
         self.grow(n, 5)
-        with mock.patch.object(n.chain, "keep_balances", side_effect=RuntimeError("a fault of ours")):
+        with mock.patch.object(
+            n.chain, "keep_balances", side_effect=RuntimeError("a fault of ours")
+        ):
             with self.assertRaises(RuntimeError):
                 n.stop()
         self.assertEqual(self.node().chain.height, 5)
@@ -770,7 +833,7 @@ class NodeTests(unittest.TestCase):
                     for _ in range(rng.randint(1, 9)):
                         if rng.random() < 0.7 or plain.height < 3:
                             block = extend(plain, addr(rng.randrange(90)))
-                        else:                   # a branch from some way below, that may win
+                        else:  # a branch from some way below, that may win
                             parent = plain.main[-rng.randint(2, min(12, plain.height))]
                             for _ in range(rng.randint(1, 14)):
                                 block = side_block(plain, parent, addr(rng.randrange(90)))
@@ -786,10 +849,10 @@ class NodeTests(unittest.TestCase):
                 if what == "cut":
                     after = f"{folder}-{n.chain.tip.hex()[-9:]}"
                     disk.after_the_cut(after, rng)
-                    n._opened = False           # (that program is gone: it writes nothing more)
+                    n._opened = False  # (that program is gone: it writes nothing more)
                     n.stop()
                     folder = after
-                elif what == "live":            # damage under a node that is running
+                elif what == "live":  # damage under a node that is running
                     with n.chain.shelf._lock:
                         n.chain.shelf._cache.clear()
                     for name in os.listdir(folder):
@@ -798,7 +861,7 @@ class NodeTests(unittest.TestCase):
                                 f.write(rng.randbytes(os.path.getsize(f.name)))
                     with contextlib.suppress(StateDamaged):
                         dict(n.chain.state().items())
-                    self.same(n, plain)         # it has found out, and made them again
+                    self.same(n, plain)  # it has found out, and made them again
                     continue
                 else:
                     n.stop()
@@ -819,23 +882,25 @@ class NodeTests(unittest.TestCase):
                             with open(os.path.join(folder, name), "wb") as f:
                                 f.write(raw)
                     else:
-                        earlier = folder, {name: files.read(os.path.join(folder, name), 10**8)
-                                           for name in state_files}
-                elif what == "short":           # the newest blocks are gone, the checkpoint knows them
+                        earlier = folder, {
+                            name: files.read(os.path.join(folder, name), 10**8)
+                            for name in state_files
+                        }
+                elif what == "short":  # the newest blocks are gone, the checkpoint knows them
                     path = os.path.join(folder, "blocks.dat")
                     with open(path, "r+b") as f:
                         f.truncate(max(100, os.path.getsize(path) - rng.choice((50, 2000))))
                 disk = Disk(folder)
                 with disk():
                     n = self.node(folder)
-                    if what == "short":         # its neighbours give them again
+                    if what == "short":  # its neighbours give them again
                         for block in list(plain.blocks.values()):
                             with contextlib.suppress(chain_module.Orphan):
                                 n.chain.add_block(block)
-                if rng.random() < 0.5:          # (else damage is found by the next block)
+                if rng.random() < 0.5:  # (else damage is found by the next block)
                     try:
                         self.same(n, plain)
-                    except StateDamaged:        # found only now: once more
+                    except StateDamaged:  # found only now: once more
                         self.same(n, plain)
                 self.assertEqual(n._store.skipped, 0)
             n.stop()
@@ -851,6 +916,7 @@ class NodeTests(unittest.TestCase):
             if fd in [f.fd for f in n.chain.shelf._files.values()]:
                 raise OSError(errno.ENOSPC, "No space left on device")
             return real(fd, raw, at)
+
         with mock.patch.object(shelf_module.os, "pwrite", full):
             block = chain_module.mine(n.chain.build_block(MINER), 0, 10**7)
             n.submit_block(block)

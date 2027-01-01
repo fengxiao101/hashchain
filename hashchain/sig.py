@@ -31,16 +31,35 @@ class SignatureError(Exception):
 class Suite:
     id: int
     name: str
-    oid_last: int   # last byte of the NIST object identifier
+    oid_last: int  # last byte of the NIST object identifier
     pk_len: int
     sig_len: int
 
     @property
     def spki_prefix(self) -> bytes:
         """The fixed DER header that precedes a raw public key."""
-        return bytes([0x30, 16 + self.pk_len, 0x30, 0x0B, 0x06, 0x09,
-                      0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03,
-                      self.oid_last, 0x03, self.pk_len + 1, 0x00])
+        return bytes(
+            [
+                0x30,
+                16 + self.pk_len,
+                0x30,
+                0x0B,
+                0x06,
+                0x09,
+                0x60,
+                0x86,
+                0x48,
+                0x01,
+                0x65,
+                0x03,
+                0x04,
+                0x03,
+                self.oid_last,
+                0x03,
+                self.pk_len + 1,
+                0x00,
+            ]
+        )
 
 
 # Stateless parameter sets built on SHA-2. The "s" sets have the smallest
@@ -67,7 +86,7 @@ MAX_PROOF_BYTES = 512 * 1024
 LEAN_PROTOCOL_VERSION = 13
 
 _openssl_path = None
-_libraries = {}                 # path of the program -> its library, or None
+_libraries = {}  # path of the program -> its library, or None
 _verified = set()
 
 
@@ -76,28 +95,39 @@ def openssl() -> str:
     global _openssl_path
     if _openssl_path:
         return _openssl_path
-    named = os.environ.get("HASHCHAIN_OPENSSL")     # what the user named is used, or nothing is
-    candidates = [named] if named else [
-                  "/opt/homebrew/opt/openssl@3.6/bin/openssl",
-                  "/opt/homebrew/opt/openssl@3/bin/openssl",
-                  "/usr/local/opt/openssl@3/bin/openssl",
-                  shutil.which("openssl")]
+    named = os.environ.get("HASHCHAIN_OPENSSL")  # what the user named is used, or nothing is
+    candidates = (
+        [named]
+        if named
+        else [
+            "/opt/homebrew/opt/openssl@3.6/bin/openssl",
+            "/opt/homebrew/opt/openssl@3/bin/openssl",
+            "/usr/local/opt/openssl@3/bin/openssl",
+            shutil.which("openssl"),
+        ]
+    )
     for path in candidates:
         if not path or not os.path.exists(path):
             continue
         try:
-            out = subprocess.run([path, "list", "-signature-algorithms"],
-                                 capture_output=True, timeout=_TIMEOUT_SECONDS)
+            out = subprocess.run(
+                [path, "list", "-signature-algorithms"],
+                capture_output=True,
+                timeout=_TIMEOUT_SECONDS,
+            )
         except (OSError, subprocess.SubprocessError):
             continue
         if b"SLH-DSA-SHA2-128s" in out.stdout:
             _openssl_path = path
             return path
     if named:
-        raise SignatureError(f"HASHCHAIN_OPENSSL names {named}, which is not an OpenSSL with SLH-DSA (need 3.5 or "
-                             f"later). Name another, or unset it to have one looked for")
-    raise SignatureError("no OpenSSL with SLH-DSA found (need 3.5 or later); "
-                         "set HASHCHAIN_OPENSSL to its path")
+        raise SignatureError(
+            f"HASHCHAIN_OPENSSL names {named}, which is not an OpenSSL with SLH-DSA (need 3.5 or "
+            "later). Name another, or unset it to have one looked for"
+        )
+    raise SignatureError(
+        "no OpenSSL with SLH-DSA found (need 3.5 or later); set HASHCHAIN_OPENSSL to its path"
+    )
 
 
 def _library():
@@ -110,7 +140,9 @@ def _library():
 
 
 def openssl_version(path: str) -> str:
-    out = subprocess.run([path, "version"], capture_output=True, timeout=_TIMEOUT_SECONDS, text=True)
+    out = subprocess.run(
+        [path, "version"], capture_output=True, timeout=_TIMEOUT_SECONDS, text=True
+    )
     return out.stdout.split(" (Library:")[0].strip() if out.returncode == 0 else ""
 
 
@@ -128,11 +160,14 @@ def _lean():
     try:
         import py_lean_pq
     except ImportError:
-        raise SignatureError("leanVM bindings (py-lean-pq) are not installed; "
-                             "run with the project's .venv Python") from None
+        raise SignatureError(
+            "leanVM bindings (py-lean-pq) are not installed; run with the project's .venv Python"
+        ) from None
     if py_lean_pq.PROTOCOL_VERSION != LEAN_PROTOCOL_VERSION:
-        raise SignatureError("leanVM bindings have the wrong protocol version; "
-                             "install the version in requirements-experimental.txt")
+        raise SignatureError(
+            "leanVM bindings have the wrong protocol version; install the version in "
+            "requirements-experimental.txt"
+        )
     return py_lean_pq
 
 
@@ -151,7 +186,7 @@ def _lean_seed(keyfile: str):
     if not data.startswith(LEAN_KEY_HEADER):
         return None
     try:
-        seed = bytes.fromhex(data[len(LEAN_KEY_HEADER):].decode().strip())
+        seed = bytes.fromhex(data[len(LEAN_KEY_HEADER) :].decode().strip())
     except (ValueError, UnicodeDecodeError):
         raise WillNotOpen("cannot read key file") from None
     if len(seed) != 32:
@@ -159,9 +194,9 @@ def _lean_seed(keyfile: str):
     return seed
 
 
-AGG_CHUNK = 64            # signatures proved at once; bounds memory to about 2 GB
-AGG_MAX_CHILDREN = 24     # leanVM merges at most this many proofs into one
-LEAN_KEY_USES = 120_000   # a wallet stops signing here; the scheme's limit is 130,687
+AGG_CHUNK = 64  # signatures proved at once; bounds memory to about 2 GB
+AGG_MAX_CHILDREN = 24  # leanVM merges at most this many proofs into one
+LEAN_KEY_USES = 120_000  # a wallet stops signing here; the scheme's limit is 130,687
 
 
 class ProofCache:
@@ -204,15 +239,15 @@ def aggregate(triples: list, cache: ProofCache = None) -> bytes:
     """
     lpq = _lean()
     if cache is None:
-        groups = [triples[i:i + AGG_CHUNK] for i in range(0, len(triples), AGG_CHUNK)]
+        groups = [triples[i : i + AGG_CHUNK] for i in range(0, len(triples), AGG_CHUNK)]
     else:
         buckets = {}
         for triple in triples:
             buckets.setdefault(cache.bucket(triple[:2]), []).append(triple)
         groups = list(buckets.values())
-    if len(groups) > AGG_MAX_CHILDREN:      # too scattered: regroup evenly
+    if len(groups) > AGG_MAX_CHILDREN:  # too scattered: regroup evenly
         size = -(-len(triples) // AGG_MAX_CHILDREN)
-        groups = [triples[i:i + size] for i in range(0, len(triples), size)]
+        groups = [triples[i : i + size] for i in range(0, len(triples), size)]
     children = []
     for group in groups:
         key = H(b"proofcache", b"".join(sorted(pk + m for pk, m, _ in group)))
@@ -243,7 +278,7 @@ def verify_aggregate(proof: bytes, claims: list) -> bool:
         _lean().Aggregate.from_bytes(proof, sphincs_claims=sorted(claims))
     except (KeyboardInterrupt, SystemExit):
         raise
-    except BaseException:           # includes a panic raised from the Rust library
+    except BaseException:  # includes a panic raised from the Rust library
         return False
     return True
 
@@ -282,16 +317,22 @@ def _run(args: list, stdin: bytes = None, passphrase: str = None) -> subprocess.
     child can read: never on the command line or in the environment, where
     other programs on the machine could see it."""
     if passphrase is None:
-        return subprocess.run([openssl()] + args, input=stdin, capture_output=True,
-                              timeout=_TIMEOUT_SECONDS)
+        return subprocess.run(
+            [openssl()] + args, input=stdin, capture_output=True, timeout=_TIMEOUT_SECONDS
+        )
     read_end, write_end = os.pipe()
     try:
         os.write(write_end, passphrase.encode() + b"\n")
         os.close(write_end)
         write_end = None
         args = [a.replace("PASSFD", f"fd:{read_end}") for a in args]
-        return subprocess.run([openssl()] + args, input=stdin, capture_output=True,
-                              timeout=_TIMEOUT_SECONDS, pass_fds=(read_end,))
+        return subprocess.run(
+            [openssl()] + args,
+            input=stdin,
+            capture_output=True,
+            timeout=_TIMEOUT_SECONDS,
+            pass_fds=(read_end,),
+        )
     finally:
         os.close(read_end)
         if write_end is not None:
@@ -299,13 +340,16 @@ def _run(args: list, stdin: bytes = None, passphrase: str = None) -> subprocess.
 
 
 ENCRYPTED_HEADER = b"-----BEGIN ENCRYPTED PRIVATE KEY-----"
-KDF_ITERATIONS = 1_000_000      # PBKDF2-HMAC-SHA512 rounds between a stolen key file and a guess
+KDF_ITERATIONS = 1_000_000  # PBKDF2-HMAC-SHA512 rounds between a stolen key file and a guess
 MIN_PASSPHRASE = 8
 
 
 def check_passphrase(passphrase: str) -> None:
-    if (not isinstance(passphrase, str) or not MIN_PASSPHRASE <= len(passphrase) <= 256
-            or any(c in passphrase for c in "\n\r\x00")):
+    if (
+        not isinstance(passphrase, str)
+        or not MIN_PASSPHRASE <= len(passphrase) <= 256
+        or any(c in passphrase for c in "\n\r\x00")
+    ):
         raise SignatureError(f"a passphrase is {MIN_PASSPHRASE} to 256 characters on one line")
 
 
@@ -344,7 +388,7 @@ def generate_key(path: str, suite_id: int = DEFAULT_SUITE, passphrase: str = Non
         if passphrase is not None:
             raise SignatureError("experimental leanSPHINCS keys cannot be passphrase-protected yet")
         seed = os.urandom(32)
-        _lean().SphincsSecretKey.from_seed(seed)        # fail before writing if unusable
+        _lean().SphincsSecretKey.from_seed(seed)  # fail before writing if unusable
         files.create(path, LEAN_KEY_HEADER + seed.hex().encode() + b"\n")
         return
     if passphrase is not None:
@@ -359,9 +403,22 @@ def _write_pem(path: str, pem: bytes, passphrase: str = None) -> None:
     if passphrase is not None:
         check_passphrase(passphrase)
     if passphrase is not None:
-        out = _run(["pkcs8", "-topk8", "-v2", "aes-256-cbc", "-v2prf", "hmacWithSHA512",
-                    "-iter", str(KDF_ITERATIONS), "-passout", "PASSFD"],
-                   stdin=pem, passphrase=passphrase)
+        out = _run(
+            [
+                "pkcs8",
+                "-topk8",
+                "-v2",
+                "aes-256-cbc",
+                "-v2prf",
+                "hmacWithSHA512",
+                "-iter",
+                str(KDF_ITERATIONS),
+                "-passout",
+                "PASSFD",
+            ],
+            stdin=pem,
+            passphrase=passphrase,
+        )
         if out.returncode != 0 or not out.stdout.startswith(ENCRYPTED_HEADER):
             raise SignatureError("key encryption failed")
         pem = out.stdout
@@ -390,8 +447,8 @@ def raw_key(keyfile: str, passphrase: str = None) -> tuple:
     except (IndexError, ValueError):
         raise WillNotOpen("cannot read key file") from None
     wrapping = _wrapping(SUITES[suite_id])
-    raw = der[len(wrapping):]
-    if der[:len(wrapping)] != wrapping or len(raw) != 2 * len(public) or not raw.endswith(public):
+    raw = der[len(wrapping) :]
+    if der[: len(wrapping)] != wrapping or len(raw) != 2 * len(public) or not raw.endswith(public):
         raise SignatureError("this key file is laid out in a way this program does not know")
     return suite_id, raw
 
@@ -409,14 +466,17 @@ def write_key(path: str, suite_id: int, raw: bytes, passphrase: str = None) -> N
         files.create(path, LEAN_KEY_HEADER + raw.hex().encode() + b"\n")
         return
     lines = base64.encodebytes(_wrapping(suite) + raw).replace(b"\n", b"")
-    pem = b"-----BEGIN PRIVATE KEY-----\n" + b"\n".join(
-        lines[i:i + 64] for i in range(0, len(lines), 64)) + b"\n-----END PRIVATE KEY-----\n"
+    pem = (
+        b"-----BEGIN PRIVATE KEY-----\n"
+        + b"\n".join(lines[i : i + 64] for i in range(0, len(lines), 64))
+        + b"\n-----END PRIVATE KEY-----\n"
+    )
     # Tried under another name, so that whatever interrupts this, there is
     # either nothing at `path` or a key that works.
     trial = f"{path}.trying-{os.urandom(4).hex()}"
     try:
         _write_pem(trial, pem, passphrase)
-        if public_key(trial, passphrase) != (suite_id, raw[suite.pk_len:]):
+        if public_key(trial, passphrase) != (suite_id, raw[suite.pk_len :]):
             raise SignatureError("the key does not work: it has another address")
         try_key(trial, passphrase)
         with open(trial, "rb") as f:
@@ -431,7 +491,7 @@ def try_key(keyfile: str, passphrase: str = None) -> None:
     file still has its address. (`CannotCheck`: this machine cannot say.)"""
     suite_id, public = public_key(keyfile, passphrase)
     if suite_id == LEAN_SUITE:
-        return                          # the address is made from all of it, and each signature counts
+        return  # the address is made from all of it, and each signature counts
     message = b"a key that is tried once"
     if not verify(suite_id, public, message, sign(keyfile, message, passphrase)):
         raise SignatureError("this key does not work: what it signs is not valid. It is damaged")
@@ -442,14 +502,16 @@ def public_key(keyfile: str, passphrase: str = None) -> tuple:
     seed = _lean_seed(keyfile)
     if seed is not None:
         return LEAN_SUITE, _lean().SphincsSecretKey.from_seed(seed).public_key
-    out = _run(["pkey", "-pubout", "-outform", "DER"],      # reads the key from standard input
-               stdin=_plain_key(keyfile, passphrase))
+    out = _run(
+        ["pkey", "-pubout", "-outform", "DER"],  # reads the key from standard input
+        stdin=_plain_key(keyfile, passphrase),
+    )
     if out.returncode != 0:
         raise WillNotOpen("cannot read key file")
     for suite in SUITES.values():
         prefix = suite.spki_prefix
         if out.stdout.startswith(prefix) and len(out.stdout) == len(prefix) + suite.pk_len:
-            return suite.id, out.stdout[len(prefix):]
+            return suite.id, out.stdout[len(prefix) :]
     raise SignatureError("key file is not a supported SLH-DSA key")
 
 
@@ -471,8 +533,20 @@ def sign(keyfile: str, message: bytes, passphrase: str = None) -> bytes:
         # /dev/stdin by name fails about once in 1,500 times ("Bad file
         # descriptor"), so that one failure, and no other, is tried again.
         for _ in range(8):
-            out = _run(["pkeyutl", "-sign", "-inkey", "/dev/stdin", "-rawin",
-                        "-in", msg_path, "-out", sig_path], stdin=plain)
+            out = _run(
+                [
+                    "pkeyutl",
+                    "-sign",
+                    "-inkey",
+                    "/dev/stdin",
+                    "-rawin",
+                    "-in",
+                    msg_path,
+                    "-out",
+                    sig_path,
+                ],
+                stdin=plain,
+            )
             if out.returncode == 0 or b"Bad file descriptor" not in out.stderr:
                 break
         if out.returncode != 0:
@@ -495,7 +569,7 @@ def verify(suite_id: int, pubkey: bytes, message: bytes, signature: bytes) -> bo
     suite = SUITES.get(suite_id)
     if suite is None or len(pubkey) != suite.pk_len or len(signature) != suite.sig_len:
         return False
-    if not message:                 # nothing here signs one, and OpenSSL's command line cannot
+    if not message:  # nothing here signs one, and OpenSSL's command line cannot
         return False
     # A check that succeeded is remembered, so the same signature is never
     # paid for twice (once when a payment arrives, again when its block does).
@@ -516,10 +590,18 @@ def verify(suite_id: int, pubkey: bytes, message: bytes, signature: bytes) -> bo
     try:
         fast = _library()
     except (OSError, subprocess.SubprocessError, SignatureError):
-        fast = None                 # (the program will say what is wrong)
-    if fast and fast.good(suite.name, pubkey, message, signature,
-                          lambda: _program_says_good(suite, pubkey, message, signature)) \
-            or _program_says_good(suite, pubkey, message, signature):
+        fast = None  # (the program will say what is wrong)
+    if (
+        fast
+        and fast.good(
+            suite.name,
+            pubkey,
+            message,
+            signature,
+            lambda: _program_says_good(suite, pubkey, message, signature),
+        )
+        or _program_says_good(suite, pubkey, message, signature)
+    ):
         _remember_verified(cache_key)
         return True
     return False
@@ -533,9 +615,22 @@ def _program_says_good(suite: Suite, pubkey: bytes, message: bytes, signature: b
             for path, data in zip(paths, (suite.spki_prefix + pubkey, message, signature)):
                 with open(path, "wb") as f:
                     f.write(data)
-            out = _run(["pkeyutl", "-verify", "-pubin", "-inkey", paths[0],
-                        "-keyform", "DER", "-rawin", "-in", paths[1],
-                        "-sigfile", paths[2]])
+            out = _run(
+                [
+                    "pkeyutl",
+                    "-verify",
+                    "-pubin",
+                    "-inkey",
+                    paths[0],
+                    "-keyform",
+                    "DER",
+                    "-rawin",
+                    "-in",
+                    paths[1],
+                    "-sigfile",
+                    paths[2],
+                ]
+            )
     except (OSError, subprocess.SubprocessError, SignatureError) as error:
         raise CannotCheck(f"cannot check signatures: {type(error).__name__}") from None
     if out.returncode != 0 or b"Signature Verified Successfully" not in out.stdout:

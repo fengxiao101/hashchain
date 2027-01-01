@@ -40,6 +40,7 @@ class ShownAgainAndAgain(unittest.TestCase):
             if path == "/status":
                 return 200, {"chain_id": P.chain_id.hex(), "work": str(self.work * 50)}
             return 200, {"headers": [h.hex() for h in self.shown(int(path.rsplit("/", 1)[1]))]}
+
         with mock.patch.object(node_module, "http_json", http):
             self.node._heard = True
             self.node._sync_round("http://x")
@@ -49,7 +50,10 @@ class ShownAgainAndAgain(unittest.TestCase):
     def test_a_wallet(self):
         client = LightClient(P, lambda: self.now)
         chain = self.node.chain
-        client.sync(lambda height: [chain.headers[h].encode() for h in chain.main[height:]] or self.shown(height))
+        client.sync(
+            lambda height: [chain.headers[h].encode() for h in chain.main[height:]]
+            or self.shown(height)
+        )
         client.sync(self.shown)
         self.assertEqual((client.height, client.unseen, client.newer), (30, 1, 0))
 

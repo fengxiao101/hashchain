@@ -26,6 +26,7 @@ HONEST, THIEF = bytes([1]) * 32, bytes([2]) * 32
 
 class Steady:
     """A clock that every chain here shares; blocks come as they should."""
+
     now = 1_000_000
 
     def __call__(self):
@@ -64,7 +65,6 @@ class Base(unittest.TestCase):
         self.addCleanup(n.stop)
         return n, f"http://127.0.0.1:{n.start()}"
 
-
     def serve_marked(self, chain, height: int) -> str:
         """A node that shows that chain up to `height`, and as its last block
         one of later rules."""
@@ -73,7 +73,9 @@ class Base(unittest.TestCase):
             short.add_block(chain.blocks[h])
         n, url = self.serve(short)
         block = chain.blocks[chain.main[height]]
-        block = mine(replace(block, header=replace(block.header, edition=block.header.edition + 1)), 0, 10**7)
+        block = mine(
+            replace(block, header=replace(block.header, edition=block.header.edition + 1)), 0, 10**7
+        )
         with n.lock:
             n.chain.headers[block.hash], n.chain.blocks[block.hash] = block.header, block
             n.chain.work[block.hash] = n.chain.total_work + work_of(block.header.target)
@@ -101,7 +103,8 @@ class ChainTests(Base):
                         ours.add_block(chain.blocks[h])
             self.assertEqual((ours.tip, ours.anchored), (real.tip, True))
             self.assertEqual(ours.account(THIEF), (0, 0))
-        without = Chain(PARAMS, Steady())       # (and without one the thief wins: else this shows nothing)
+        # (and without one the thief wins: else this shows nothing)
+        without = Chain(PARAMS, Steady())
         for chain in (real, false):
             for h in chain.main[1:]:
                 without.add_block(chain.blocks[h])
@@ -153,7 +156,8 @@ class NodeTests(Base):
         self.addCleanup(n.stop)
         for _ in range(3):
             n._sync_round(liar)
-        self.assertEqual((n.chain.height, len(n.chain.blocks)), (0, 1))     # nothing of it is even stored
+        # nothing of it is even stored
+        self.assertEqual((n.chain.height, len(n.chain.blocks)), (0, 1))
         self.assertIn("--anchor", n.troubles()["anchor_error"])
         for _ in range(3):
             n._sync_round(honest)
@@ -173,7 +177,7 @@ class NodeTests(Base):
             n = Node(self.anchored(real), folder, clock=Steady())
             self.addCleanup(n.stop)
             self.assertFalse(n.chain.anchored)
-            self.assertEqual(n.chain.height, 19)        # of the false one, up to there
+            self.assertEqual(n.chain.height, 19)  # of the false one, up to there
             for _ in range(3):
                 n._sync_round(honest)
             self.assertEqual(n.chain.tip, real.tip)
@@ -194,6 +198,7 @@ class NodeTests(Base):
             seen.append(url)
             status, reply = real_ask(method, url, *rest, **more)
             return status, (change(url, reply) or reply) if change else reply
+
         return seen, mock.patch.object(node_module, "http_json", ask)
 
     def test_nothing_of_a_false_chain_is_fetched_however_long_it_is(self):
@@ -203,9 +208,13 @@ class NodeTests(Base):
         n = Node(self.anchored(real), clock=Steady())
         self.addCleanup(n.stop)
         seen, asking = self.asked()
-        with self.few(5), asking, mock.patch.object(node_module, "check_header", side_effect=AssertionError("looked at")):
+        with (
+            self.few(5),
+            asking,
+            mock.patch.object(node_module, "check_header", side_effect=AssertionError("looked at")),
+        ):
             n._sync_round(liar)
-        self.assertEqual([url[len(liar):] for url in seen], ["/status", "/headers/from/16"])
+        self.assertEqual([url[len(liar) :] for url in seen], ["/status", "/headers/from/16"])
         self.assertEqual(len(n.chain.blocks), 1)
 
     def test_a_long_way_is_read_once(self):
@@ -237,6 +246,7 @@ class NodeTests(Base):
         def leaves(url, reply):
             if url.startswith(first) and url.endswith("/headers/from/11"):
                 raise OSError("gone")
+
         seen, asking = self.asked(leaves)
         with self.few(5), asking, mock.patch.object(node_module, "SYNC_RETRIES", ()):
             n._sync_round(first)
@@ -253,12 +263,20 @@ class NodeTests(Base):
         _, honest = self.serve(real)
         n = Node(self.anchored(real), clock=Steady())
         self.addCleanup(n.stop)
-        header = lambda chain, h: chain.headers[chain.main[h]].encode().hex()       # noqa: E731
-        for wrong in ([], [header(real, 20)] * 5, [header(real, 25)], [header(false, h) for h in range(16, 21)],
-                      [header(real, h) for h in range(15, 20)], [header(real, 20), header(real, 19)]):
+        header = lambda chain, h: chain.headers[chain.main[h]].encode().hex()  # noqa: E731
+        for wrong in (
+            [],
+            [header(real, 20)] * 5,
+            [header(real, 25)],
+            [header(false, h) for h in range(16, 21)],
+            [header(real, h) for h in range(15, 20)],
+            [header(real, 20), header(real, 19)],
+        ):
             n._way = light_module.Way(n.params.anchor)
             n._rests.clear()
-            seen, asking = self.asked(lambda url, reply: {"headers": wrong} if "/headers/" in url else None)
+            seen, asking = self.asked(
+                lambda url, reply: {"headers": wrong} if "/headers/" in url else None
+            )
             with self.few(5), asking, mock.patch.object(node_module, "SYNC_RETRIES", ()):
                 n._sync_round(honest)
             self.assertLess(len(seen), 5)
@@ -266,7 +284,7 @@ class NodeTests(Base):
 
     def test_a_chain_that_changes_after_the_way_was_shown_is_dropped(self):
         real, false = self.chains()
-        _, liar = self.serve(false)             # (so it has the blocks, too)
+        _, liar = self.serve(false)  # (so it has the blocks, too)
         n = Node(self.anchored(real), clock=Steady())
         self.addCleanup(n.stop)
         looks = []
@@ -274,9 +292,14 @@ class NodeTests(Base):
         def then_false(url, reply):
             if "/headers/" in url:
                 looks.append(url)
-                chain = real if len(looks) <= 4 else false      # (four show the whole way)
+                chain = real if len(looks) <= 4 else false  # (four show the whole way)
                 start = int(url.rsplit("/", 1)[1])
-                return {"headers": [chain.headers[h].encode().hex() for h in chain.main[start:start + 5]]}
+                return {
+                    "headers": [
+                        chain.headers[h].encode().hex() for h in chain.main[start : start + 5]
+                    ]
+                }
+
         with self.few(5), self.asked(then_false)[1]:
             n._sync_round(liar)
         self.assertEqual(n._way.low, 1)
@@ -308,7 +331,7 @@ class NodeTests(Base):
                 n._sync_round(url)
             self.assertEqual((n._way.low, len(n.chain.blocks)), (height + 1, 1))
             self.assertIn("or the anchor is wrong", n.troubles()["anchor_error"])
-            n._way.add([real.headers[real.main[20]]])       # a liar who sees what was meant
+            n._way.add([real.headers[real.main[20]]])  # a liar who sees what was meant
             self.assertEqual(n._way.low, height + 1)
 
     def test_with_a_heavier_false_start_it_still_looks_at_the_real_chain(self):
@@ -317,7 +340,8 @@ class NodeTests(Base):
         self.addCleanup(n.stop)
         for h in false.main[1:30]:
             n.chain.add_block(false.blocks[h])
-        self.assertGreater(n.chain.total_work, real.total_work)     # so no peer of the real one claims more
+        # so no peer of the real one claims more
+        self.assertGreater(n.chain.total_work, real.total_work)
         _, honest = self.serve(real)
         for _ in range(3):
             n._sync_round(honest)
@@ -348,7 +372,7 @@ class NodeTests(Base):
                 n._sync_round(liar)
                 if params.anchor:
                     self.assertEqual((len(n.chain.blocks), n._beyond, n.newer()), (101, {}, 0))
-                else:                               # (or this would show nothing)
+                else:  # (or this would show nothing)
                     self.assertGreater(len(n.chain.blocks), 180)
                     break
 
@@ -371,25 +395,32 @@ class NodeTests(Base):
         """All of it was noted as refused; beyond a day of blocks there was no
         quick start any more, for good."""
         real, false = self.chains()
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(chain_module, "MOST_LEFT_OUT", 5):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(chain_module, "MOST_LEFT_OUT", 5),
+        ):
             n = Node(PARAMS, folder, clock=Steady())
             for chain in (real, false):
                 for h in chain.main[1:]:
                     n.chain.add_block(chain.blocks[h])
             n.stop()
             for starts in range(3):
-                with mock.patch.object(chain_module, "_apply_block", wraps=chain_module._apply_block) as applied:
+                with mock.patch.object(
+                    chain_module, "_apply_block", wraps=chain_module._apply_block
+                ) as applied:
                     n = Node(self.anchored(real), folder, clock=Steady())
                 self.assertEqual((n.chain.tip, len(n.chain.left_out)), (real.tip, 1))
                 self.assertEqual(applied.call_count == 0, starts > 0, applied.call_count)
-                if starts == 0:                     # (what lies in the store after the newest block is worked through)
+                if starts == 0:  # (what lies in the store after the newest block is worked through)
                     extend(n.chain, HONEST)
                     extend(real, HONEST)
                     self.assertEqual(n.chain.tip, real.tip)
                 n.stop()
-            for _ in range(2):                      # and without the anchor all of it counts again
+            for _ in range(2):  # and without the anchor all of it counts again
                 n = Node(PARAMS, folder, clock=Steady())
-                self.assertEqual((n.chain.tip, n.chain.left_out, n.chain.after_those), (false.tip, set(), {}))
+                self.assertEqual(
+                    (n.chain.tip, n.chain.left_out, n.chain.after_those), (false.tip, set(), {})
+                )
                 n.stop()
 
     def test_nothing_is_mined_before_the_anchor(self):
@@ -401,9 +432,12 @@ class NodeTests(Base):
         def sleep(seconds):
             slept.append(seconds)
             n._running = False
+
         n._running = True
-        with mock.patch("hashchain.node.time.sleep", sleep), \
-                mock.patch.object(n, "mine_one", side_effect=AssertionError("mined")):
+        with (
+            mock.patch("hashchain.node.time.sleep", sleep),
+            mock.patch.object(n, "mine_one", side_effect=AssertionError("mined")),
+        ):
             n._mine_loop(THIEF)
         self.assertEqual(len(slept), 1)
         self.assertIn("not mining", n.last_mining_error)
@@ -421,7 +455,7 @@ class WalletTests(Base):
         _, other = self.serve(false)
         with patched(wallet, "host_of", lambda url: url):
             client, _ = self.view(PARAMS, liar, other)
-            self.assertTrue(client.vouched)             # as it was: O3
+            self.assertTrue(client.vouched)  # as it was: O3
             with self.assertRaisesRegex(Stop, "--anchor"):
                 self.view(self.anchored(real), liar, other)
 
@@ -430,18 +464,20 @@ class WalletTests(Base):
         went by no more than that, and then missed the anchor itself."""
         real, false = self.chains()
         top, lagging = len(real.main) - 1, Chain(PARAMS, Steady())
-        for h in real.main[1:top - 4]:
+        for h in real.main[1 : top - 4]:
             lagging.add_block(real.blocks[h])
         (_, whole), (_, lags), (_, liar) = self.serve(real), self.serve(lagging), self.serve(false)
         with patched(wallet, "host_of", lambda url: url):
             for order in ((whole, lags), (lags, whole)):
                 fresh_wallet()
                 client, said = self.view(self.anchored(real, top - 2), *order)
-                self.assertEqual((client.vouched, client.height), ("two nodes on different hosts", top - 2), said)
+                self.assertEqual(
+                    (client.vouched, client.height), ("two nodes on different hosts", top - 2), said
+                )
                 self.assertEqual(client.headers[-1].hash, real.main[top - 2])
             fresh_wallet()
             client, _ = self.view(self.anchored(real, top - 2), whole, liar)
-            self.assertFalse(client.vouched)            # (no second one, though the block is known)
+            self.assertFalse(client.vouched)  # (no second one, though the block is known)
 
     def test_not_even_the_own_node_can(self):
         real, false = self.chains()
@@ -466,7 +502,7 @@ class WalletTests(Base):
         params = self.anchored(real, 30)
         for order in ((liar, honest), (honest, liar)):
             fresh_wallet()
-            for _ in range(2):                          # and once more with what is remembered
+            for _ in range(2):  # and once more with what is remembered
                 client, _ = self.view(params, *order)
                 self.assertEqual(client.tip.hash, real.tip)
 
@@ -494,6 +530,7 @@ class WalletTests(Base):
             if url.startswith(liar) and url.endswith("/headers/from/1"):
                 shown.append(url)
             return ask(method, url, *rest, **more)
+
         with patched(wallet, "http_json", breaking):
             client, _ = self.view(self.anchored(real, 30), honest, liar)
         self.assertEqual(client.tip.hash, real.tip)
@@ -527,7 +564,7 @@ class WalletTests(Base):
             self.assertEqual((client.tip.hash, client.newer, client.beyond), (real.tip, 0, None))
         fresh_wallet()
         client, _ = self.view(PARAMS, liar, own=[honest])
-        self.assertTrue(client.newer)               # (and without an anchor it does)
+        self.assertTrue(client.newer)  # (and without an anchor it does)
 
     def test_the_own_node_says_that_it_is_not_there_yet(self):
         """The anchor was named to the node only. The wallet vouched for it
@@ -555,7 +592,9 @@ class WalletTests(Base):
         for order in ((lags, good), (good, lags)):
             fresh_wallet()
             client, _ = self.view(PARAMS, own=order)
-            self.assertEqual((client.tip.hash, client.vouched, client.unsure), (real.tip, "your own node", False))
+            self.assertEqual(
+                (client.tip.hash, client.vouched, client.unsure), (real.tip, "your own node", False)
+            )
         # But if it is the one whose chain has the most work, all is as unsure as it is.
         n, ahead = self.serve(false)
         n._anchor_text = lambda: "not there yet"
@@ -567,10 +606,10 @@ class WalletTests(Base):
     def test_whoever_was_deceived_is_told(self):
         real, false = self.chains()
         _, honest = self.serve(real)
-        for upto in (60, 19):                       # what it knew was longer than the anchor's height, or shorter
+        for upto in (60, 19):  # what it knew was longer than the anchor's height, or shorter
             fresh_wallet()
             known = Chain(PARAMS, Steady())
-            for h in false.main[1:upto + 1]:
+            for h in false.main[1 : upto + 1]:
                 known.add_block(false.blocks[h])
             _, liar = self.serve(known)
             self.view(PARAMS, own=[liar])
@@ -587,8 +626,14 @@ class WalletTests(Base):
             short.add_block(real.blocks[h])
         n, own = self.serve(short)
         nodes = Nodes([own], [own])
-        pages = Explorer(self.anchored(real), nodes, lambda client, deadline, say: open_view(
-            self.anchored(real), nodes, [own], True, client, deadline, say), lambda client: "")
+        pages = Explorer(
+            self.anchored(real),
+            nodes,
+            lambda client, deadline, say: open_view(
+                self.anchored(real), nodes, [own], True, client, deadline, say
+            ),
+            lambda client: "",
+        )
         self.assertFalse(pages.client().anchored)
         self.assertEqual(len(pages._warned), 1)
         for h in real.main[16:]:
@@ -607,7 +652,9 @@ class WalletTests(Base):
         self.assertIsNone(wallet._held_against(self.anchored(false), said.append))
         self.assertEqual(len(said), 1)
         # One that does not get that far yet is gone on from, and nothing is said.
-        self.assertEqual(wallet._held_against(replace(PARAMS, anchor=(31, HONEST)), said.append).tip, client.tip)
+        self.assertEqual(
+            wallet._held_against(replace(PARAMS, anchor=(31, HONEST)), said.append).tip, client.tip
+        )
         # And one that has let go of that block proves nothing either way.
         with mock.patch.object(light_module, "KEEP", 25):
             fresh_wallet()
@@ -634,8 +681,11 @@ class WalletTests(Base):
 class CommandTests(Base):
     def run_main(self, *argv) -> str:
         out = io.StringIO()
-        with mock.patch("sys.argv", ["hashchain", *argv]), contextlib.redirect_stdout(out), \
-                contextlib.redirect_stderr(out):
+        with (
+            mock.patch("sys.argv", ["hashchain", *argv]),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(out),
+        ):
             try:
                 main()
             except SystemExit as error:
@@ -644,6 +694,7 @@ class CommandTests(Base):
 
     def setting(self) -> Params:
         from hashchain.networks import cli_params
+
         return cli_params("anchor-test", None, 10, memory=2)
 
     def test_it_is_remembered_until_none(self):
@@ -654,8 +705,12 @@ class CommandTests(Base):
         self.assertIn("from now on", self.run_main(*name, "--anchor", text, *look))
         self.assertEqual(wallet.anchor_of(params), (7, HONEST))
         self.assertNotIn("from now on", self.run_main(*name, "--anchor", text, *look))
-        self.assertIn("One of the two is wrong", self.run_main(*name, "--anchor", f"7:{THIEF.hex()}", *look))
-        self.assertIn("--anchor none first", self.run_main(*name, "--anchor", f"8:{THIEF.hex()}", *look))
+        self.assertIn(
+            "One of the two is wrong", self.run_main(*name, "--anchor", f"7:{THIEF.hex()}", *look)
+        )
+        self.assertIn(
+            "--anchor none first", self.run_main(*name, "--anchor", f"8:{THIEF.hex()}", *look)
+        )
         self.assertEqual(wallet.anchor_of(params), (7, HONEST))
         self.assertIsNone(wallet.anchor_of(replace(params, name="other")))
         wallet.remember_anchor(replace(params, name="other"), (9, THIEF))
@@ -669,9 +724,19 @@ class CommandTests(Base):
         """The first command of a newcomer is `wallet-new`. It knew of no
         network, and dropped the anchor without a word."""
         name, params = ("--network", "anchor-test"), self.setting()
-        for height, command in enumerate((("wallet-new", os.path.join(wallet.home(), "k.pem"), "--no-passphrase"), ("address", "nowhere.pem"),
-                                          ("send", "nowhere.pem", "not-an-address", "5"), ("node-secret", os.path.join(wallet.home(), "s"))), 1):
-            self.assertIn("from now on", self.run_main(*name, "--anchor", f"{height}:{HONEST.hex()}", *command))
+        for height, command in enumerate(
+            (
+                ("wallet-new", os.path.join(wallet.home(), "k.pem"), "--no-passphrase"),
+                ("address", "nowhere.pem"),
+                ("send", "nowhere.pem", "not-an-address", "5"),
+                ("node-secret", os.path.join(wallet.home(), "s")),
+            ),
+            1,
+        ):
+            self.assertIn(
+                "from now on",
+                self.run_main(*name, "--anchor", f"{height}:{HONEST.hex()}", *command),
+            )
             self.assertEqual(wallet.anchor_of(params), (height, HONEST))
             wallet.remember_anchor(params, None)
 
@@ -690,9 +755,18 @@ class CommandTests(Base):
             short.add_block(false.blocks[h])
         _, own = self.serve(short)
         with patched(cli, "cli_params", return_value=PARAMS):
-            said = self.run_main("--anchor", f"20:{real.main[20].hex()}", "verify-balance", wallet.show_address(THIEF),
-                                 "--trust-node", own, "--allow-stale")
-        self.assertIn("do not go by this: the chain shown has 15 blocks and does not get to block 20", said)
+            said = self.run_main(
+                "--anchor",
+                f"20:{real.main[20].hex()}",
+                "verify-balance",
+                wallet.show_address(THIEF),
+                "--trust-node",
+                own,
+                "--allow-stale",
+            )
+        self.assertIn(
+            "do not go by this: the chain shown has 15 blocks and does not get to block 20", said
+        )
         self.assertNotIn("name it once with --trust-node", said)
 
     def test_a_file_that_cannot_be_read_stops_everything(self):

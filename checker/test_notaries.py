@@ -40,7 +40,7 @@ CHAIN = sha(b"a chain")
 
 
 def fake_sign(suite, key, message):
-    return (sha(bytes([suite]) + key + message) * 1000)[:SIG[suite]]
+    return (sha(bytes([suite]) + key + message) * 1000)[: SIG[suite]]
 
 
 def fake_verify(suite, key, message, signature):
@@ -66,7 +66,7 @@ class Verify:
 class Who:
     def __init__(self, name, suite=1):
         self.suite = suite
-        self.key = (sha(name.encode()) * 2)[:KEY[suite]]
+        self.key = (sha(name.encode()) * 2)[: KEY[suite]]
         self.address = h(b"address", bytes([suite]) + self.key)
 
     def sign(self, message):
@@ -87,9 +87,10 @@ def link_of(source, target):
 
 
 def make(who, circle, source, target, chain=CHAIN, sign=None, rules=None):
-    link = bytes([rules or (3 if chain == CHAIN else 4)]) + link_of(source, target)      # (4: what the command goes by)
+    # (4: what the command goes by)
+    link = bytes([rules or (3 if chain == CHAIN else 4)]) + link_of(source, target)
     signed = b"hashchain/v1/notary" + b"\0" + chain + circle + link
-    return (b"\1" + bytes([who.suite]) + who.key + circle + link + (sign or who.sign)(signed))
+    return b"\1" + bytes([who.suite]) + who.key + circle + link + (sign or who.sign)(signed)
 
 
 class Case(unittest.TestCase):
@@ -127,29 +128,33 @@ class Reading(Case):
             raw = self.vote(i, B(5), B(10))
             self.assertEqual(len(raw), 2 + KEY[suite] + 32 + 1 + 80 + SIG[suite])
             vote = read_vote(raw)
-            self.assertEqual((vote.suite, vote.public_key, vote.circle),
-                             (suite, self.all[i].key, self.circle))
+            self.assertEqual(
+                (vote.suite, vote.public_key, vote.circle), (suite, self.all[i].key, self.circle)
+            )
             self.assertEqual((vote.link.source_height, vote.link.source_hash), B(5))
             self.assertEqual((vote.link.target_height, vote.link.target_hash), B(10))
-            self.assertEqual(vote.signature, raw[-SIG[suite]:])
+            self.assertEqual(vote.signature, raw[-SIG[suite] :])
 
     def test_bad(self):
         for i in range(3):
             raw = self.vote(i, B(5), B(10))
-            wrong = [b"", b"\1", raw[:-1], raw + b"\0", raw + raw, raw[1:], raw[:len(raw) // 2]]
+            wrong = [b"", b"\1", raw[:-1], raw + b"\0", raw + raw, raw[1:], raw[: len(raw) // 2]]
             wrong += [bytes([first]) + raw[1:] for first in (0, 2, 255)]
             wrong += [raw[:1] + bytes([suite]) + raw[2:] for suite in (0, 4, 5, 255)]
             # The lengths go with the suite.
-            wrong += [raw[:1] + bytes([suite]) + raw[2:] for suite in (1, 2, 3)
-                      if suite != self.all[i].suite]
+            wrong += [
+                raw[:1] + bytes([suite]) + raw[2:]
+                for suite in (1, 2, 3)
+                if suite != self.all[i].suite
+            ]
             for bad in wrong:
                 with self.assertRaises(Bad):
                     read_vote(bad)
                 self.expect([bad], counted=0)
 
     def test_heights_are_not_part_of_reading(self):
-        vote = read_vote(self.vote(0, B(2 ** 64 - 1), B(3)))
-        self.assertEqual((vote.link.source_height, vote.link.target_height), (2 ** 64 - 1, 3))
+        vote = read_vote(self.vote(0, B(2**64 - 1), B(3)))
+        self.assertEqual((vote.link.source_height, vote.link.target_height), (2**64 - 1, 3))
 
 
 class TheNotaries(unittest.TestCase):
@@ -204,11 +209,12 @@ class Counting(Case):
         who, addresses = self.all[0], self.addresses
         unsorted = sorted(addresses, reverse=True)
         for circle in (
-                circle_of(addresses, 4),                        # another number
-                circle_of(addresses[:3], 3),                    # other notaries
-                h(b"notaries", b"\3" + b"".join(unsorted)),
-                h(b"notaries", b"".join(sorted(addresses))),
-                bytes(32)):
+            circle_of(addresses, 4),  # another number
+            circle_of(addresses[:3], 3),  # other notaries
+            h(b"notaries", b"\3" + b"".join(unsorted)),
+            h(b"notaries", b"".join(sorted(addresses))),
+            bytes(32),
+        ):
             self.expect([make(who, circle, B(0), B(5))], counted=0)
 
     def test_order_of_the_notaries(self):
@@ -231,12 +237,29 @@ class Counting(Case):
         self.expect([make(other, self.circle, B(0), B(5))], counted=0)
 
     def test_heights(self):
-        good = [(0, 5), (0, 10), (5, 10), (5, 1000), (0, 2 ** 63 - 3), (2 ** 63 - 8, 2 ** 63 - 3)]
-        bad = [(0, 0), (5, 5), (10, 5), (5, 0),
-               (0, 1), (0, 4), (0, 6), (1, 5), (4, 5), (1, 6), (5, 11), (6, 10),
-               (0, 2 ** 63 - 1), (0, 2 ** 63), (0, 2 ** 63 + 2), (2 ** 63 - 3, 2 ** 63 + 2),
-               (2 ** 63 + 2, 2 ** 63 + 7), (0, 2 ** 64 - 1), (2 ** 64 - 1, 5)]
-        self.assertEqual([(2 ** 63 - 3) % 5, (2 ** 63 + 2) % 5, (2 ** 64 - 1) % 5], [0, 0, 0])
+        good = [(0, 5), (0, 10), (5, 10), (5, 1000), (0, 2**63 - 3), (2**63 - 8, 2**63 - 3)]
+        bad = [
+            (0, 0),
+            (5, 5),
+            (10, 5),
+            (5, 0),
+            (0, 1),
+            (0, 4),
+            (0, 6),
+            (1, 5),
+            (4, 5),
+            (1, 6),
+            (5, 11),
+            (6, 10),
+            (0, 2**63 - 1),
+            (0, 2**63),
+            (0, 2**63 + 2),
+            (2**63 - 3, 2**63 + 2),
+            (2**63 + 2, 2**63 + 7),
+            (0, 2**64 - 1),
+            (2**64 - 1, 5),
+        ]
+        self.assertEqual([(2**63 - 3) % 5, (2**63 + 2) % 5, (2**64 - 1) % 5], [0, 0, 0])
         for source, target in good:
             self.expect([self.vote(0, B(source), B(target))])
         for source, target in bad:
@@ -245,17 +268,26 @@ class Counting(Case):
     def test_signature(self):
         raw = self.vote(0, B(0), B(5))
         for place in (2, 34, 66, 74, 106, 114, 146, len(raw) - 1):
-            self.expect([raw[:place] + bytes([raw[place] ^ 1]) + raw[place + 1:]], counted=0)
+            self.expect([raw[:place] + bytes([raw[place] ^ 1]) + raw[place + 1 :]], counted=0)
         self.expect([self.vote(0, B(0), B(5), chain=sha(b"another chain"))], counted=0)
         self.assertEqual(self.judge([raw], chain=sha(b"another chain")).counted, 0)
 
     def test_what_is_signed(self):
         verify = Verify()
         self.judge([self.vote(1, B(5), B(10))], verify=verify)
-        (suite, key, message, signature), = verify.asked
+        ((suite, key, message, signature),) = verify.asked
         self.assertEqual((suite, key), (2, self.all[1].key))
-        self.assertEqual(message, b"hashchain/v1/notary\x00" + CHAIN + self.circle + b"\3"
-                         + b8(5) + B(5)[1] + b8(10) + B(10)[1])
+        self.assertEqual(
+            message,
+            b"hashchain/v1/notary\x00"
+            + CHAIN
+            + self.circle
+            + b"\3"
+            + b8(5)
+            + B(5)[1]
+            + b8(10)
+            + B(10)[1],
+        )
         self.assertEqual(len(signature), 16224)
 
     def test_same_vote_again(self):
@@ -268,6 +300,7 @@ class Counting(Case):
         def vote(i, first, last):
             sign = lambda m: bytes([first]) + bytes(SIG[self.all[i].suite] - 2) + bytes([last])
             return self.vote(i, B(0), B(5), sign=sign)
+
         # Good and bad ones together, all by one notary: once.
         votes = [vote(0, 1, 0), vote(0, 1, 1), vote(0, 0, 0), vote(0, 0, 1)]
         for order in (votes, votes[::-1]):
@@ -278,9 +311,16 @@ class Counting(Case):
     def test_cheap_things_first(self):
         verify = Verify()
         raw = self.vote(0, B(0), B(5))
-        votes = [raw + b"\0", raw[:-1], b"junk", make(Who("somebody"), self.circle, B(0), B(5)),
-                 make(self.all[0], bytes(32), B(0), B(5)), self.vote(0, B(0), B(6)),
-                 self.vote(0, B(5), B(5)), self.vote(0, B(0), B(2 ** 63 + 2))]
+        votes = [
+            raw + b"\0",
+            raw[:-1],
+            b"junk",
+            make(Who("somebody"), self.circle, B(0), B(5)),
+            make(self.all[0], bytes(32), B(0), B(5)),
+            self.vote(0, B(0), B(6)),
+            self.vote(0, B(5), B(5)),
+            self.vote(0, B(0), B(2**63 + 2)),
+        ]
         self.assertEqual(self.judge(votes, verify=verify).counted, 0)
         self.assertEqual(verify.asked, [])
 
@@ -305,29 +345,41 @@ class Agreed(Case):
         self.expect(self.votes([0, 1, 2], B(0, "x"), B(5)), agreed=B(5))
         # Two different ones are different sources all the same.
         self.expect(self.votes([0, 1], B(0, "x"), B(5)) + self.votes([2, 3], B(0, "y"), B(5)))
-        self.expect(self.votes([0], B(0, "x"), B(5)) + self.votes([0], B(0, "y"), B(5)),
-                    contradicting=[0])
+        self.expect(
+            self.votes([0], B(0, "x"), B(5)) + self.votes([0], B(0, "y"), B(5)), contradicting=[0]
+        )
 
     def test_highest(self):
-        votes = (self.votes([0, 1, 2], B(0), B(5)) + self.votes([1, 2, 3], B(5), B(20))
-                 + self.votes([0, 1], B(20), B(25)))
+        votes = (
+            self.votes([0, 1, 2], B(0), B(5))
+            + self.votes([1, 2, 3], B(5), B(20))
+            + self.votes([0, 1], B(20), B(25))
+        )
         self.expect(votes, agreed=B(20), final=None)
         self.expect(votes[::-1], agreed=B(20), final=None)
 
     def test_two_links_to_one_block_are_no_tie(self):
-        found = self.expect(self.votes([0, 1, 2], B(0), B(10)) + self.votes([1, 2, 3], B(5), B(10)),
-                            agreed=B(10), final=B(5), contradicting=[1, 2])
+        found = self.expect(
+            self.votes([0, 1, 2], B(0), B(10)) + self.votes([1, 2, 3], B(5), B(10)),
+            agreed=B(10),
+            final=B(5),
+            contradicting=[1, 2],
+        )
         self.assertEqual(found.agreed_tie, ())
 
     def test_tie(self):
-        votes = (self.votes([0, 1, 2], B(0), B(5))
-                 + self.votes([0, 1, 2], B(5), B(15, "x")) + self.votes([1, 2, 3], B(5), B(15, "y")))
+        votes = (
+            self.votes([0, 1, 2], B(0), B(5))
+            + self.votes([0, 1, 2], B(5), B(15, "x"))
+            + self.votes([1, 2, 3], B(5), B(15, "y"))
+        )
         for order in (votes, votes[::-1]):
             found = self.expect(order, agreed=None, final=None, contradicting=[1, 2])
             self.assertEqual(found.agreed_tie, tuple(sorted([B(15, "x"), B(15, "y")])))
         # A tie below the highest does not matter.
-        self.expect(votes + self.votes([0, 1, 3], B(15, "x"), B(25)), agreed=B(25),
-                    contradicting=[1, 2])
+        self.expect(
+            votes + self.votes([0, 1, 3], B(15, "x"), B(25)), agreed=B(25), contradicting=[1, 2]
+        )
 
 
 class Final(Case):
@@ -344,8 +396,11 @@ class Final(Case):
         self.expect(self.votes([0, 1], B(5), B(10, "x")) + self.votes([2, 3], B(5), B(10, "y")))
 
     def test_highest(self):
-        votes = (self.votes([0, 1, 2], B(5), B(10)) + self.votes([0, 1, 2], B(10), B(15))
-                 + self.votes([0, 1, 3], B(15), B(30)))
+        votes = (
+            self.votes([0, 1, 2], B(5), B(10))
+            + self.votes([0, 1, 2], B(10), B(15))
+            + self.votes([0, 1, 3], B(15), B(30))
+        )
         self.expect(votes, agreed=B(30), final=B(10))
         self.expect(votes[::-1], agreed=B(30), final=B(10))
 
@@ -356,8 +411,9 @@ class Final(Case):
         self.assertEqual(found.final_tie, tuple(sorted([B(5, "x"), B(5, "y")])))
         self.assertEqual(found.agreed_tie, tuple(sorted([B(10, "x"), B(10, "y")])))
         # One final block with two agreed after it: only these tie.
-        found = self.expect(x + self.votes([1, 2, 3], B(5, "x"), B(10, "y")), final=B(5, "x"),
-                            contradicting=[1, 2])
+        found = self.expect(
+            x + self.votes([1, 2, 3], B(5, "x"), B(10, "y")), final=B(5, "x"), contradicting=[1, 2]
+        )
         self.assertEqual((found.final_tie, len(found.agreed_tie)), ((), 2))
 
 
@@ -365,8 +421,9 @@ class Contradicting(Case):
     def pair(self, a, b, yes):
         """Two links, each two blocks, both by notary 0 or by two notaries."""
         for first, second in ((a, b), (b, a)):
-            self.expect([self.vote(0, *first), self.vote(0, *second)],
-                        contradicting=[0] if yes else [])
+            self.expect(
+                [self.vote(0, *first), self.vote(0, *second)], contradicting=[0] if yes else []
+            )
             self.expect([self.vote(0, *first), self.vote(1, *second)])
 
     def test_same_target_height(self):
@@ -379,17 +436,16 @@ class Contradicting(Case):
         self.pair((B(0), B(15)), (B(5), B(10)), True)
 
     def test_none(self):
-        self.pair((B(0), B(5)), (B(5), B(10)), False)           # one after the other
+        self.pair((B(0), B(5)), (B(5), B(10)), False)  # one after the other
         self.pair((B(0), B(5)), (B(10), B(15)), False)
-        self.pair((B(0), B(10)), (B(5), B(15)), False)          # they overlap
-        self.pair((B(5), B(10)), (B(5), B(15)), False)          # the same source
-        self.pair((B(5, "x"), B(10)), (B(5, "y"), B(15)), False)    # the same source height
+        self.pair((B(0), B(10)), (B(5), B(15)), False)  # they overlap
+        self.pair((B(5), B(10)), (B(5), B(15)), False)  # the same source
+        self.pair((B(5, "x"), B(10)), (B(5, "y"), B(15)), False)  # the same source height
 
     def test_only_votes_that_count(self):
         good = self.vote(0, B(0), B(10))
         self.expect([good, self.vote(0, B(5), B(10))[:-1] + b"\0"], counted=1)
-        self.expect([good, make(self.all[0], circle_of(self.addresses, 4), B(5), B(10))],
-                    counted=1)
+        self.expect([good, make(self.all[0], circle_of(self.addresses, 4), B(5), B(10))], counted=1)
         self.expect([good, good], counted=1)
 
     def test_its_votes_count_all_the_same(self):
@@ -402,8 +458,10 @@ class Together(Case):
         dice = random.Random(34)
         for _ in range(150):
             blocks = [B(height, name) for height in (0, 5, 6, 10, 15) for name in "xy"]
-            votes = [self.vote(dice.randrange(4), dice.choice(blocks[:-2]), dice.choice(blocks[2:]))
-                     for _ in range(dice.randrange(30))]
+            votes = [
+                self.vote(dice.randrange(4), dice.choice(blocks[:-2]), dice.choice(blocks[2:]))
+                for _ in range(dice.randrange(30))
+            ]
             votes += [b"junk", votes[0][:-1] if votes else b""]
             first = self.judge(votes)
             again = votes + dice.choices(votes, k=10)
@@ -440,11 +498,15 @@ class Command(Case):
             with open(path, "wb") as file:
                 file.write(content if type(content) is bytes else json.dumps(content).encode())
             out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                    mock.patch.object(command, "OpenSSL", lambda: fake_verify):
+            with (
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+                mock.patch.object(command, "OpenSSL", lambda: fake_verify),
+            ):
                 try:
-                    code = command.main([path] + self.NET + ["--notary"]
-                                        + (notaries or self.names) + list(more))
+                    code = command.main(
+                        [path] + self.NET + ["--notary"] + (notaries or self.names) + list(more)
+                    )
                 except SystemExit as end:
                     code = end.code
         return code, out.getvalue(), err.getvalue()
@@ -462,8 +524,10 @@ class Command(Case):
         # Addresses with 8 digits more, capitals, and --notary several times.
         longer = [name.upper() + "0123abcd" for name in self.names]
         again = [x for name in longer[1:] for x in ("--notary", name)]
-        self.assertEqual(self.run_it(self.file(*votes, b"junk", b""), *again,
-                                     notaries=longer[:1])[:2], (code, out))
+        self.assertEqual(
+            self.run_it(self.file(*votes, b"junk", b""), *again, notaries=longer[:1])[:2],
+            (code, out),
+        )
         # Another number, or another network: none of them counts.
         for more in (["--needed", "4"], ["--rules", "3"], ["--memory", "0"]):
             code, out, _ = self.run_it(self.file(*votes), *more)
@@ -478,31 +542,59 @@ class Command(Case):
         self.assertNotIn(self.names[1], out)
 
     def test_tie(self):
-        votes = [self.vote(i, B(0), B(10, name), chain=self.chain)
-                 for i in range(3) for name in "xy"]
+        votes = [
+            self.vote(i, B(0), B(10, name), chain=self.chain) for i in range(3) for name in "xy"
+        ]
         code, out, _ = self.run_it(self.file(*votes))
         self.assertEqual(code, 1)
         self.assertRegex(out, "agreed +nothing is said")
         self.assertRegex(out, "final +none")
 
     def test_unusable(self):
-        for content in (b"", b"{", b"\xff", b"[" * 100_000, [], {}, {"statements": {}}, "text",
-                        {"statements": [1]}, {"statements": ["0"]}, {"statements": ["xy"]},
-                        {"statements": ["00 11"]}, {"statements": [None]}):
+        for content in (
+            b"",
+            b"{",
+            b"\xff",
+            b"[" * 100_000,
+            [],
+            {},
+            {"statements": {}},
+            "text",
+            {"statements": [1]},
+            {"statements": ["0"]},
+            {"statements": ["xy"]},
+            {"statements": ["00 11"]},
+            {"statements": [None]},
+        ):
             code, out, err = self.run_it(content)
-            self.assertEqual((code, out), (2, ""), content[:20] if type(content) is bytes else content)
+            self.assertEqual(
+                (code, out), (2, ""), content[:20] if type(content) is bytes else content
+            )
             self.assertTrue(err)
         good = self.file()
         self.assertEqual(self.run_it(good)[0], 0)
-        for names in (self.names + self.names[:1], [self.names[0], self.names[0] + "00000000"],
-                      ["00"], ["g" * 64], [self.names[0] + "0000"], [self.names[0] + "zzzzzzzz"],
-                      ["%064x" % i for i in range(17)]):
+        for names in (
+            self.names + self.names[:1],
+            [self.names[0], self.names[0] + "00000000"],
+            ["00"],
+            ["g" * 64],
+            [self.names[0] + "0000"],
+            [self.names[0] + "zzzzzzzz"],
+            ["%064x" % i for i in range(17)],
+        ):
             self.assertEqual(self.run_it(good, notaries=names)[0], 2, names)
-        for more in (["--needed", "2"], ["--needed", "5"], ["--needed", "0"], ["--needed", "x"],
-                     ["--rules", "5"]):
+        for more in (
+            ["--needed", "2"],
+            ["--needed", "5"],
+            ["--needed", "0"],
+            ["--needed", "x"],
+            ["--rules", "5"],
+        ):
             self.assertEqual(self.run_it(good, *more)[0], 2, more)
         with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(command.main(["/no/such/file"] + self.NET + ["--notary"] + self.names), 2)
+            self.assertEqual(
+                command.main(["/no/such/file"] + self.NET + ["--notary"] + self.names), 2
+            )
             for argv in (["f"] + self.NET, ["f", "--notary", self.names[0]]):
                 with self.assertRaises(SystemExit) as end:
                     command.main(argv)
@@ -516,7 +608,9 @@ class RealSignatures(unittest.TestCase):
             verify = openssl_verify.OpenSSL()
         except RuntimeError as error:
             self.skipTest(str(error))
-        run = lambda *a: subprocess.run([verify.program, *a], check=True, capture_output=True).stdout
+        run = lambda *a: subprocess.run(
+            [verify.program, *a], check=True, capture_output=True
+        ).stdout
         net = ["--name", "real", "--bits", "4"]
         chain = blocks_command.arguments(["f"] + net)[1].chain_id
         with tempfile.TemporaryDirectory() as folder:
@@ -526,7 +620,7 @@ class RealSignatures(unittest.TestCase):
                 who = Who("real", suite)
                 pem = os.path.join(folder, name)
                 run("genpkey", "-algorithm", "SLH-DSA-SHA2-" + name, "-out", pem)
-                who.key = run("pkey", "-in", pem, "-pubout", "-outform", "DER")[-KEY[suite]:]
+                who.key = run("pkey", "-in", pem, "-pubout", "-outform", "DER")[-KEY[suite] :]
                 who.address = h(b"address", bytes([suite]) + who.key)
 
                 def sign(data, pem=pem):
@@ -535,6 +629,7 @@ class RealSignatures(unittest.TestCase):
                     run("pkeyutl", "-sign", "-inkey", pem, "-rawin", "-in", message, "-out", out)
                     with open(out, "rb") as file:
                         return file.read()
+
                 who.sign = sign
                 everybody.append(who)
             addresses = [w.address for w in everybody]
@@ -547,16 +642,20 @@ class RealSignatures(unittest.TestCase):
             self.assertEqual(found[:4], (B(10), B(5), set(), 3))
             found = outcome(chain, addresses, None, votes[:2] + [broken], verify, 4)
             self.assertEqual(found[:4], (None, None, set(), 2))
-            for given, code, words in ((votes, 0, "10 " + B(10)[1].hex()),
-                                       (votes[:2] + [broken], 0, "2 different, of 3"),
-                                       (votes + [twice], 1, everybody[0].address.hex())):
+            for given, code, words in (
+                (votes, 0, "10 " + B(10)[1].hex()),
+                (votes[:2] + [broken], 0, "2 different, of 3"),
+                (votes + [twice], 1, everybody[0].address.hex()),
+            ):
                 with open(path, "w") as file:
                     json.dump({"statements": [v.hex() for v in given]}, file)
                 done = subprocess.run(
                     [sys.executable, "-m", "checker.notaries", path, *net, "--notary"]
                     + [a.hex() for a in addresses],
                     cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                    capture_output=True, text=True)
+                    capture_output=True,
+                    text=True,
+                )
                 self.assertEqual(done.returncode, code, done.stdout + done.stderr)
                 self.assertIn(words, done.stdout)
 

@@ -23,10 +23,13 @@ import unittest
 from hashchain import sig
 from tests import slhdsa_reference
 
-FOLDER = os.path.join(os.path.dirname(__file__), "..", "vendor", "nist-acvp",
-                      "SLH-DSA-sigVer-FIPS205")
-PINNED = {"prompt.json": "42c00dcb860901b310ab6b3b3e25c6cb18d473306cb6a173a8675e93c88245ad",
-          "expectedResults.json": "f7a5744806df55bd603fbefc637f438756246f963cd5160c5596ec3c7919d3fe"}
+FOLDER = os.path.join(
+    os.path.dirname(__file__), "..", "vendor", "nist-acvp", "SLH-DSA-sigVer-FIPS205"
+)
+PINNED = {
+    "prompt.json": "42c00dcb860901b310ab6b3b3e25c6cb18d473306cb6a173a8675e93c88245ad",
+    "expectedResults.json": "f7a5744806df55bd603fbefc637f438756246f963cd5160c5596ec3c7919d3fe",
+}
 SUITE_BY_NAME = {suite.name: suite for suite in sig.SUITES.values() if suite.id in (1, 2, 3)}
 
 
@@ -44,11 +47,20 @@ def load():
         suite = SUITE_BY_NAME.get(group["parameterSet"])
         internal = group["signatureInterface"] == "internal"
         if suite is None or (not internal and group.get("preHash") != "pure"):
-            continue                    # a parameter set or mode this chain does not use
+            continue  # a parameter set or mode this chain does not use
         for t in group["tests"]:
-            cases.append((t["tcId"], suite, internal, bytes.fromhex(t["pk"]),
-                          bytes.fromhex(t["message"]), bytes.fromhex(t.get("context", "")),
-                          bytes.fromhex(t["signature"]), verdicts[t["tcId"]]))
+            cases.append(
+                (
+                    t["tcId"],
+                    suite,
+                    internal,
+                    bytes.fromhex(t["pk"]),
+                    bytes.fromhex(t["message"]),
+                    bytes.fromhex(t.get("context", "")),
+                    bytes.fromhex(t["signature"]),
+                    verdicts[t["tcId"]],
+                )
+            )
     return cases
 
 
@@ -57,42 +69,70 @@ def openssl_verify(suite, internal, pubkey, message, context, signature) -> bool
     NIST's cases need (a context string, or the internal interface)."""
     if len(pubkey) != suite.pk_len:
         return False
-    options = ["-pkeyopt", "message-encoding:0"] if internal else \
-        (["-pkeyopt", "hexcontext-string:" + context.hex()] if context else [])
+    options = (
+        ["-pkeyopt", "message-encoding:0"]
+        if internal
+        else (["-pkeyopt", "hexcontext-string:" + context.hex()] if context else [])
+    )
     with tempfile.TemporaryDirectory() as tmp:
         paths = [os.path.join(tmp, n) for n in ("pub", "msg", "sig")]
         for path, data in zip(paths, (suite.spki_prefix + pubkey, message, signature)):
             with open(path, "wb") as f:
                 f.write(data)
-        out = subprocess.run([sig.openssl(), "pkeyutl", "-verify", "-pubin", "-inkey", paths[0],
-                              "-keyform", "DER", "-rawin", "-in", paths[1], "-sigfile", paths[2]]
-                             + options, capture_output=True, timeout=60)
+        out = subprocess.run(
+            [
+                sig.openssl(),
+                "pkeyutl",
+                "-verify",
+                "-pubin",
+                "-inkey",
+                paths[0],
+                "-keyform",
+                "DER",
+                "-rawin",
+                "-in",
+                paths[1],
+                "-sigfile",
+                paths[2],
+            ]
+            + options,
+            capture_output=True,
+            timeout=60,
+        )
     return out.returncode == 0 and b"Signature Verified Successfully" in out.stdout
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(FOLDER, "prompt.json")),
-                     "NIST vector files are not in vendor/nist-acvp")
+@unittest.skipUnless(
+    os.path.exists(os.path.join(FOLDER, "prompt.json")),
+    "NIST vector files are not in vendor/nist-acvp",
+)
 class NistVectors(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cases = load()
 
     def test_the_cases_are_the_ones_expected(self):
-        self.assertEqual(len(self.cases), 84)           # 14 each: 3 sets x (pure, internal)
+        self.assertEqual(len(self.cases), 84)  # 14 each: 3 sets x (pure, internal)
         self.assertEqual({suite.id for _, suite, *_ in self.cases}, {1, 2, 3})
         passing = sum(1 for case in self.cases if case[-1])
-        self.assertEqual(passing, 12)                   # the rest are NIST's deliberate failures
+        self.assertEqual(passing, 12)  # the rest are NIST's deliberate failures
 
     def test_openssl_gives_nists_verdict_on_every_case(self):
-        wrong = [tc for tc, suite, internal, pk, m, ctx, s, verdict in self.cases
-                 if openssl_verify(suite, internal, pk, m, ctx, s) != verdict]
+        wrong = [
+            tc
+            for tc, suite, internal, pk, m, ctx, s, verdict in self.cases
+            if openssl_verify(suite, internal, pk, m, ctx, s) != verdict
+        ]
         self.assertEqual(wrong, [], "OpenSSL disagrees with NIST on these case numbers")
 
     def test_the_second_verifier_gives_nists_verdict_on_every_case(self):
         wrong = []
         for tc, suite, internal, pk, m, ctx, s, verdict in self.cases:
-            got = (slhdsa_reference.verify_internal(suite.id, pk, m, s) if internal
-                   else slhdsa_reference.verify(suite.id, pk, m, s, ctx))
+            got = (
+                slhdsa_reference.verify_internal(suite.id, pk, m, s)
+                if internal
+                else slhdsa_reference.verify(suite.id, pk, m, s, ctx)
+            )
             if got != verdict:
                 wrong.append(tc)
         self.assertEqual(wrong, [], "the reference verifier disagrees with NIST on these")

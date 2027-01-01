@@ -53,12 +53,12 @@ class EveryWay(Lab):
             if way[0] == "takes":
                 knows("out")
                 return 200, {}
-            knows("maybe")                      # it is out, but the wallet cannot know
+            knows("maybe")  # it is out, but the wallet cannot know
             raise OSError("no answer")
 
         def other(method, path, payload):
             if method == "CONNECT" and way[1] == "gone":
-                self.assertEqual(self.on_disk(), truth[0] or "maybe", runs)     # and not yet "out"
+                self.assertEqual(self.on_disk(), truth[0] or "maybe", runs)  # and not yet "out"
                 raise ConnectionRefusedError(61, "refused")
             if method != "POST" or SECRET.hex() not in payload["tx"]:
                 return None
@@ -67,6 +67,7 @@ class EveryWay(Lab):
                 raise ConnectionRefusedError(61, "refused")
             knows("out")
             return 200, {}
+
         self.mood[:] = [own, other]
         for way in runs:
             out, stop = self.claim("--wait", 0, stranger=True)
@@ -94,12 +95,14 @@ class EveryWay(Lab):
     def test_killed_or_the_disk_full_at_each_save(self):
         """The nineteenth review, 5: nobody was there to be sent it, and the
         file said that the secret was out. With one block left it then was."""
+
         class Killed(BaseException):
             pass
 
         def away(method, path, payload):
             if method != "GET":
                 raise ConnectionRefusedError(61, "refused")
+
         real = files.replace
         for trouble in (Killed(), OSError(28, "No space left on device")):
             for at in range(1, 7):
@@ -114,7 +117,11 @@ class EveryWay(Lab):
                             if saves[0] == at:
                                 raise trouble
                         return real(path, *args, **kwargs)
-                    with mock.patch.object(files, "replace", replace_file), contextlib.suppress(Killed):
+
+                    with (
+                        mock.patch.object(files, "replace", replace_file),
+                        contextlib.suppress(Killed),
+                    ):
                         self.claim("--wait", 0, stranger=True)
                     self.mood[:] = [None, None]
                     self.assertGreaterEqual(saves[0], min(at, 3))
@@ -128,8 +135,10 @@ class EveryWay(Lab):
         """Killed while the user's own node kept it waiting: it may have it,
         and nobody else can. (My first fix for the twentieth review's second
         finding put it on record as out when the own node took the call.)"""
+
         class Killed(BaseException):
             pass
+
         for how in ("silent", "busy", "refused"):
             with self.subTest(how):
                 self.suffix = "own" + how
@@ -146,6 +155,7 @@ class EveryWay(Lab):
                 def next_one(method, path, payload):
                     if method == "CONNECT":
                         raise Killed
+
                 self.mood[:] = [own, next_one]
                 saves, real = [], files.replace
 
@@ -154,6 +164,7 @@ class EveryWay(Lab):
                     if path.endswith(".sent"):
                         saves.append(self.on_disk())
                     return done
+
                 with mock.patch.object(files, "replace", replace_file), contextlib.suppress(Killed):
                     self.claim("--wait", 0, stranger=True)
                 self.mood[:] = [None, None]
@@ -164,8 +175,12 @@ class EveryWay(Lab):
         """Written by stage 14 or earlier: each claim had its own marks, and
         there was a list, or none."""
         for marks, listed, known in (
-                ({}, None, "out"), ({"out": False}, [], None), ({"out": False, "maybe": True}, [], "maybe"),
-                ({"out": False}, "it", "out"), ({}, [], "out")):
+            ({}, None, "out"),
+            ({"out": False}, [], None),
+            ({"out": False, "maybe": True}, [], "maybe"),
+            ({"out": False}, "it", "out"),
+            ({}, [], "out"),
+        ):
             with self.subTest((marks, listed)):
                 self.suffix = f"{marks}{listed}"
                 self.lock()
@@ -196,8 +211,10 @@ class EveryWay(Lab):
 
     suffix = ""
 
-    def key(self, name):                    # each case has its own user
-        return super().key(name + "".join(c for c in self.suffix if c.isalnum()) if name == "me" else name)
+    def key(self, name):  # each case has its own user
+        return super().key(
+            name + "".join(c for c in self.suffix if c.isalnum()) if name == "me" else name
+        )
 
 
 for _name in [n for n in dir(Lab) if n.startswith("test_")]:

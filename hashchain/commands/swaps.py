@@ -5,17 +5,43 @@ import os
 import time
 
 from .. import people, sig, wallet
-from ..chain import CLAIM, LOCK, REFUND, ZERO_HASH, Params, Tx, address, escrow_key, token_balance_key
+from ..chain import (
+    CLAIM,
+    LOCK,
+    REFUND,
+    ZERO_HASH,
+    Params,
+    Tx,
+    address,
+    escrow_key,
+    token_balance_key,
+)
 from ..encoding import H
 from ..light import OUTDATED, steady
 from ..networks import MIN_NEW_ACCOUNT
 from ..node import Node
 from ..wallet import Nodes, Stop, need_vouched, open_view
-from .common import (_ask, _await, _confirm, _how_sure, _nodes, _not_outdated, _on_this, _own, _params, _passphrase, _remember, _sender, _submit,
-                     _their_params, _view, format_address)
+from .common import (
+    _ask,
+    _await,
+    _confirm,
+    _how_sure,
+    _nodes,
+    _not_outdated,
+    _on_this,
+    _own,
+    _params,
+    _passphrase,
+    _remember,
+    _sender,
+    _submit,
+    _their_params,
+    _view,
+    format_address,
+)
 
-CLAIM_MARGIN = 8            # blocks that must remain before a deadline for a claim to be sent
-SWAP_MIN_BLOCKS = 30        # the shortest deadline swap-respond will set on its own side
+CLAIM_MARGIN = 8  # blocks that must remain before a deadline for a claim to be sent
+SWAP_MIN_BLOCKS = 30  # the shortest deadline swap-respond will set on its own side
 
 
 def cmd_new_secret(args):
@@ -29,15 +55,22 @@ def cmd_lock(args):
     need_vouched(client, "locking coins")
     deadline = client.height + args.blocks
     asset = args.token or ZERO_HASH
-    entry, known = _submit(args, action=(LOCK, asset, args.amount, args.recipient, args.hash,
-                                         deadline))
+    entry, known = _submit(
+        args, action=(LOCK, asset, args.amount, args.recipient, args.hash, deadline)
+    )
     print("escrow id:", H(b"escrow", entry.tx.txid).hex())
-    print(f"claimable with the secret up to and including block {deadline}; "
-          f"refundable to you after it")
-    print("the secret must be exactly 32 bytes; if the other side of a swap is another kind "
-          "of chain, make sure it enforces the same")
-    print("in a swap, the party who does not know the secret must set the EARLIER deadline, "
-          "with a wide margin")
+    print(
+        f"claimable with the secret up to and including block {deadline}; refundable to you after "
+        "it"
+    )
+    print(
+        "the secret must be exactly 32 bytes; if the other side of a swap is another kind of "
+        "chain, make sure it enforces the same"
+    )
+    print(
+        "in a swap, the party who does not know the secret must set the EARLIER deadline, with a "
+        "wide margin"
+    )
     _await(args, entry, known)
 
 
@@ -56,18 +89,25 @@ def _their_side(args, claimer: tuple, payees: dict, nothing: str = "Nothing was 
     if not their_nodes.urls:
         raise Stop(f"error: name a node of the other network with --their-node. {nothing}")
     their_chain = open_view(their_params, their_nodes, own, args.their_allow_stale)
-    need_vouched(their_chain, "answering their escrow", f"{nothing} The node named with "
-                 f"--their-node may well be the other party's own, and it can make up a whole "
-                 f"chain with an escrow in it in seconds. Name a second one (--their-node again) "
-                 f"run by somebody else, or your own with --trust-their-node http://HOST:PORT.")
+    need_vouched(
+        their_chain,
+        "answering their escrow",
+        f"{nothing} The node named with --their-node may well be the other party's own, and it can "
+        "make up a whole chain with an escrow in it in seconds. Name a second one (--their-node "
+        "again) run by somebody else, or your own with --trust-their-node http://HOST:PORT.",
+    )
     found = their_nodes.entry(their_chain, escrow_key(args.their_escrow), args.confirmations)
     if found is None:
-        raise Stop(f"error: no such escrow on the other network with {args.confirmations} "
-                   f"confirmations. {nothing}")
+        raise Stop(
+            f"error: no such escrow on the other network with {args.confirmations} confirmations. "
+            f"{nothing}"
+        )
     asset, amount, sender, recipient, hashlock, deadline = found
     if recipient not in payees:
-        raise Stop(f"error: that escrow does not pay {' or '.join(payees.values())}, but "
-                   f"{format_address(recipient)}. {nothing}")
+        raise Stop(
+            f"error: that escrow does not pay {' or '.join(payees.values())}, but "
+            f"{format_address(recipient)}. {nothing}"
+        )
     # Being paid is worth nothing if the claim cannot be paid for. A coin
     # escrow covers its own claim's fee; a token escrow does not, and it
     # also costs an entry here if this key holds none of that token yet.
@@ -82,9 +122,11 @@ def _their_side(args, claimer: tuple, payees: dict, nothing: str = "Nothing was 
     else:
         enough = balance >= fee + burn
     if not enough:
-        raise Stop(f"error: claiming their escrow will cost about {fee + burn} coin on the other "
-                   f"network, and the key that is to claim it has {balance} there. {nothing} Get some "
-                   f"coin there first: once they claim yours, a claim you cannot pay for is a swap you have lost.")
+        raise Stop(
+            f"error: claiming their escrow will cost about {fee + burn} coin on the other network, "
+            f"and the key that is to claim it has {balance} there. {nothing} Get some coin there "
+            "first: once they claim yours, a claim you cannot pay for is a swap you have lost."
+        )
     # Counted from where their chain should be by now, not from the newest
     # block we were shown: a node can keep back minutes of blocks for free.
     # Our own claim must still have its margin at the end, so that much of
@@ -100,8 +142,10 @@ def _their_side(args, claimer: tuple, payees: dict, nothing: str = "Nothing was 
     seconds_left = blocks_left * args.their_spacing
     usable = (blocks_left - CLAIM_MARGIN) * args.their_spacing
     what = "coin" if asset == ZERO_HASH else f"token {asset.hex()}"
-    print(f"their escrow, checked by proof ({args.confirmations} confirmations): "
-          f"pays {amount} of {what} to {payees[recipient]}, {people.who(recipient)}")
+    print(
+        f"their escrow, checked by proof ({args.confirmations} confirmations): pays {amount} of "
+        f"{what} to {payees[recipient]}, {people.who(recipient)}"
+    )
     print(f"  it can be claimed for about {seconds_left} more seconds (to block {deadline} there)")
     if asset != ZERO_HASH:
         print(_token_warning(fee, size, their_params))
@@ -115,21 +159,29 @@ def _swap_blocks(args, usable: int) -> int:
     # at 24 against 12, one swap in six left less than the margin with
     # nobody cheating at all. Counted on both sides, since either may be
     # the one with the slow blocks.
-    if usable // 2 // args.spacing < SWAP_MIN_BLOCKS or usable < 2 * SWAP_MIN_BLOCKS * args.their_spacing:
-        need = CLAIM_MARGIN + max(2 * SWAP_MIN_BLOCKS,
-                                  -(-2 * SWAP_MIN_BLOCKS * args.spacing // args.their_spacing))
-        raise Stop(f"error: the other escrow has only {max(seconds_left, 0)} seconds left, too "
-                   f"little to lock against safely. {nothing} Ask for one with at least {need} "
-                   f"blocks to go once it is {args.confirmations} blocks deep; more is better.")
+    if (
+        usable // 2 // args.spacing < SWAP_MIN_BLOCKS
+        or usable < 2 * SWAP_MIN_BLOCKS * args.their_spacing
+    ):
+        need = CLAIM_MARGIN + max(
+            2 * SWAP_MIN_BLOCKS, -(-2 * SWAP_MIN_BLOCKS * args.spacing // args.their_spacing)
+        )
+        raise Stop(
+            f"error: the other escrow has only {max(seconds_left, 0)} seconds left, too little to "
+            f"lock against safely. {nothing} Ask for one with at least {need} blocks to go once it "
+            f"is {args.confirmations} blocks deep; more is better."
+        )
     return usable // 2 // args.spacing
 
 
 def _swap_warning(args) -> None:
-    print("WHAT THIS CANNOT CHECK: who mines the other network. The more of its mining the other "
-          "party has, the faster its deadline can come, and the better their chance of undoing "
-          f"the lock you have just seen: with 30% of the mining, about one try in eight at 6 blocks "
-          f"deep and one in three at 2 (this one was checked at {args.confirmations}). Ask for more "
-          "--confirmations when more is at stake, and do not swap against a network they control.")
+    print(
+        "WHAT THIS CANNOT CHECK: who mines the other network. The more of its mining the other "
+        "party has, the faster its deadline can come, and the better their chance of undoing the "
+        "lock you have just seen: with 30% of the mining, about one try in eight at 6 blocks deep "
+        f"and one in three at 2 (this one was checked at {args.confirmations}). Ask for more "
+        "--confirmations when more is at stake, and do not swap against a network they control."
+    )
 
 
 def cmd_swap_respond(args):
@@ -151,23 +203,30 @@ def cmd_swap_respond(args):
     to = args.recipient or sender
     mine_what = f"token {args.token.hex()}" if args.token else "coin"
     print(f"locking {args.amount} of {mine_what} here for {people.who(to)}")
-    print(f"  behind the same hash, claimable for about {blocks * args.spacing} seconds "
-          f"(to block {my_deadline} here): under half their time, so that once they claim and "
-          f"reveal the secret, you still have as long again to claim theirs")
+    print(
+        f"  behind the same hash, claimable for about {blocks * args.spacing} seconds (to block "
+        f"{my_deadline} here): under half their time, so that once they claim and reveal the "
+        "secret, you still have as long again to claim theirs"
+    )
     _swap_warning(args)
     if not args.yes and not _confirm("lock? type yes: "):
         raise Stop("nothing was locked")
-    entry, known = _submit(args, action=(LOCK, args.token or ZERO_HASH, args.amount, to, hashlock,
-                                         my_deadline))
+    entry, known = _submit(
+        args, action=(LOCK, args.token or ZERO_HASH, args.amount, to, hashlock, my_deadline)
+    )
     print("escrow id:", H(b"escrow", entry.tx.txid).hex())
-    print(f"next: run {_on_this(args)}find-secret with this escrow id and --wait. When they claim it, that gives "
-          "you the secret; claim theirs at once")
+    print(
+        f"next: run {_on_this(args)}find-secret with this escrow id and --wait. When they claim "
+        "it, that gives you the secret; claim theirs at once"
+    )
     _await(args, entry, known)
 
 
 def _claim_size(params: Params, suite: int, pubkey: bytes) -> int:
-    return wallet.tx_size(Tx(params.chain_id, suite, pubkey, 0, 0, (), b"",
-                             (CLAIM, ZERO_HASH, ZERO_HASH)), sig.SUITES[suite].sig_len)
+    return wallet.tx_size(
+        Tx(params.chain_id, suite, pubkey, 0, 0, (), b"", (CLAIM, ZERO_HASH, ZERO_HASH)),
+        sig.SUITES[suite].sig_len,
+    )
 
 
 def _claim_burn(nodes: Nodes, client, params: Params, asset: bytes, payee: bytes) -> int:
@@ -192,9 +251,11 @@ def _claim_most(nodes: Nodes, client, sender, found: tuple) -> tuple:
 
 def _token_warning(fee: int, size: int, params: Params) -> str:
     cost = wallet.starving_cost(fee, size, CLAIM_MARGIN, params)
-    return (f"NOTE: this wallet cannot know what a token is worth. A claim paying {fee} can be kept "
-            f"out of {CLAIM_MARGIN} blocks for about {cost} coin; if the tokens are worth more than "
-            f"that, claim early and pay more with --fee.")
+    return (
+        f"NOTE: this wallet cannot know what a token is worth. A claim paying {fee} can be kept "
+        f"out of {CLAIM_MARGIN} blocks for about {cost} coin; if the tokens are worth more than "
+        "that, claim early and pay more with --fee."
+    )
 
 
 def cmd_find_secret(args):
@@ -213,7 +274,7 @@ def cmd_find_secret(args):
                 try:
                     block = nodes.block(params, header, wallet.ROUND_SECONDS)
                 except Stop:
-                    unread.add(height)          # asked for again next round
+                    unread.add(height)  # asked for again next round
                     continue
                 looked.add(header.hash)
                 for tx in block.txs:
@@ -225,11 +286,18 @@ def cmd_find_secret(args):
         except Stop as stop:
             if steady() >= deadline:
                 raise
-            print(f"still trying: {stop}")      # a node away or restarting must not end the watch
+            print(f"still trying: {stop}")  # a node away or restarting must not end the watch
         if steady() >= deadline:
-            raise Stop(f"error: no claim of that escrow in the {len(looked)} blocks read (chain at "
-                       f"{client.height})" + (f". {len(unread)} blocks could NOT be read, among them "
-                       f"{max(unread)}: ask other nodes" if unread else ""))
+            raise Stop(
+                f"error: no claim of that escrow in the {len(looked)} blocks read (chain at "
+                f"{client.height})"
+                + (
+                    f". {len(unread)} blocks could NOT be read, among them {max(unread)}: ask "
+                    "other nodes"
+                    if unread
+                    else ""
+                )
+            )
         time.sleep(min(2, args.spacing / 2))
 
 
@@ -249,29 +317,44 @@ def cmd_claim(args):
     the claim can still succeed with time to spare, on a chain there is
     reason to believe, and pay enough that keeping it out costs more than
     it is worth."""
-    args.secret = _secret(args).hex()           # asked for once: nobody may be there the next time
+    args.secret = _secret(args).hex()  # asked for once: nobody may be there the next time
     if args.wait == 0:
         try:
             _claim_once(args)
         except wallet.Done as stop:
             print(stop)
             return
-        print("WATCH THIS ONE: it has been given to nodes once, and can be pushed out of their "
-              "pending pools. Run the same claim again until it is mined: that is safe, because an "
-              "escrow can be settled only once. 'bump' pays more for it.")
+        print(
+            "WATCH THIS ONE: it has been given to nodes once, and can be pushed out of their "
+            "pending pools. Run the same claim again until it is mined: that is safe, because an "
+            "escrow can be settled only once. 'bump' pays more for it."
+        )
         print("accepted by the node, NOT yet mined")
         return
+
     def out() -> bool:
         return _sender(args).has_shown((CLAIM, args.escrow, bytes.fromhex(args.secret)))
-    print("this stays until the claim is mined or its deadline has passed, and gives it to the "
-          "nodes again as long as it is not (--wait 0 to leave at once)")
+
+    print(
+        "this stays until the claim is mined or its deadline has passed, and gives it to the "
+        "nodes again as long as it is not (--wait 0 to leave at once)"
+    )
     wallet.see_through(
         lambda: _claim_once(args),
         lambda entry, known, seconds, offered: wallet.await_mined(
-            entry, known, _params(args), _nodes(args), _view(args), seconds,
-            max(1, args.wait_confirmations), offered=offered),
+            entry,
+            known,
+            _params(args),
+            _nodes(args),
+            _view(args),
+            seconds,
+            max(1, args.wait_confirmations),
+            offered=offered,
+        ),
         10**6 if args.wait is None else args.wait,
-        shown=out(), out=out)
+        shown=out(),
+        out=out,
+    )
 
 
 NOT_YET = "If they go on with another chain, the claim can still be mined there"
@@ -283,158 +366,311 @@ def _past(client, deadline: int) -> bool:
 
 
 def _reached(client, shown: bool) -> int:
-    """The height by which it is counted how long an escrow has been missing: for a secret that is out, only what is final."""
+    """The height by which it is counted how long an escrow has been missing: for a secret that is
+    out, only what is final."""
     return client.final if client.params.notaries and shown else client.height
 
 
-def _claim_once(args) -> tuple:
-    """Check, sign and send. Returns (entry, blocks known at sending)."""
-    secret, nodes, key = _secret(args), _nodes(args), escrow_key(args.escrow)
-    sender, action = _sender(args), (CLAIM, args.escrow, secret)
-    shown = sender.has_shown(action)        # then nothing is left to protect but the coin
-    not_sent = ("The secret is out already, from an earlier claim." if shown else
-                "Your own node was given the claim before and did not answer, so the secret MAY be out; it "
-                "was not sent again." if sender.may_have_shown(action) else "The secret was NOT sent.")
-    client = _view(args)()
-    need_vouched(client, "showing the secret", f"{not_sent} {wallet.FIRST_LOOK}", out=shown or args.force)
-    found = nodes.entry(client, key)
-    if found is None:
-        mined, last = sender.claimed_at(action)     # (also one that nobody confirmed having)
+class _Claim:
+    """One try at claiming an escrow. What matters most in it: the secret must not get out for
+    nothing."""
+
+    def __init__(self, args):
+        self.args = args
+        self.secret, self.nodes = _secret(args), _nodes(args)
+        self.key, self.sender = escrow_key(args.escrow), _sender(args)
+        self.action = (CLAIM, args.escrow, self.secret)
+        # (then nothing is left to protect but the coin)
+        self.shown = self.sender.has_shown(self.action)
+        self.not_sent = (
+            "The secret is out already, from an earlier claim."
+            if self.shown
+            else (
+                "Your own node was given the claim before and did not answer, so the secret MAY "
+                "be out; it was not sent again."
+                if self.sender.may_have_shown(self.action)
+                else "The secret was NOT sent."
+            )
+        )
+        self.remaining = 0  # blocks before the deadline
+
+    def send(self) -> tuple:
+        """Check, sign and send. Returns (entry, blocks known at sending)."""
+        client = _view(self.args)()
+        need_vouched(
+            client,
+            "showing the secret",
+            f"{self.not_sent} {wallet.FIRST_LOOK}",
+            out=self.shown or self.args.force,
+        )
+        self.found = self.nodes.entry(client, self.key)
+        if self.found is None:
+            self._why_gone(client)
+        self.asset, self.amount, _, self.recipient, self.hashlock, self.deadline = self.found
+        if hashlib.sha256(self.secret).digest() != self.hashlock:
+            raise Stop(f"error: that secret does not open this escrow. {self.not_sent}")
+        if self.shown and client.height >= self.deadline and not _past(client, self.deadline):
+            raise Stop(
+                f"error: the chain shown has passed the deadline (block {self.deadline}), but your "
+                f"notaries have not signed so far. {NOT_YET}"
+            )
+        # before anything that can fail, and be tried again for ever
+        if client.height >= self.deadline:
+            raise wallet.Over(
+                f"error: the deadline (block {self.deadline}) has passed: the chain is at "
+                f"{client.height}. No block could take the claim. {self.not_sent}"
+            )
+        fee, income = self._fee(client)
+        try:
+            entry, known = _submit(
+                self.args,
+                action=self.action,
+                expires=self.deadline,
+                fee=fee,
+                allow_high_fee=self.args.allow_high_fee or self.shown or fee != self.args.fee,
+                income=income,
+                burn=self.burn,
+                before_signing=self._last_look,
+                regardless=self.args.force,
+            )
+            if self.args.fee is not None and entry.tx.fee != self.args.fee:
+                print(
+                    f"NOTE: the claim on its way pays {entry.tx.fee}, not {self.args.fee}. 'bump' "
+                    "raises it"
+                )
+            return entry, known
+        except wallet.NotShown as stop:
+            spare = self.remaining - (1 if self.args.force else self.args.margin)
+            stop.until = steady() + spare * self.sender.params.block_seconds
+            raise
+
+    def _why_gone(self, client) -> None:
+        """There is no such escrow: say what became of it, as far as can be known."""
+        mined, last = self.sender.claimed_at(self.action)  # (also one that nobody confirmed having)
         if mined is not None and client.newer:
-            raise Stop(f"error: this claim was mined in block {mined}, but only in a chain that others have left, and "
-                       f"there it brings nothing: {OUTDATED.format(client.newer)}. With the newer release, run the "
-                       f"same claim again at once: whoever locked this can take it back after the deadline")
+            raise Stop(
+                f"error: this claim was mined in block {mined}, but only in a chain that others "
+                f"have left, and there it brings nothing: {OUTDATED.format(client.newer)}. With "
+                "the newer release, run the same claim again at once: whoever locked this can "
+                "take it back after the deadline"
+            )
         if mined is not None:
-            deep, need = client.height - mined + 1, max(1, args.wait_confirmations)
-            if deep < need and mined > client.final and args.wait != 0:
-                raise wallet.Shallow(f"claimed: this claim was mined in block {mined}. Waiting until it is "
-                                     f"{need} blocks deep, as asked for")
-            raise wallet.Done(f"claimed already: this claim was mined in block {mined}, {deep} deep")
-        text = ("error: no such escrow at the chain tip (not mined yet, never made, undone, or already settled"
-                + (", perhaps by another claim: whoever sends one, it pays the same person, so "
-                   "look at the balance). " if shown else "). ") + not_sent)
-        if (wallet.blocks_unseen(client, _own(args)) or 0) >= wallet.CLOCK_SLOW:
+            deep, need = client.height - mined + 1, max(1, self.args.wait_confirmations)
+            if deep < need and mined > client.final and self.args.wait != 0:
+                raise wallet.Shallow(
+                    f"claimed: this claim was mined in block {mined}. Waiting until it is {need} "
+                    "blocks deep, as asked for"
+                )
+            raise wallet.Done(
+                f"claimed already: this claim was mined in block {mined}, {deep} deep"
+            )
+        text = (
+            "error: no such escrow at the chain tip (not mined yet, never made, undone, or "
+            "already settled"
+            + (
+                ", perhaps by another claim: whoever sends one, it pays the same person, so look "
+                "at the balance). "
+                if self.shown
+                else "). "
+            )
+            + self.not_sent
+        )
+        if (wallet.blocks_unseen(client, _own(self.args)) or 0) >= wallet.CLOCK_SLOW:
             text += " But " + wallet.why_unseen(client)
-        if shown and last and _past(client, last):
-            raise wallet.Over(text)             # no block could take it any more, were it to come back
-        raise wallet.Gone(text, _reached(client, shown))
-    asset, amount, _, recipient, hashlock, deadline = found
-    if hashlib.sha256(secret).digest() != hashlock:
-        raise Stop(f"error: that secret does not open this escrow. {not_sent}")
-    if shown and client.height >= deadline and not _past(client, deadline):
-        raise Stop(f"error: the chain shown has passed the deadline (block {deadline}), but your notaries have not signed so far. {NOT_YET}")
-    if client.height >= deadline:       # before anything that can fail, and be tried again for ever
-        raise wallet.Over(f"error: the deadline (block {deadline}) has passed: the chain is at "
-                          f"{client.height}. No block could take the claim. {not_sent}")
+        if self.shown and last and _past(client, last):
+            raise wallet.Over(text)  # no block could take it any more, were it to come back
+        raise wallet.Gone(text, _reached(client, self.shown))
 
-    remaining = 0
-
-    def last_look(fresh, waiting, rivals):
+    def _last_look(self, fresh, waiting: int, rivals: int):
         """Run just before the claim is signed, after everything that can
         take time. A claim that would queue behind other payments is not
         sent: it could miss the deadline while the secret is already out."""
-        need_vouched(fresh, "showing the secret", f"{not_sent} {wallet.FIRST_LOOK}", out=shown or args.force)
-        nonlocal remaining
-        now = nodes.entry(fresh, key)
+        need_vouched(
+            fresh,
+            "showing the secret",
+            f"{self.not_sent} {wallet.FIRST_LOOK}",
+            out=self.shown or self.args.force,
+        )
+        now = self.nodes.entry(fresh, self.key)
         if now is None:
-            raise wallet.Gone(f"error: the escrow is not there now. {not_sent}", _reached(fresh, shown))
+            raise wallet.Gone(
+                f"error: the escrow is not there now. {self.not_sent}", _reached(fresh, self.shown)
+            )
         # Counted from where the chain should be by NOW, after all that was
         # asked on the way here: a node can keep back minutes of blocks, or
         # its answers, at no cost.
-        unseen = wallet.blocks_unseen(fresh, _own(args))
-        remaining = max(-1, now[5] - wallet.blocks_gone(fresh, sender.params, unseen or 0))
+        unseen = wallet.blocks_unseen(fresh, _own(self.args))
+        self.remaining = max(
+            -1, now[5] - wallet.blocks_gone(fresh, self.sender.params, unseen or 0)
+        )
         known, unseen = unseen is not None, unseen or 0
-        if unseen >= wallet.CLOCK_WRONG and not (shown or args.force):
-            raise Stop(f"error: {wallet.why_unseen(fresh)} {not_sent} (Or pass --force, if you know that there is "
-                       f"time.)")
+        if unseen >= wallet.CLOCK_WRONG and not (self.shown or self.args.force):
+            raise Stop(
+                f"error: {wallet.why_unseen(fresh)} {self.not_sent} (Or pass --force, if you know "
+                "that there is time.)"
+            )
         if not fresh.newer:
             wallet.note_clock(unseen)
-        why = wallet.objection(shown, args.force, remaining, args.margin, fresh.height, deadline,
-                               rivals, waiting)
-        if why == "over" and fresh.height < deadline and unseen >= wallet.CLOCK_SLOW:
-            # (Not final: it is a count, and a clock can be put right.)
-            raise Stop(f"error: as far as can be counted no block remains before the deadline (block "
-                       f"{deadline}), for {wallet.why_unseen(fresh)} {not_sent}")
-        if why == "over" and shown and not _past(fresh, deadline) and fresh.params.notaries:
-            raise Stop(f"error: the chain shown has passed the deadline (block {deadline}), but your notaries have not signed so far. "
-                       f"{NOT_YET}")
-        if why == "over":
-            raise wallet.Over(f"error: the deadline (block {deadline}) has passed or is passing: the "
-                              f"chain is at {fresh.height}, and its newest block is {fresh.age} seconds "
-                              f"old. No block could take the claim"
-                              + (". " if shown else ", so it would only give the secret away. ") + not_sent)
+        why = wallet.objection(
+            self.shown,
+            self.args.force,
+            self.remaining,
+            self.args.margin,
+            fresh.height,
+            self.deadline,
+            rivals,
+            waiting,
+        )
         if why:
-            raise Stop({
-                "late": f"error: only about {remaining} blocks remain before the deadline (block "
-                        f"{deadline}); a claim that misses it reveals the secret for nothing. "
-                        f"{not_sent} If it is public already, pass --force to send anyway.",
-                "rivals": f"error: {rivals} earlier payment(s) from this key were signed and turned down, "
-                          f"and whoever kept them could have them mined in place of the claim, which "
-                          f"would then take up to {rivals} blocks more. Only about {remaining} remain. "
-                          f"{not_sent} Pass --force to send anyway.",
-                "waiting": f"error: {waiting} earlier payments from this key are still waiting to be "
-                           f"mined, and the claim would have to wait behind them. {not_sent} Try "
-                           f"again once they are mined, or pass --force.",
-            }[why])
-        if not (known or shown or args.force):              # (asked again for as long as there is time)
-            raise wallet.NotShown(f"error: {wallet.NOT_KNOWN}. About {remaining} blocks remain before the "
-                                  f"deadline, or fewer. {not_sent} Pass --force to go on without.")
-        print(f"escrow checked by proof: pays {format_address(recipient)}, "
-              + (f"at most {remaining} blocks before the deadline (others follow later rules, and more of their "
-                 f"blocks may be there than were counted)" if remaining > 0 and fresh.newer else
-                 f"{remaining} blocks before the deadline" if remaining > 0 else
-                 "and the deadline is at hand"))
-        if recipient != sender.address:
-            print("that is NOT this key: this key only pays" + (" the costs" if burn else " the fee") + ", and gets nothing")
+            self._object(why, fresh, waiting, rivals, unseen)
+        # (asked again for as long as there is time)
+        if not (known or self.shown or self.args.force):
+            raise wallet.NotShown(
+                f"error: {wallet.NOT_KNOWN}. About {self.remaining} blocks remain before the "
+                f"deadline, or fewer. {self.not_sent} Pass --force to go on without."
+            )
+        self._say_checked(fresh)
 
         def still():
-            left = now[5] - wallet.blocks_gone(fresh, sender.params, unseen)
-            if wallet.objection(False, args.force, left, args.margin, fresh.height, deadline, rivals=rivals):
-                raise Stop(f"error: only about {left} blocks remain before the deadline (block "
-                           f"{deadline}): asking your own node took too long. No other node was shown "
-                           f"the claim.")
+            left = now[5] - wallet.blocks_gone(fresh, self.sender.params, unseen)
+            if wallet.objection(
+                False,
+                self.args.force,
+                left,
+                self.args.margin,
+                fresh.height,
+                self.deadline,
+                rivals=rivals,
+            ):
+                raise Stop(
+                    f"error: only about {left} blocks remain before the deadline (block "
+                    f"{self.deadline}): asking your own node took too long. No other node was "
+                    "shown the claim."
+                )
+
         return still
 
-    size = sender.size_of((), action)
-    usual = sender.fee_for((), action, None, True)
-    income = wallet.refund_or_claim_income(found, sender.address, CLAIM)
-    most, burn, has = _claim_most(nodes, client, sender, found)
-    least = -(-size * sender.floor_rate // 1000)
-    own_fee = min(wallet.claim_fee(amount, asset, usual, size, least), most)
-    fee = own_fee if args.fee is None else args.fee
-    high = most if args.allow_high_fee else min(most, max(wallet.HIGH_FEE_FACTOR * max(least, 1), 10 * own_fee))
-    if shown and (args.fee is None or not least <= fee <= high):
-        # The secret is out. A slip of the pen must not let the coin go, nor
-        # pay away all there is.
-        fee = max(least, own_fee)
-        if args.fee is not None:
-            print(f"NOTE: a fee of {args.fee} is not from {least} to {high}. Going on with {fee}, what this "
-                  f"wallet would pay, because the secret is out"
-                  + (". To offer more, pass --allow-high-fee as well" if args.fee > high else ""))
-    elif fee > most or fee < least:
-        raise Stop(f"error: this key cannot pay for the claim: it has {has} coin counting "
-                   f"what the escrow pays, storage takes {burn}, and the least fee is "
-                   f"{least}. {not_sent}")
-    if args.fee is None:
-        print(f"paying a fee of {fee} (an ordinary payment would pay {usual}; --fee sets another): once the secret is out, whoever locked this gains by "
-              f"keeping the claim out of every block until the deadline, and has to outbid it")
-    if burn:
-        print(f"besides the fee it costs {burn} coin, once: to open "
-              + ("an account" if asset == ZERO_HASH else "an entry for that token")
-              + f" for {'this key' if recipient == sender.address else people.who(recipient)}. This key pays that too")
-    if asset != ZERO_HASH:
-        print(_token_warning(fee, size, sender.params))
-    try:
-        entry, known = _submit(args, action=action, expires=deadline, fee=fee,
-                               allow_high_fee=args.allow_high_fee or shown or fee != args.fee,
-                               income=income, burn=burn, before_signing=last_look, regardless=args.force)
-        if args.fee is not None and entry.tx.fee != args.fee:
-            print(f"NOTE: the claim on its way pays {entry.tx.fee}, not {args.fee}. 'bump' raises it")
-        return entry, known
-    except wallet.NotShown as stop:
-        spare = remaining - (1 if args.force else args.margin)
-        stop.until = steady() + spare * sender.params.block_seconds
-        raise
+    def _object(self, why: str, fresh, waiting: int, rivals: int, unseen: float) -> None:
+        """Stop, and say why the claim is not sent."""
+        if why == "over" and fresh.height < self.deadline and unseen >= wallet.CLOCK_SLOW:
+            # (Not final: it is a count, and a clock can be put right.)
+            raise Stop(
+                "error: as far as can be counted no block remains before the deadline (block "
+                f"{self.deadline}), for {wallet.why_unseen(fresh)} {self.not_sent}"
+            )
+        if (
+            why == "over"
+            and self.shown
+            and not _past(fresh, self.deadline)
+            and fresh.params.notaries
+        ):
+            raise Stop(
+                f"error: the chain shown has passed the deadline (block {self.deadline}), but your "
+                f"notaries have not signed so far. {NOT_YET}"
+            )
+        if why == "over":
+            raise wallet.Over(
+                f"error: the deadline (block {self.deadline}) has passed or is passing: the chain "
+                f"is at {fresh.height}, and its newest block is {fresh.age} seconds old. No block "
+                "could take the claim"
+                + (". " if self.shown else ", so it would only give the secret away. ")
+                + self.not_sent
+            )
+        raise Stop(
+            {
+                "late": f"error: only about {self.remaining} blocks remain before the deadline "
+                f"(block {self.deadline}); a claim that misses it reveals the secret for nothing. "
+                f"{self.not_sent} If it is public already, pass --force to send anyway.",
+                "rivals": f"error: {rivals} earlier payment(s) from this key were signed and "
+                "turned down, and whoever kept them could have them mined in place of the claim, "
+                f"which would then take up to {rivals} blocks more. Only about {self.remaining} "
+                f"remain. {self.not_sent} Pass --force to send anyway.",
+                "waiting": f"error: {waiting} earlier payments from this key are still waiting to "
+                f"be mined, and the claim would have to wait behind them. {self.not_sent} Try "
+                "again once they are mined, or pass --force.",
+            }[why]
+        )
+
+    def _say_checked(self, fresh) -> None:
+        print(
+            f"escrow checked by proof: pays {format_address(self.recipient)}, "
+            + (
+                f"at most {self.remaining} blocks before the deadline (others follow later rules, "
+                "and more of their blocks may be there than were counted)"
+                if self.remaining > 0 and fresh.newer
+                else (
+                    f"{self.remaining} blocks before the deadline"
+                    if self.remaining > 0
+                    else "and the deadline is at hand"
+                )
+            )
+        )
+        if self.recipient != self.sender.address:
+            print(
+                "that is NOT this key: this key only pays"
+                + (" the costs" if self.burn else " the fee")
+                + ", and gets nothing"
+            )
+
+    def _fee(self, client) -> tuple:
+        """(the fee, what the sender gets by the claim)"""
+        size = self.sender.size_of((), self.action)
+        usual = self.sender.fee_for((), self.action, None, True)
+        income = wallet.refund_or_claim_income(self.found, self.sender.address, CLAIM)
+        most, self.burn, has = _claim_most(self.nodes, client, self.sender, self.found)
+        least = -(-size * self.sender.floor_rate // 1000)
+        own_fee = min(wallet.claim_fee(self.amount, self.asset, usual, size, least), most)
+        fee = own_fee if self.args.fee is None else self.args.fee
+        high = (
+            most
+            if self.args.allow_high_fee
+            else min(most, max(wallet.HIGH_FEE_FACTOR * max(least, 1), 10 * own_fee))
+        )
+        if self.shown and (self.args.fee is None or not least <= fee <= high):
+            # The secret is out. A slip of the pen must not let the coin go, nor
+            # pay away all there is.
+            fee = max(least, own_fee)
+            if self.args.fee is not None:
+                print(
+                    f"NOTE: a fee of {self.args.fee} is not from {least} to {high}. Going on with "
+                    f"{fee}, what this wallet would pay, because the secret is out"
+                    + (
+                        ". To offer more, pass --allow-high-fee as well"
+                        if self.args.fee > high
+                        else ""
+                    )
+                )
+        elif fee > most or fee < least:
+            raise Stop(
+                f"error: this key cannot pay for the claim: it has {has} coin counting what the "
+                f"escrow pays, storage takes {self.burn}, and the least fee is {least}. "
+                f"{self.not_sent}"
+            )
+        self._say_costs(fee, usual, size)
+        return fee, income
+
+    def _say_costs(self, fee: int, usual: int, size: int) -> None:
+        if self.args.fee is None:
+            print(
+                f"paying a fee of {fee} (an ordinary payment would pay {usual}; --fee sets "
+                "another): once the secret is out, whoever locked this gains by keeping the claim "
+                "out of every block until the deadline, and has to outbid it"
+            )
+        if self.burn:
+            whose = (
+                "this key" if self.recipient == self.sender.address else people.who(self.recipient)
+            )
+            what = "an account" if self.asset == ZERO_HASH else "an entry for that token"
+            print(
+                f"besides the fee it costs {self.burn} coin, once: to open {what} for {whose}. This "
+                "key pays that too"
+            )
+        if self.asset != ZERO_HASH:
+            print(_token_warning(fee, size, self.sender.params))
+
+
+def _claim_once(args) -> tuple:
+    return _Claim(args).send()
 
 
 def cmd_refund(args):
@@ -443,11 +679,20 @@ def cmd_refund(args):
     if found is None:
         raise Stop("error: no such escrow at the chain tip (never made, or already settled)")
     if client.height + 1 <= found[5]:
-        raise Stop(f"error: the deadline is block {found[5]} and the chain is at {client.height}; "
-                   f"a refund is possible from block {found[5] + 1}")
+        raise Stop(
+            f"error: the deadline is block {found[5]} and the chain is at {client.height}; a "
+            f"refund is possible from block {found[5] + 1}"
+        )
     income = wallet.refund_or_claim_income(found, _sender(args).address, REFUND)
-    _await(args, *_submit(args, action=(REFUND, args.escrow), income=income, burn=_claim_burn(
-        nodes, client, _params(args), found[0], found[2])))
+    _await(
+        args,
+        *_submit(
+            args,
+            action=(REFUND, args.escrow),
+            income=income,
+            burn=_claim_burn(nodes, client, _params(args), found[0], found[2]),
+        ),
+    )
 
 
 def cmd_escrow(args):
@@ -456,15 +701,19 @@ def cmd_escrow(args):
     found = nodes.entry(client, escrow_key(args.escrow), args.confirmations)
     print(f"by proof; this rests on {_how_sure(client)}")
     if found is None:
-        print(f"no such escrow as of {args.confirmations} confirmations "
-              f"(never made, not yet confirmed, or already settled). 'history' with the address it paid, or "
-              f"the one that made it, shows what became of it")
+        print(
+            f"no such escrow as of {args.confirmations} confirmations (never made, not yet "
+            "confirmed, or already settled). 'history' with the address it paid, or the one that "
+            "made it, shows what became of it"
+        )
         _not_outdated(client, args)
         return
     asset, amount, sender, recipient, hashlock, deadline = found
     print(f"asset: {'coin' if asset == ZERO_HASH else asset.hex()}  amount: {amount}")
     print(f"from: {people.who(sender)}\nto:   {people.who(recipient)}")
     print(f"hash: {hashlock.hex()}")
-    print(f"deadline: block {deadline} (chain is at {client.height}, newest block "
-          f"{client.age} seconds old)")
+    print(
+        f"deadline: block {deadline} (chain is at {client.height}, newest block {client.age} "
+        "seconds old)"
+    )
     _not_outdated(client, args)

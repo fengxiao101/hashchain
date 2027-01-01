@@ -38,9 +38,15 @@ class SameAsBefore(unittest.TestCase):
                     real_path.extend(more)
                 elif key in real_one:
                     del one[key], real_one[key]
-                self.assertEqual((one.get(key), key in two, len(one)), (real_one.get(key), key in real_two, len(real_one)))
+                self.assertEqual(
+                    (one.get(key), key in two, len(one)),
+                    (real_one.get(key), key in real_two, len(real_one)),
+                )
             self.assertEqual((dict(one), dict(two), list(path)), (real_one, real_two, real_path))
-            self.assertEqual((path, path[-1], path[5:9], path[10**6:]), (real_path, real_path[-1], real_path[5:9], []))
+            self.assertEqual(
+                (path, path[-1], path[5:9], path[10**6 :]),
+                (real_path, real_path[-1], real_path[5:9], []),
+            )
             self.assertNotEqual(path, real_path[:-1])
 
     def test_what_does_not_fit(self):
@@ -48,7 +54,9 @@ class SameAsBefore(unittest.TestCase):
         for key, value in ((b"short", 1), ("x" * 32, 1), (bytes(32), -1), (bytes(32), 2**64 - 1)):
             with self.assertRaises((ValueError, OverflowError)):
                 one[key] = value
-        self.assertEqual((len(one), list(one), one.get(b"short"), one.get(None)), (0, [], None, None))
+        self.assertEqual(
+            (len(one), list(one), one.get(b"short"), one.get(None)), (0, [], None, None)
+        )
         with self.assertRaises(KeyError):
             one[bytes(32)]
         with self.assertRaises(KeyError):
@@ -65,6 +73,7 @@ class SameAsBefore(unittest.TestCase):
                 i = rng.randrange(len(keys))
                 if one.get(keys[i], i) != i:
                     wrong.append(i)
+
         readers = [threading.Thread(target=read) for _ in range(3)]
         for t in readers:
             t.start()
@@ -78,6 +87,7 @@ class SameAsBefore(unittest.TestCase):
 
     def test_it_takes_little_room(self):
         import tracemalloc
+
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
         before = tracemalloc.get_traced_memory()[0]

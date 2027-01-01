@@ -50,11 +50,26 @@ class CannotCheck(Invalid):
 
 # Each key starts with a tag so that kinds cannot be confused. Callers may
 # name an account by its bare 32-byte address; the other kinds carry their tag.
-TAG_ACCOUNT, TAG_TOKEN, TAG_TOKEN_BALANCE, TAG_ESCROW, TAG_POOL, TAG_SHARE, TAG_VAULT = 0, 1, 2, 3, 4, 5, 6
-_KEY_LEN = {TAG_ACCOUNT: 33, TAG_TOKEN: 33, TAG_TOKEN_BALANCE: 65, TAG_ESCROW: 33,
-            TAG_POOL: 33, TAG_SHARE: 65, TAG_VAULT: 33}
-MAX_NAME = 16                   # longest token name
-EMPTY = bytes(HASH_LEN)         # the hash of a part of the tree with nothing in it
+TAG_ACCOUNT, TAG_TOKEN, TAG_TOKEN_BALANCE, TAG_ESCROW, TAG_POOL, TAG_SHARE, TAG_VAULT = (
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+)
+_KEY_LEN = {
+    TAG_ACCOUNT: 33,
+    TAG_TOKEN: 33,
+    TAG_TOKEN_BALANCE: 65,
+    TAG_ESCROW: 33,
+    TAG_POOL: 33,
+    TAG_SHARE: 65,
+    TAG_VAULT: 33,
+}
+MAX_NAME = 16  # longest token name
+EMPTY = bytes(HASH_LEN)  # the hash of a part of the tree with nothing in it
 DEPTH = 256
 
 
@@ -132,11 +147,25 @@ def decode_value(key: bytes, raw: bytes):
     elif tag == TAG_POOL:
         value = (r.u64(), r.u64(), r.u64())
     elif tag == TAG_ESCROW:
-        value = (r.take(HASH_LEN), r.u64(), r.take(HASH_LEN), r.take(HASH_LEN),
-                 r.take(HASH_LEN), r.u64())
+        value = (
+            r.take(HASH_LEN),
+            r.u64(),
+            r.take(HASH_LEN),
+            r.take(HASH_LEN),
+            r.take(HASH_LEN),
+            r.u64(),
+        )
     elif tag == TAG_VAULT:
-        value = (r.take(HASH_LEN), r.u64(), r.take(HASH_LEN), r.take(HASH_LEN), r.u64(), r.u64(),
-                 r.take(HASH_LEN), r.u64())
+        value = (
+            r.take(HASH_LEN),
+            r.u64(),
+            r.take(HASH_LEN),
+            r.take(HASH_LEN),
+            r.u64(),
+            r.u64(),
+            r.take(HASH_LEN),
+            r.u64(),
+        )
     else:
         raise DecodeError("unknown entry kind")
     r.done()
@@ -170,18 +199,18 @@ def _unpack(pack: bytes) -> list:
     entries, at = [], 0
     while at < len(pack):
         end = at + 1 + pack[at]
-        entries.append(pack[at + 1:end])
+        entries.append(pack[at + 1 : end])
         at = end
     return entries
 
 
 def _key(entry: bytes) -> bytes:
-    return entry[:_KEY_LEN[entry[0]]]
+    return entry[: _KEY_LEN[entry[0]]]
 
 
 def _value(entry: bytes):
     key = _key(entry)
-    return decode_value(key, entry[len(key):])
+    return decode_value(key, entry[len(key) :])
 
 
 def _by_path(entries: list) -> list:
@@ -205,6 +234,7 @@ def _tree_hash(placed: list, depth: int) -> bytes:
 class _Branch:
     """A part of the tree with too many entries for one pack. `hashes`: of its
     left and right side, None until somebody asks."""
+
     __slots__ = ("left", "right", "hashes")
 
     def __init__(self, left, right, hashes=(None, None)):
@@ -214,6 +244,7 @@ class _Branch:
 class Far:
     """A part of the tree that is on the disk (see shelf.py): where, and the
     hash that it must have. An empty part is never far."""
+
     __slots__ = ("file", "place", "hash")
 
     def __init__(self, file, place: int, node_hash: bytes):
@@ -233,7 +264,9 @@ def _hash(node, depth: int) -> bytes:
         return EMPTY if node is None else _tree_hash(_by_path(_unpack(node)), depth)
     left, right = node.hashes
     if left is None or right is None:
-        left, right = node.hashes = left or _hash(node.left, depth + 1), right or _hash(node.right, depth + 1)
+        left, right = node.hashes = left or _hash(node.left, depth + 1), right or _hash(
+            node.right, depth + 1
+        )
     return H(b"state-node", left + right)
 
 
@@ -255,7 +288,8 @@ def _insert(node, entry: bytes, key: bytes, path: int, depth: int):
         left, added = _insert(node.left, entry, key, path, depth + 1)
         return _Branch(left, node.right, (None, node.hashes[1])), added
     held = [] if node is None else _unpack(node)
-    rest = [e for e in held if not e.startswith(key)]       # (no key begins another: its tag gives its length)
+    # (no key begins another: its tag gives its length)
+    rest = [e for e in held if not e.startswith(key)]
     added = len(rest) == len(held)
     rest.append(entry)
     return (_pack(rest) if len(rest) <= PACK else _split(_by_path(rest), depth)), added
@@ -273,9 +307,12 @@ def _delete(node, key: bytes, path: int, depth: int):
     else:
         left, left_hash = _delete(left, key, path, depth + 1), None
         changed, other = left, right
-    if not isinstance(changed, _Branch) and not isinstance(other := _near(other, depth + 1), _Branch):
+    if not isinstance(changed, _Branch) and not isinstance(
+        other := _near(other, depth + 1), _Branch
+    ):
         few = _unpack(changed or b"") + _unpack(other or b"")
-        if len(few) <= PACK // 2:               # (half, so that one that comes and goes does not split it each time)
+        # (half, so that one that comes and goes does not split it each time)
+        if len(few) <= PACK // 2:
             return _pack(few)
     return _Branch(left, right, (left_hash, right_hash))
 
@@ -287,12 +324,13 @@ class State:
     `items`, `len`), but `copy()` is free and `root()` costs only what
     changed since the last call.
     """
+
     __slots__ = ("_tree", "_count", "writes")
 
     def __init__(self, entries=None):
         self._tree, self._count = None, 0
-        self.writes = 0             # entries written since it was made or copied
-        for key, value in (entries.items() if entries else ()):
+        self.writes = 0  # entries written since it was made or copied
+        for key, value in entries.items() if entries else ():
             self[key] = value
 
     def copy(self) -> "State":
@@ -380,7 +418,7 @@ class State:
         """Evidence, checkable against root() alone, of one entry's value or
         of its absence. `key` is a full tagged key."""
         path, siblings, depth = _path(key), [], 0
-        tree_root = _hash(self._tree, 0)                # (after this every branch knows its hashes)
+        tree_root = _hash(self._tree, 0)  # (after this every branch knows its hashes)
         node = _near(self._tree, 0)
         while isinstance(node, _Branch):
             side = _bit(path, depth)
@@ -394,9 +432,12 @@ class State:
             depth += 1
             siblings.append(_tree_hash(sides[1 - side], depth))
             placed = sides[side]
-        return {"count": self._count, "tree_root": tree_root.hex(),
-                "siblings": [s.hex() for s in siblings],
-                "leaf": placed[0][1].hex() if placed else None}
+        return {
+            "count": self._count,
+            "tree_root": tree_root.hex(),
+            "siblings": [s.hex() for s in siblings],
+            "leaf": placed[0][1].hex() if placed else None,
+        }
 
 
 def _wrap(count: int, tree_root: bytes) -> bytes:
@@ -425,9 +466,14 @@ def verify_entry_proof(root: bytes, key: bytes, proof: dict):
         leaf = None if proof["leaf"] is None else bytes.fromhex(proof["leaf"])
     except (KeyError, TypeError, ValueError):
         raise Invalid("malformed proof") from None
-    if (type(count) is not int or not 0 <= count <= U64_MAX or len(siblings) > DEPTH
-            or len(tree_root) != HASH_LEN or any(len(s) != HASH_LEN for s in siblings)
-            or not valid_key(key)):
+    if (
+        type(count) is not int
+        or not 0 <= count <= U64_MAX
+        or len(siblings) > DEPTH
+        or len(tree_root) != HASH_LEN
+        or any(len(s) != HASH_LEN for s in siblings)
+        or not valid_key(key)
+    ):
         raise Invalid("malformed proof")
     if _wrap(count, tree_root) != root:
         raise Invalid("proof does not match the state root")
@@ -442,7 +488,7 @@ def verify_entry_proof(root: bytes, key: bytes, proof: dict):
         if leaf_key == key:
             found = leaf[length:]
         elif _path(leaf_key) >> (DEPTH - len(siblings)) != path >> (DEPTH - len(siblings)):
-            raise Invalid("proof does not show the entry is absent")   # that entry lives elsewhere
+            raise Invalid("proof does not show the entry is absent")  # that entry lives elsewhere
         node = H(b"state-leaf", leaf)
     for depth in range(len(siblings) - 1, -1, -1):
         sibling = siblings[depth]

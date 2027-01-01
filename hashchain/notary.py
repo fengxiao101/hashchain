@@ -56,28 +56,31 @@ from .chain import FIRST_EDITION, CannotCheck, Invalid, address
 from .encoding import H, HASH_LEN, PREFIX, DecodeError, Reader, u8, u32, u64
 
 VERSION = 1
-EVERY = 5                       # the blocks that can be voted on: those whose height can be divided by this
+EVERY = 5  # the blocks that can be voted on: those whose height can be divided by this
 MOST_NOTARIES = 16
-MOST_WORDS = MOST_NOTARIES ** 2 # a question of each, and an answer of each other one
-VOTES_KEPT = 20_000             # of its own, by a notary: 100,000 blocks
-WAITING = 8                     # votes kept of each notary, besides those that prove something
-BURST, SECONDS_EACH = 20, 2.0   # of each notary: how many new ones at once, and then one in so many seconds
+MOST_WORDS = MOST_NOTARIES**2  # a question of each, and an answer of each other one
+VOTES_KEPT = 20_000  # of its own, by a notary: 100,000 blocks
+WAITING = 8  # votes kept of each notary, besides those that prove something
+# of each notary: how many new ones at once, and then one in so many seconds
+BURST, SECONDS_EACH = (20, 2.0)
 MOST_FILE = 32 * 1024 * 1024
-MOST_AT_ONCE = 1200 * 1024      # bytes of votes in one answer (twice that in hex)
-ASK_PAUSE = 10.0                # seconds before another question of the same notary is taken
-ASK_AFRESH = 120.0              # after so long, if somebody answered with a block that is not agreed on here
+MOST_AT_ONCE = 1200 * 1024  # bytes of votes in one answer (twice that in hex)
+ASK_PAUSE = 10.0  # seconds before another question of the same notary is taken
+ASK_AFRESH = 120.0  # after so long, if somebody answered with a block that is not agreed on here
 
 
 @dataclass(frozen=True)
 class Statement:
     """One notary's vote from a block to a later one."""
+
     suite: int
     pubkey: bytes
-    circle: bytes               # among whom, see `circle_of`
-    source: tuple               # (height, hash)
+    circle: bytes  # among whom, see `circle_of`
+    source: tuple  # (height, hash)
     target: tuple
     sig: bytes = b""
-    rules: int = FIRST_EDITION  # the edition by which the target is made, as far as its author knows
+    # the edition by which the target is made, as far as its author knows
+    rules: int = FIRST_EDITION
 
     @property
     def who(self) -> bytes:
@@ -92,7 +95,9 @@ class Statement:
         return self.who, self.rules, self.link
 
     def _what(self) -> bytes:
-        return u8(self.rules) + b"".join(u64(height) + block_hash for height, block_hash in (self.source, self.target))
+        return u8(self.rules) + b"".join(
+            u64(height) + block_hash for height, block_hash in (self.source, self.target)
+        )
 
     def message(self, chain_id: bytes) -> bytes:
         return PREFIX + b"notary\x00" + chain_id + self.circle + self._what()
@@ -109,7 +114,15 @@ class Statement:
         if suite is None or suite.id == sig.LEAN_SUITE:
             raise DecodeError("unknown signature suite")
         pubkey, circle, rules = r.take(suite.pk_len), r.take(HASH_LEN), r.u8()
-        found = Statement(suite.id, pubkey, circle, (r.u64(), r.take(HASH_LEN)), (r.u64(), r.take(HASH_LEN)), r.take(suite.sig_len), rules)
+        found = Statement(
+            suite.id,
+            pubkey,
+            circle,
+            (r.u64(), r.take(HASH_LEN)),
+            (r.u64(), r.take(HASH_LEN)),
+            r.take(suite.sig_len),
+            rules,
+        )
         r.done()
         return found
 
@@ -145,15 +158,20 @@ class Notaries:
         if not 0 < len(self.who) <= MOST_NOTARIES:
             raise ValueError(f"1 to {MOST_NOTARIES} notaries")
         if not len(self.who) < 2 * self.needed <= 2 * len(self.who):
-            raise ValueError("more than half of the notaries must be needed, or two histories could both have enough")
+            raise ValueError(
+                "more than half of the notaries must be needed, or two histories could both have "
+                "enough"
+            )
         self.circle = circle_of(self.who, self.needed)
-        self.signed = None              # (height, hash) of the highest final block (the first of all is not counted)
-        self.agreed = None              # and of the highest agreed one
-        self._proofs = {}               # "signed", "agreed" -> the votes that show it
-        self.votes = {w: {} for w in self.who}          # who -> (source, target) -> Statement
-        self.carrying = {w: {} for w in self.who}       # the same, for those that found no room there, but that later votes stand on
-        self.foul = {}                  # who -> two votes that no honest one casts both of
-        self.later = {}                 # who -> its lowest vote seen under later rules than are known here
+        # (height, hash) of the highest final block (the first of all is not counted)
+        self.signed = None
+        self.agreed = None  # and of the highest agreed one
+        self._proofs = {}  # "signed", "agreed" -> the votes that show it
+        self.votes = {w: {} for w in self.who}  # who -> (source, target) -> Statement
+        # the same, for those that found no room there, but that later votes stand on
+        self.carrying = {w: {} for w in self.who}
+        self.foul = {}  # who -> two votes that no honest one casts both of
+        self.later = {}  # who -> its lowest vote seen under later rules than are known here
         self._turns = {w: (float(BURST), time.monotonic()) for w in self.who}
         self._lock = threading.Lock()
 
@@ -163,14 +181,27 @@ class Notaries:
         return self._formed(s) and s.rules == self.rules(s.target[0])
 
     def _formed(self, s: Statement) -> bool:
-        return s.circle == self.circle and s.who in self.who and 0 <= s.source[0] < s.target[0] < 2**63 \
-            and not s.source[0] % EVERY and not s.target[0] % EVERY
+        return (
+            s.circle == self.circle
+            and s.who in self.who
+            and 0 <= s.source[0] < s.target[0] < 2**63
+            and not s.source[0] % EVERY
+            and not s.target[0] % EVERY
+        )
 
     def _is_later(self, s: Statement) -> bool:
-        """Whether it tells that its author goes by rules that came after those known here, and lower than was known. (Of two
-        for the same height one goes before the other, so that all who have heard both keep the same one.)"""
-        return self._formed(s) and s.rules > self.rules(s.target[0]) \
-            and (s.who not in self.later or (s.target[0], s._what()) < (self.later[s.who].target[0], self.later[s.who]._what()))
+        """Whether it tells that its author goes by rules that came after those known here, and
+        lower than was known. (Of two for the same height one goes before the other, so that all who
+        have heard both keep the same one.)"""
+        return (
+            self._formed(s)
+            and s.rules > self.rules(s.target[0])
+            and (
+                s.who not in self.later
+                or (s.target[0], s._what())
+                < (self.later[s.who].target[0], self.later[s.who]._what())
+            )
+        )
 
     @property
     def moved(self) -> int:
@@ -184,9 +215,13 @@ class Notaries:
         """Whether it could tell us anything, by itself. (Enough votes always
         have an honest one among them. So a vote need not be held against the
         votes that made its source agreed: that one has done so.)"""
-        return self._is_later(s) or \
-            self._proper(s) and (self.signed is None or s.target[0] > self.signed[0]) \
-            and s.link not in self.votes[s.who] and s.link not in self.carrying[s.who]
+        return (
+            self._is_later(s)
+            or self._proper(s)
+            and (self.signed is None or s.target[0] > self.signed[0])
+            and s.link not in self.votes[s.who]
+            and s.link not in self.carrying[s.who]
+        )
 
     def _same(self, s: Statement) -> list:
         """The votes of others for the same."""
@@ -204,8 +239,13 @@ class Notaries:
         they would never come together. They are no part of what nodes
         compare, for who has which depends on what came first.)"""
         mine = self.carrying[s.who]
-        return self._tells(s.link) and (len(mine) < WAITING or s.target[0] > min(b for (b, _) in (link[1] for link in mine))) \
+        return (
+            self._tells(s.link)
+            and (
+                len(mine) < WAITING or s.target[0] > min(b for (b, _) in (link[1] for link in mine))
+            )
             and any(v.source == s.target for votes in self.votes.values() for v in votes.values())
+        )
 
     def add(self, s: Statement, hurried: bool = True) -> bool:
         """Whether this was news. Raises Invalid if it is not signed by whom
@@ -220,20 +260,21 @@ class Notaries:
             later = self._is_later(s)
             enough = not later and self._enough_with(s)
             if not enough and not later and not self._room(s) and not self._carries(s):
-                return False            # (before it costs anybody anything: old ones could be said again without end)
+                # (before it costs anybody anything: old ones could be said again without end)
+                return False
             hurried = hurried and not enough
             if hurried:
                 left, at = self._turns[who]
                 now = time.monotonic()
                 left = min(float(BURST), left + (now - at) / SECONDS_EACH)
                 if left < 1:
-                    return False        # (it will come again)
+                    return False  # (it will come again)
         if not s.holds(self.chain_id):
             raise Invalid("bad signature")
         with self._lock:
-            if not self._of_use(s):     # (another thread was quicker)
+            if not self._of_use(s):  # (another thread was quicker)
                 return False
-            if hurried:                 # only what it did sign counts against it
+            if hurried:  # only what it did sign counts against it
                 self._turns[who] = left - 1, now
             if later:
                 self.later[who] = s
@@ -261,18 +302,31 @@ class Notaries:
     def _idle(self, who: bytes) -> list:
         """Its votes that prove nothing so far, the lowest first."""
         proof = {id(v) for votes in self._proofs.values() for v in votes}
-        return sorted((link for link, v in self.votes[who].items() if id(v) not in proof), key=lambda link: (link[1], link[0]))
+        return sorted(
+            (link for link, v in self.votes[who].items() if id(v) not in proof),
+            key=lambda link: (link[1], link[0]),
+        )
 
     def _room(self, s: Statement) -> bool:
         """Whether it would be kept, or shows that its author is false."""
         idle = self._idle(s.who)
-        return len(idle) < WAITING or (s.link[1], s.link[0]) > idle[-WAITING][::-1] \
-            or s.who not in self.foul and any(s.against(other) for other in self.votes[s.who].values())
+        return (
+            len(idle) < WAITING
+            or (s.link[1], s.link[0]) > idle[-WAITING][::-1]
+            or s.who not in self.foul
+            and any(s.against(other) for other in self.votes[s.who].values())
+        )
 
     def expose(self, one: Statement, other: Statement) -> bool:
         """Two votes that show a false notary, however long ago. Whether that was news."""
         who = one.who
-        if who in self.foul or who != other.who or not self._proper(one) or not self._proper(other) or not one.against(other):
+        if (
+            who in self.foul
+            or who != other.who
+            or not self._proper(one)
+            or not self._proper(other)
+            or not one.against(other)
+        ):
             return False
         if not one.holds(self.chain_id) or not other.holds(self.chain_id):
             raise Invalid("bad signature")
@@ -298,7 +352,7 @@ class Notaries:
                     if self.add(s, hurried):
                         news.append(s)
                     if i + 1 < len(statements) and self.expose(s, statements[i + 1]):
-                        news += statements[i:i + 2]
+                        news += statements[i : i + 2]
             except Invalid as error:
                 return news, error
             except sig.CannotCheck as error:
@@ -308,7 +362,12 @@ class Notaries:
     def _tells(self, link: tuple) -> bool:
         """Whether enough votes for that would tell us anything new."""
         (a, _), (b, _) = link
-        return self.agreed is None or b > self.agreed[0] or b == a + EVERY and a > (self.signed[0] if self.signed else 0)
+        return (
+            self.agreed is None
+            or b > self.agreed[0]
+            or b == a + EVERY
+            and a > (self.signed[0] if self.signed else 0)
+        )
 
     def _proofs_in(self, statements: list):
         """The votes among these that make enough for one and the same, with
@@ -328,7 +387,9 @@ class Notaries:
             for link, votes in offered.items():
                 held = {w: v for w in self.who if (v := self._held(w, link))}
                 if len(votes | held) >= self.needed:
-                    found.append((list(held.values()), [s for w, s in votes.items() if w not in held]))
+                    found.append(
+                        (list(held.values()), [s for w, s in votes.items() if w not in held])
+                    )
         return sorted(found, key=lambda votes: -(votes[0] + votes[1])[0].target[0])
 
     def _add_together(self, held: list, new: list, guard) -> list:
@@ -337,13 +398,13 @@ class Notaries:
         link = (held + new)[0].link
         with self._lock:
             if not self._tells(link):
-                return []               # a higher one has said it by now
+                return []  # a higher one has said it by now
         for s in new:
             with guard():
                 if not s.holds(self.chain_id):
                     raise Invalid("bad signature")
         with self._lock:
-            if not self._tells(link):   # (another thread may have been quicker)
+            if not self._tells(link):  # (another thread may have been quicker)
                 return []
             for s in held + new:
                 if link not in self.votes[s.who]:
@@ -375,11 +436,18 @@ class Notaries:
             return
         if self.agreed is None or s.target[0] > self.agreed[0]:
             self.agreed, self._proofs["agreed"] = s.target, same
-        if s.target[0] == s.source[0] + EVERY and s.source[0]:       # (the first block of all needs no votes)
+        # (the first block of all needs no votes)
+        if s.target[0] == s.source[0] + EVERY and s.source[0]:
             self.signed, self._proofs["signed"] = s.source, same
             for who, votes in self.votes.items():
-                self.votes[who] = {link: v for link, v in votes.items() if v.target[0] > self.signed[0]}
-                self.carrying[who] = {link: v for link, v in self.carrying[who].items() if v.target[0] > self.signed[0]}
+                self.votes[who] = {
+                    link: v for link, v in votes.items() if v.target[0] > self.signed[0]
+                }
+                self.carrying[who] = {
+                    link: v
+                    for link, v in self.carrying[who].items()
+                    if v.target[0] > self.signed[0]
+                }
 
     def all(self) -> list:
         """What somebody else needs to come to the same, the most needed
@@ -388,11 +456,23 @@ class Notaries:
         of each false one, always side by side, for so they are understood;
         and then the second highest of each, and so on."""
         with self._lock:
-            row = {who: sorted(self.votes[who].values(), key=lambda v: (-v.target[0], -v.source[0], v.link)) for who in sorted(self.who)}
-            ranks = [[votes[i] for votes in row.values() if i < len(votes)] for i in range(max(map(len, row.values())))]
-            first = [v for what in ("signed", "agreed") for v in self._proofs.get(what, ())] + (ranks[0] if ranks else [])
+            row = {
+                who: sorted(
+                    self.votes[who].values(), key=lambda v: (-v.target[0], -v.source[0], v.link)
+                )
+                for who in sorted(self.who)
+            }
+            ranks = [
+                [votes[i] for votes in row.values() if i < len(votes)]
+                for i in range(max(map(len, row.values())))
+            ]
+            first = [v for what in ("signed", "agreed") for v in self._proofs.get(what, ())] + (
+                ranks[0] if ranks else []
+            )
             pairs = [v for who in sorted(self.foul) for v in self.foul[who]]
-            rest = [self.later[who] for who in sorted(self.later)] + [v for rank in ranks[1:] for v in rank]
+            rest = [self.later[who] for who in sorted(self.later)] + [
+                v for rank in ranks[1:] for v in rank
+            ]
             first = list(dict.fromkeys(first))
             seen = {*first, *pairs}
             return first + pairs + [v for v in dict.fromkeys(rest) if v not in seen]
@@ -401,10 +481,20 @@ class Notaries:
         """The same for two who need nothing of each other. (Of a false one
         any two votes will do, and they may have others.)"""
         with self._lock:
-            votes = {v for some in (*self._proofs.values(), *(m.values() for m in self.votes.values())) for v in some}
-            return H(b"heard", self.circle + b"".join(sorted(v.who + v._what() for v in votes if v.who not in self.foul))
-                     + b"false" + b"".join(sorted(self.foul))
-                     + b"later" + b"".join(who + self.later[who]._what() for who in sorted(self.later)))
+            votes = {
+                v
+                for some in (*self._proofs.values(), *(m.values() for m in self.votes.values()))
+                for v in some
+            }
+            return H(
+                b"heard",
+                self.circle
+                + b"".join(sorted(v.who + v._what() for v in votes if v.who not in self.foul))
+                + b"false"
+                + b"".join(sorted(self.foul))
+                + b"later"
+                + b"".join(who + self.later[who]._what() for who in sorted(self.later)),
+            )
 
     def brief(self) -> list:
         """As much of that as one answer can carry."""
@@ -434,14 +524,19 @@ class Word:
     do. A neighbour that has the same votes proves nothing: it may have them
     from this very node. So the others themselves answer, signed, to a number
     drawn by lot for this start, and nobody else can."""
+
     suite: int
     pubkey: bytes
     circle: bytes
-    to: bytes                   # the address of the one who asks
-    count: int                  # which question of that one: a later one has a higher number
-    nonce: bytes                # drawn by that one
-    agreed: int = 0             # an answer: the highest block agreed on that the author knows of. A vote older than that is not shown any more
-    vote: bytes = b""           # an answer: the highest vote of `to` that the author knows, encoded
+    to: bytes  # the address of the one who asks
+    count: int  # which question of that one: a later one has a higher number
+    nonce: bytes  # drawn by that one
+    agreed: int = (
+        # an answer: the highest block agreed on that the author knows of. A vote older than that is
+        # not shown any more
+        0
+    )
+    vote: bytes = b""  # an answer: the highest vote of `to` that the author knows, encoded
     sig: bytes = b""
 
     @property
@@ -457,7 +552,14 @@ class Word:
         return H(b"word", self.who + self.circle + self._what()).hex()[:16]
 
     def _what(self) -> bytes:
-        return self.to + u64(self.count) + self.nonce + u64(self.agreed) + u32(len(self.vote)) + self.vote
+        return (
+            self.to
+            + u64(self.count)
+            + self.nonce
+            + u64(self.agreed)
+            + u32(len(self.vote))
+            + self.vote
+        )
 
     def message(self, chain_id: bytes) -> bytes:
         return PREFIX + b"notaries' word\x00" + chain_id + self.circle + self._what()
@@ -473,8 +575,17 @@ class Word:
         suite = sig.SUITES.get(r.u8())
         if suite is None or suite.id == sig.LEAN_SUITE:
             raise DecodeError("unknown signature suite")
-        found = Word(suite.id, r.take(suite.pk_len), r.take(HASH_LEN), r.take(HASH_LEN), r.u64(), r.take(HASH_LEN), r.u64(), r.take(r.u32()),
-                     r.take(suite.sig_len))
+        found = Word(
+            suite.id,
+            r.take(suite.pk_len),
+            r.take(HASH_LEN),
+            r.take(HASH_LEN),
+            r.u64(),
+            r.take(HASH_LEN),
+            r.u64(),
+            r.take(r.u32()),
+            r.take(suite.sig_len),
+        )
         r.done()
         return found
 
@@ -486,8 +597,8 @@ class Roll:
     """The newest question of each notary, and the answers to it."""
 
     def __init__(self, notaries: Notaries, pause: float = None):
-        self.of, self._pause = notaries, pause      # (None: ASK_PAUSE)
-        self.asked, self.answers = {}, {}       # who -> Word; (who asked, who answered) -> Word
+        self.of, self._pause = notaries, pause  # (None: ASK_PAUSE)
+        self.asked, self.answers = {}, {}  # who -> Word; (who asked, who answered) -> Word
         self._at, self._lock = {}, threading.Lock()
 
     def _news(self, w: Word) -> bool:
@@ -496,7 +607,11 @@ class Roll:
         asked = self.asked.get(w.to)
         if w.asks:
             return not w.vote and not w.agreed and (asked is None or w.count > asked.count)
-        return asked is not None and (w.count, w.nonce) == (asked.count, asked.nonce) and (w.to, w.who) not in self.answers
+        return (
+            asked is not None
+            and (w.count, w.nonce) == (asked.count, asked.nonce)
+            and (w.to, w.who) not in self.answers
+        )
 
     def add(self, w: Word, hurried: bool = True) -> bool:
         """Whether it was news. Raises Invalid if it is not signed by whom it
@@ -504,8 +619,14 @@ class Roll:
         who may not ask as often as they like.)"""
         now, pause = time.monotonic(), ASK_PAUSE if self._pause is None else self._pause
         with self._lock:
-            if not self._news(w) or hurried and w.asks and w.who in self._at and now - self._at[w.who] < pause:
-                return False            # (it will come again)
+            if (
+                not self._news(w)
+                or hurried
+                and w.asks
+                and w.who in self._at
+                and now - self._at[w.who] < pause
+            ):
+                return False  # (it will come again)
         chain_id = self.of.chain_id
         if not w.holds(chain_id):
             raise Invalid("bad signature")
@@ -517,7 +638,7 @@ class Roll:
             if vote.who != w.to or not self.of._formed(vote) or not vote.holds(chain_id):
                 raise Invalid("an answer with a false vote in it")
         with self._lock:
-            if not self._news(w):       # (another thread was quicker)
+            if not self._news(w):  # (another thread was quicker)
                 return False
             if w.asks:
                 self._at[w.who] = now
@@ -530,7 +651,8 @@ class Roll:
     def take(self, words: list, guard=contextlib.nullcontext) -> tuple:
         """(those that were news, what was wrong with the first false one or None)."""
         news = []
-        for w in sorted(words, key=lambda w: not w.asks):       # (an answer says nothing before its question)
+        # (an answer says nothing before its question)
+        for w in sorted(words, key=lambda w: not w.asks):
             try:
                 with guard():
                     if self.add(w):
@@ -559,7 +681,8 @@ class Roll:
 
 
 class TooLate(ValueError):
-    """So many votes by rules that are none here that those before them are not in the record any more."""
+    """So many votes by rules that are none here that those before them are not in the record any
+    more."""
 
 
 class Book:
@@ -576,12 +699,18 @@ class Book:
 
     def __init__(self, known: dict, write, rules=None):
         """`known`: what `write` was given last. None: this key never voted."""
-        self._write, self._rules, self.votes = write, rules or (lambda height: FIRST_EDITION), []     # [(edition, source, target)]
+        # [(edition, source, target)]
+        self._write, self._rules, self.votes = (write, rules or (lambda height: FIRST_EDITION), [])
         if known is not None:
             for edition, *vote in known["votes"]:
-                source, target = ((height, bytes.fromhex(block_hash)) for height, block_hash in vote)
-                if not all(type(n) is int for n in (edition, source[0], target[0])) or not 0 <= source[0] < target[0] \
-                        or not len(source[1]) == len(target[1]) == HASH_LEN:
+                source, target = (
+                    (height, bytes.fromhex(block_hash)) for height, block_hash in vote
+                )
+                if (
+                    not all(type(n) is int for n in (edition, source[0], target[0]))
+                    or not 0 <= source[0] < target[0]
+                    or not len(source[1]) == len(target[1]) == HASH_LEN
+                ):
                     raise ValueError("not a notary's record")
                 self.votes.append((edition, source, target))
             if not self.votes:
@@ -608,15 +737,27 @@ class Book:
     @property
     def vote(self) -> tuple:
         """The last one that counts here: (source, target), or None."""
-        return max((v[1:] for v in self._under()), key=lambda vote: (vote[1][0], vote[0][0]), default=None)
+        return max(
+            (v[1:] for v in self._under()), key=lambda vote: (vote[1][0], vote[0][0]), default=None
+        )
 
     def leading_to(self, heights, above: int) -> list:
         """Those that count here and go to one of these heights, the highest first."""
-        return sorted((v[1:] for v in self._under() if v[2][0] in heights and v[2][0] > above), key=lambda vote: -vote[1][0])
+        return sorted(
+            (v[1:] for v in self._under() if v[2][0] in heights and v[2][0] > above),
+            key=lambda vote: -vote[1][0],
+        )
 
     def _keep(self, vote: tuple) -> None:
         votes = [*self.votes, vote][-VOTES_KEPT:]
-        self._write({"votes": [[edition, *([height, block_hash.hex()] for height, block_hash in link)] for edition, *link in votes]})
+        self._write(
+            {
+                "votes": [
+                    [edition, *([height, block_hash.hex()] for height, block_hash in link)]
+                    for edition, *link in votes
+                ]
+            }
+        )
         self.votes = votes
 
     def may_vote(self, source: tuple, target: tuple) -> bool:

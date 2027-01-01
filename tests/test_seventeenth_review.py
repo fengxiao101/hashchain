@@ -13,7 +13,14 @@ from hashchain.state import pool_key
 from tests.helpers import Clock
 from tests.test_always import fast_signatures, signed
 
-P = Params(name="seventeenth", difficulty_bits=4, entry_cost=2000, min_new_account=10, max_txs=64, reward=10**8)
+P = Params(
+    name="seventeenth",
+    difficulty_bits=4,
+    entry_cost=2000,
+    min_new_account=10,
+    max_txs=64,
+    reward=10**8,
+)
 
 
 def addr(who):
@@ -41,7 +48,9 @@ class Undone(unittest.TestCase):
     def begin(self, people):
         self.both(1)
         for i in range(0, len(people), 32):
-            self.both(1, [signed(P, 1, i // 32, 900, [(addr(w), 10**6) for w in people[i:i + 32]])])
+            self.both(
+                1, [signed(P, 1, i // 32, 900, [(addr(w), 10**6) for w in people[i : i + 32]])]
+            )
         count = self.one.chain.account(addr(1))[1]
         issue = signed(P, 1, count, 900, (), (ISSUE, b"gold", 10**9))
         self.both(1, [issue])
@@ -63,8 +72,11 @@ class Undone(unittest.TestCase):
         for i in range(16):
             for w in people:
                 if len(self.one.pool) < 1000:
-                    self.one.submit_tx(signed(P, w, i, 900, (), (ORDER, self.token, True, 1000, 1)) if not i else
-                                       signed(P, w, i, 900, [(addr(1), 1000)]))
+                    self.one.submit_tx(
+                        signed(P, w, i, 900, (), (ORDER, self.token, True, 1000, 1))
+                        if not i
+                        else signed(P, w, i, 900, [(addr(1), 1000)])
+                    )
         given = {t.txid for t in self.one.pool.payments()}
         self.assertEqual(len(given), 1000)
         self.rivals(2)
@@ -105,8 +117,11 @@ class Undone(unittest.TestCase):
         for i in range(16):
             for w in eve:
                 if len(self.one.pool) < 1000:
-                    self.one.submit_tx(signed(P, w, i, 1000, (), (ORDER, self.token, True, 1000, 1), end))
-        for txs in ([signed(P, 1, number, 900, [(addr(1), 1)])], []):       # the opener's number, for something else
+                    self.one.submit_tx(
+                        signed(P, w, i, 1000, (), (ORDER, self.token, True, 1000, 1), end)
+                    )
+        # the opener's number, for something else
+        for txs in ([signed(P, 1, number, 900, [(addr(1), 1)])], []):
             self.one.submit_block(self.alone(self.two, 9, txs), relay=False)
         self.assertEqual(self.one.chain.tip, self.two.chain.tip)
         self.assertEqual((len(self.one._stranded), len(self.one.pool)), (1000, 0))
@@ -115,16 +130,22 @@ class Undone(unittest.TestCase):
         def crowd():
             for _ in range(17):
                 for w in good:
-                    if len(self.one.pool) < 1000 and used[w] < self.one.chain.account(addr(w))[1] + 16:
+                    if (
+                        len(self.one.pool) < 1000
+                        and used[w] < self.one.chain.account(addr(w))[1] + 16
+                    ):
                         self.one.submit_tx(signed(P, w, used[w], 900, [(addr(1), 1000)]))
                         used[w] += 1
+
         crowd()
         while self.one.chain.height < end - 3:
             self.alone(self.one, 9, self.one.pool.payments())
             crowd()
         before = {t.txid for t in self.one.pool.payments()}
         self.assertEqual(len(before), 1000)
-        self.alone(self.one, 9, [signed(P, 1, number + 1, 900, (), (DEPOSIT, self.token, 10**6, 10**6, 1))])
+        self.alone(
+            self.one, 9, [signed(P, 1, number + 1, 900, (), (DEPOSIT, self.token, 10**6, 10**6, 1))]
+        )
         self.assertEqual({t.txid for t in self.one.pool.payments()}, before)
 
     def test_an_earlier_fork_does_not_take_the_room(self):
@@ -138,7 +159,9 @@ class Undone(unittest.TestCase):
         with mock.patch.object(node_module, "STRANDED_BYTES", 30 * size):
             self.rivals(2)
             self.assertGreater(len(self.one._stranded), 25)
-            new = [signed(P, w, 0, 900, (), (ORDER, self.token, True, 1000, 1)) for w in range(32, 40)]
+            new = [
+                signed(P, w, 0, 900, (), (ORDER, self.token, True, 1000, 1)) for w in range(32, 40)
+            ]
             self.alone(self.one, 9)
             self.one._strand(new)
         self.assertLessEqual({(t.sender, 0) for t in new}, set(self.one._stranded))
@@ -149,10 +172,18 @@ class Undone(unittest.TestCase):
         self.begin(people)
         self.alone(self.one, 1, [self.opening])
         for i in range(20):
-            self.alone(self.one, 9, [signed(P, w, i, 900, (), (ORDER, self.token, True, 1000, 1)) for w in people])
+            self.alone(
+                self.one,
+                9,
+                [signed(P, w, i, 900, (), (ORDER, self.token, True, 1000, 1)) for w in people],
+            )
         gathered, real, size = [], self.one._strand, len(signed(P, 2, 0, 900).sig)
-        with mock.patch.object(node_module, "STRANDED_BYTES", 20 * size), \
-                mock.patch.object(self.one, "_strand", lambda undone: (gathered.append(len(undone)), real(undone))):
+        with (
+            mock.patch.object(node_module, "STRANDED_BYTES", 20 * size),
+            mock.patch.object(
+                self.one, "_strand", lambda undone: (gathered.append(len(undone)), real(undone))
+            ),
+        ):
             blocks = [self.alone(self.two, 9) for _ in range(22)]
             for block in blocks:
                 self.one.submit_block(block, relay=False)
@@ -175,6 +206,7 @@ class Undone(unittest.TestCase):
                 now[0] += 3
                 seen.append(node.silent()[1])
                 return real(block, **how)
+
             node.submit_block = slowly
             node._sync_from(url)
         self.assertEqual(node.chain.height, 60)

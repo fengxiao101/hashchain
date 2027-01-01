@@ -20,8 +20,8 @@ import random
 import sys
 
 sys.path.insert(0, ".")
-from hashchain.chain import address                                 # noqa: E402
-from hashchain.notary import EVERY, Book, Notaries, Statement, circle_of      # noqa: E402
+from hashchain.chain import address  # noqa: E402
+from hashchain.notary import EVERY, Book, Notaries, Statement, circle_of  # noqa: E402
 
 DEPTH, SPACING, LOOK, HOURS = 6, 10.0, 5.0, 6
 Statement.holds = lambda s, chain_id: True
@@ -48,8 +48,9 @@ def life(rng, count, needed, false, power, attack=True):
         b = len(parent)
         parent[b], height[b] = on, height[on] + 1
         return b
+
     public, secret, kept, finals, seen = [0], None, {}, [0.0], None
-    best = 0                                                # what all honest ones follow
+    best = 0  # what all honest ones follow
     events, end = [(rng.expovariate(1 / SPACING), -1)], HOURS * 3600.0
     for i in honest:
         heapq.heappush(events, (rng.random() * LOOK, i))
@@ -58,7 +59,11 @@ def life(rng, count, needed, false, power, attack=True):
         nonlocal best, seen, secret
         goal = heard.agreed
         if not has(best, goal):
-            best = max((b for b in public if has(b, goal)), key=lambda b: height[b], default=int.from_bytes(goal[1], "big"))
+            best = max(
+                (b for b in public if has(b, goal)),
+                key=lambda b: height[b],
+                default=int.from_bytes(goal[1], "big"),
+            )
         if heard.signed != seen:
             seen = heard.signed
             finals.append(now)
@@ -67,6 +72,7 @@ def life(rng, count, needed, false, power, attack=True):
 
     def tally(link):
         return sum(link in heard.votes[w] for w in who)
+
     while events:
         now, what = heapq.heappop(events)
         if now > end:
@@ -76,7 +82,7 @@ def life(rng, count, needed, false, power, attack=True):
             if attack and rng.random() < power:
                 base = heard.agreed[0] if heard.agreed else 0
                 if secret is None or height[secret] < height[best] - DEPTH - 4:
-                    secret = at(best, max(base, height[best] - 1))      # begin again near the tip
+                    secret = at(best, max(base, height[best] - 1))  # begin again near the tip
                 secret = grow(secret)
             else:
                 best = grow(best)
@@ -91,9 +97,11 @@ def life(rng, count, needed, false, power, attack=True):
         if books[what].may_vote(source, name(target)):
             link = source, name(target)
             if attack and false and tally(link) == needed - 1:
-                # This vote makes it agreed. Before it gets round: is there an older link on another branch that lacks
-                # only votes that were kept back?
-                for old in sorted((x for x, n in kept.items() if n[1] + false >= needed), key=lambda x: -x[1][0]):
+                # This vote makes it agreed. Before it gets round: is there an older link on another
+                # branch that lacks only votes that were kept back?
+                for old in sorted(
+                    (x for x, n in kept.items() if n[1] + false >= needed), key=lambda x: -x[1][0]
+                ):
                     if old[0] == source and not has(best, old[1]) and old[1][0] > source[0]:
                         for k in range(count - false, count):
                             heard.add(Statement(1, keys[k], circle, *old), hurried=False)
@@ -106,8 +114,14 @@ def life(rng, count, needed, false, power, attack=True):
                 n = tally(link)
                 if heard.agreed != name(target):
                     kept[link] = now, n
-                # Some have voted for this one, others not yet, and the secret branch is longer and has another block there.
-                if secret is not None and height[secret] > height[best] and n < needed and at(secret, h) != target:
+                # Some have voted for this one, others not yet, and the secret branch is longer and
+                # has another block there.
+                if (
+                    secret is not None
+                    and height[secret] > height[best]
+                    and n < needed
+                    and at(secret, h) != target
+                ):
                     public.append(secret)
                     best, secret = secret, None
                     settle(now)
@@ -117,7 +131,10 @@ def life(rng, count, needed, false, power, attack=True):
 
 def main() -> int:
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 200
-    print(f"{runs} networks of {HOURS} hours for each line; ten-second blocks; seconds from one final block to the next")
+    print(
+        f"{runs} networks of {HOURS} hours for each line; ten-second blocks; seconds from one "
+        "final block to the next"
+    )
     for count, needed, false in ((4, 3, 0), (4, 3, 1), (7, 5, 2), (16, 11, 5)):
         for power in (0.0, 0.1, 0.3, 0.45):
             rng, gaps = random.Random(json.dumps([count, power])), []
@@ -125,8 +142,11 @@ def main() -> int:
                 gaps += life(rng, count, needed, false, power, attack=power > 0)
             gaps.sort()
             pick = lambda part: gaps[min(len(gaps) - 1, int(part * len(gaps)))]
-            print(f"{needed} of {count}, {false} false, {power:4.0%} of the mining: half {pick(0.5):5.0f}   99 of 100 {pick(0.99):6.0f}   "
-                  f"longest {gaps[-1]:6.0f}", flush=True)
+            print(
+                f"{needed} of {count}, {false} false, {power:4.0%} of the mining: half "
+                f"{pick(0.5):5.0f}   99 of 100 {pick(0.99):6.0f}   longest {gaps[-1]:6.0f}",
+                flush=True,
+            )
     return 0
 
 

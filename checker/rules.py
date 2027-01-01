@@ -16,7 +16,7 @@ from fractions import Fraction
 from functools import lru_cache
 from math import isqrt
 
-U64_MAX = 2 ** 64 - 1
+U64_MAX = 2**64 - 1
 MAX_BLOCK_BYTES = 1_000_000
 ZERO32 = bytes(32)
 
@@ -26,6 +26,7 @@ class Bad(Exception):
 
 
 # ---------------------------------------------------------------- 1. Notation
+
 
 def u8(n):
     return _whole(n, 1)
@@ -42,7 +43,7 @@ def u64(n):
 def _whole(n, size):
     if n < 0:
         raise RuntimeError("a negative number was about to be written")  # a fault of ours
-    if n >= 256 ** size:
+    if n >= 256**size:
         raise Bad("a number passes %d bits" % (8 * size))
     return n.to_bytes(size, "big")
 
@@ -65,7 +66,7 @@ class Reader:
     def take(self, size):
         if len(self.data) - self.at < size:
             raise Bad("too short")
-        piece = self.data[self.at:self.at + size]
+        piece = self.data[self.at : self.at + size]
         self.at += size
         return piece
 
@@ -96,25 +97,39 @@ def merkle_root(items):
 
 # --------------------------------------------------------------- 2. A network
 
+
 class Network:
     RANGES = {
         "difficulty_bits": (4, 240),
         "block_seconds": (2, 86_400),
         "retarget_window": (2, 1000),
-        "reward": (0, 2 ** 53),
-        "halving_interval": (1, 2 ** 32),
+        "reward": (0, 2**53),
+        "halving_interval": (1, 2**32),
         "max_txs": (0, 10_000),
-        "min_new_account": (0, 2 ** 53),
-        "entry_cost": (0, 2 ** 53),
-        "genesis_time": (0, 2 ** 40),
+        "min_new_account": (0, 2**53),
+        "entry_cost": (0, 2**53),
+        "genesis_time": (0, 2**40),
         "memory_mb": (0, 64),
         "max_new": (0, 32),
         "rules": (3, 4),
     }
 
-    def __init__(self, name, difficulty_bits, block_seconds, retarget_window, reward,
-                 halving_interval, max_txs, min_new_account, entry_cost, genesis_time,
-                 memory_mb, max_new=0, rules=3):
+    def __init__(
+        self,
+        name,
+        difficulty_bits,
+        block_seconds,
+        retarget_window,
+        reward,
+        halving_interval,
+        max_txs,
+        min_new_account,
+        entry_cost,
+        genesis_time,
+        memory_mb,
+        max_new=0,
+        rules=3,
+    ):
         given = dict(locals())
         if type(name) is not str:
             raise ValueError("name must be text")
@@ -130,11 +145,20 @@ class Network:
             setattr(self, field, value)
         if memory_mb not in (0, 1, 2, 4, 8, 16, 32, 64):
             raise ValueError("memory_mb must be 0 or a power of two up to 64")
-        if not 2 * reward * halving_interval < 2 ** 64:
+        if not 2 * reward * halving_interval < 2**64:
             raise ValueError("2 * reward * halving_interval must be below 2^64")
 
-        data = (u32(5) + encoded_name + b"\x00" + u32(difficulty_bits) + u32(block_seconds)
-                + u32(retarget_window) + u64(reward) + u64(halving_interval) + u32(max_txs))
+        data = (
+            u32(5)
+            + encoded_name
+            + b"\x00"
+            + u32(difficulty_bits)
+            + u32(block_seconds)
+            + u32(retarget_window)
+            + u64(reward)
+            + u64(halving_interval)
+            + u32(max_txs)
+        )
         if min_new_account != 0:
             data += b"\x02" + b"min-new-account" + u64(min_new_account)
         if entry_cost != 0:
@@ -150,7 +174,7 @@ class Network:
         self.chain_id = H("chain", data)
 
         self.initial_target = 2 ** (256 - difficulty_bits) - 1
-        self.easiest_target = min(2 ** 252 - 1, 2 ** (264 - difficulty_bits) - 1)
+        self.easiest_target = min(2**252 - 1, 2 ** (264 - difficulty_bits) - 1)
 
 
 # ------------------------------------------------------ 3. Keys and addresses
@@ -182,20 +206,22 @@ def read_policy(r):
     for a, b in zip(entries, entries[1:]):
         if not a < b:
             raise Bad("policy: entries do not rise")
-    return r.data[start:r.at], m, members
+    return r.data[start : r.at], m, members
 
 
 # ----------------------------------------------------------- 4. A transaction
 
-(NONE, ISSUE, TRANSFER, LOCK, CLAIM, REFUND, ORDER, DEPOSIT, WITHDRAW,
- VAULT, ASK, PAY, RESCUE) = range(13)
+(NONE, ISSUE, TRANSFER, LOCK, CLAIM, REFUND, ORDER, DEPOSIT, WITHDRAW, VAULT, ASK, PAY, RESCUE) = (
+    range(13)
+)
 MAX_OUTPUTS = 32
 MAX_NAME = 16
 COIN = ZERO32
 
 # `action` is a dict of the action's fields; `signatures` is [(suite, key, signature)].
-Tx = namedtuple("Tx", "body chain_id suite key nonce fee expires outputs kind action "
-                      "signatures signature_data")
+Tx = namedtuple(
+    "Tx", "body chain_id suite key nonce fee expires outputs kind action signatures signature_data"
+)
 
 
 def read_transaction(r):
@@ -216,7 +242,7 @@ def read_transaction(r):
         raise Bad("transaction: too many outputs")
     outputs = [(r.take(32), r.u64()) for _ in range(count)]
     kind, action = read_action(r)
-    body = r.data[start:r.at]
+    body = r.data[start : r.at]
 
     signature_start = r.at
     if suite == POLICY:
@@ -231,8 +257,20 @@ def read_transaction(r):
             signatures.append((member_suite, member_key, r.take(SIGNATURE_BYTES[member_suite])))
     else:
         signatures = [(suite, key, r.take(SIGNATURE_BYTES[suite]))]
-    return Tx(body, chain_id, suite, key, nonce, fee, expires, outputs, kind, action,
-              signatures, r.data[signature_start:r.at])
+    return Tx(
+        body,
+        chain_id,
+        suite,
+        key,
+        nonce,
+        fee,
+        expires,
+        outputs,
+        kind,
+        action,
+        signatures,
+        r.data[signature_start : r.at],
+    )
 
 
 def read_action(r):
@@ -248,8 +286,13 @@ def read_action(r):
     if kind == TRANSFER:
         return kind, {"token": r.take(32)}
     if kind == LOCK:
-        return kind, {"asset": r.take(32), "amount": r.u64(), "recipient": r.take(32),
-                      "hashlock": r.take(32), "deadline": r.u64()}
+        return kind, {
+            "asset": r.take(32),
+            "amount": r.u64(),
+            "recipient": r.take(32),
+            "hashlock": r.take(32),
+            "deadline": r.u64(),
+        }
     if kind == CLAIM:
         escrow = r.take(32)
         if r.u8() != 0x20:
@@ -265,12 +308,20 @@ def read_action(r):
     if kind == DEPOSIT:
         return kind, {"token": r.take(32), "coin": r.u64(), "tokens": r.u64(), "least": r.u64()}
     if kind == WITHDRAW:
-        return kind, {"token": r.take(32), "shares": r.u64(), "least_coin": r.u64(),
-                      "least_tokens": r.u64()}
+        return kind, {
+            "token": r.take(32),
+            "shares": r.u64(),
+            "least_coin": r.u64(),
+            "least_tokens": r.u64(),
+        }
     # These four are read in a network with rules 3 as well, and refused by section 8.
     if kind == VAULT:
-        return kind, {"asset": r.take(32), "amount": r.u64(), "rescuer": r.take(32),
-                      "delay": r.u64()}
+        return kind, {
+            "asset": r.take(32),
+            "amount": r.u64(),
+            "rescuer": r.take(32),
+            "delay": r.u64(),
+        }
     if kind == ASK:
         return kind, {"vault": r.take(32), "amount": r.u64(), "to": r.take(32)}
     if kind in (PAY, RESCUE):
@@ -288,8 +339,10 @@ def signed_message(tx):
 
 # ----------------------------------------------------------------- 5. A block
 
-Block = namedtuple("Block", "header chain_id height previous tx_root wit_root state_root "
-                            "timestamp target miner nonce txs")
+Block = namedtuple(
+    "Block",
+    "header chain_id height previous tx_root wit_root state_root timestamp target miner nonce txs",
+)
 
 
 def read_block(raw, max_txs, rules=3):
@@ -303,14 +356,26 @@ def read_block(raw, max_txs, rules=3):
     target = number(r.take(32))
     miner = r.take(32)
     nonce = r.u64()
-    header = raw[:r.at]
+    header = raw[: r.at]
     count = r.u32()
     if count > max_txs:
         raise Bad("block: too many transactions")
     txs = [read_transaction(r) for _ in range(count)]
     r.end()
-    return Block(header, chain_id, height, previous, tx_root, wit_root, state_root, timestamp,
-                 target, miner, nonce, txs)
+    return Block(
+        header,
+        chain_id,
+        height,
+        previous,
+        tx_root,
+        wit_root,
+        state_root,
+        timestamp,
+        target,
+        miner,
+        nonce,
+        txs,
+    )
 
 
 def block_hash(header):
@@ -325,19 +390,43 @@ def wit_root(txs):
     return merkle_root([H("witness", tx.signature_data) for tx in txs])
 
 
-def make_header(chain_id, height, previous, txs_root, witness_root, the_state_root, timestamp,
-                target, miner, nonce, rules=3):
-    return (u8(rules) + chain_id + u64(height) + previous + txs_root + witness_root + the_state_root
-            + u64(timestamp) + target.to_bytes(32, "big") + miner + u64(nonce))
+def make_header(
+    chain_id,
+    height,
+    previous,
+    txs_root,
+    witness_root,
+    the_state_root,
+    timestamp,
+    target,
+    miner,
+    nonce,
+    rules=3,
+):
+    return (
+        u8(rules)
+        + chain_id
+        + u64(height)
+        + previous
+        + txs_root
+        + witness_root
+        + the_state_root
+        + u64(timestamp)
+        + target.to_bytes(32, "big")
+        + miner
+        + u64(nonce)
+    )
 
 
 # ------------------------------------------------------ 6. Work and difficulty
 
+
 def scrypt(password, salt, n, r, p, size):
     """RFC 7914."""
     if hasattr(hashlib, "scrypt"):
-        return hashlib.scrypt(password, salt=salt, n=n, r=r, p=p, dklen=size,
-                              maxmem=128 * r * (n + p + 8) + 2 ** 20)
+        return hashlib.scrypt(
+            password, salt=salt, n=n, r=r, p=p, dklen=size, maxmem=128 * r * (n + p + 8) + 2**20
+        )
     return plain_scrypt(password, salt, n, r, p, size)
 
 
@@ -369,8 +458,8 @@ def plain_scrypt(password, salt, n, r, p, size):
         return out[0::2] + out[1::2]
 
     def ro_mix(data):
-        words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
-        x = [words[i:i + 16] for i in range(0, len(words), 16)]
+        words = [int.from_bytes(data[i : i + 4], "little") for i in range(0, len(data), 4)]
+        x = [words[i : i + 16] for i in range(0, len(words), 16)]
         kept = []
         for _ in range(n):
             kept.append(x)
@@ -382,7 +471,7 @@ def plain_scrypt(password, salt, n, r, p, size):
 
     part = 128 * r
     data = hashlib.pbkdf2_hmac("sha256", password, salt, 1, p * part)
-    data = b"".join(ro_mix(data[i:i + part]) for i in range(0, len(data), part))
+    data = b"".join(ro_mix(data[i : i + part]) for i in range(0, len(data), part))
     return hashlib.pbkdf2_hmac("sha256", password, data, 1, size)
 
 
@@ -395,25 +484,26 @@ def work_number(net, header):
 
 def next_target(net, chain):
     """The target of the block after `chain`, a list of (timestamp, target) by height."""
-    parent = len(chain) - 1                                     # the parent's height
+    parent = len(chain) - 1  # the parent's height
     W = net.retarget_window
     if parent <= W:
         return net.initial_target
-    total = sum(target for _, target in chain[parent - W + 1:parent + 1])
+    total = sum(target for _, target in chain[parent - W + 1 : parent + 1])
     actual = chain[parent][0] - chain[parent - W][0]
     expected = W * net.block_seconds
-    damped = expected + (actual - expected) // 4                # // rounds toward minus infinity
+    damped = expected + (actual - expected) // 4  # // rounds toward minus infinity
     damped = max(expected // 2, min(2 * expected, damped))
     return max(1, min(net.easiest_target, (total // W) * damped // expected))
 
 
 def block_work(target):
-    return 2 ** 256 // (target + 1)
+    return 2**256 // (target + 1)
 
 
 # --------------------------------------------------------------- 7. The state
 #
 # A state is a dict of whole key (bytes) to value (bytes).
+
 
 def account_key(addr):
     return b"\x00" + addr
@@ -508,31 +598,38 @@ def get_vault(state, vault):
     if value is None:
         return None
     r = Reader(value)
-    return Vault(r.take(32), r.u64(), r.take(32), r.take(32), r.u64(), r.u64(), r.take(32),
-                 r.u64())
+    return Vault(r.take(32), r.u64(), r.take(32), r.take(32), r.u64(), r.u64(), r.take(32), r.u64())
 
 
 def put_vault(state, vault, v):
-    state[vault_key(vault)] = (v.asset + u64(v.amount) + v.owner + v.rescuer + u64(v.delay)
-                               + u64(v.asked) + v.to + u64(v.ready))
+    state[vault_key(vault)] = (
+        v.asset
+        + u64(v.amount)
+        + v.owner
+        + v.rescuer
+        + u64(v.delay)
+        + u64(v.asked)
+        + v.to
+        + u64(v.ready)
+    )
 
 
 def get_pool(state, token):
     """-> (coin, tokens, shares), or None."""
     value = state.get(pool_key(token))
-    return None if value is None else tuple(number(value[i:i + 8]) for i in (0, 8, 16))
+    return None if value is None else tuple(number(value[i : i + 8]) for i in (0, 8, 16))
 
 
 def put_pool(state, token, coin, tokens, shares):
     state[pool_key(token)] = u64(coin) + u64(tokens) + u64(shares)
 
 
-@lru_cache(maxsize=2 ** 17)
+@lru_cache(maxsize=2**17)
 def state_path(key):
     return number(H("state-path", key))
 
 
-@lru_cache(maxsize=2 ** 17)
+@lru_cache(maxsize=2**17)
 def state_leaf(key, value):
     return H("state-leaf", key + value)
 
@@ -543,7 +640,7 @@ def tree_hash(entries, depth):
         return ZERO32
     if len(entries) == 1:
         return entries[0][1]
-    shift = 255 - depth                                          # bit 0 is the highest
+    shift = 255 - depth  # bit 0 is the highest
     left = [e for e in entries if (e[0] >> shift) & 1 == 0]
     right = [e for e in entries if (e[0] >> shift) & 1 == 1]
     return H("state-node", tree_hash(left, depth + 1) + tree_hash(right, depth + 1))
@@ -563,13 +660,33 @@ Trade = namedtuple("Trade", "kind sender token action new")
 
 def apply_transaction(net, verify, state, tx, height, trades):
     """Changes `state` and `trades` (to be thrown away if this raises)."""
-    there = dict(state)                       # as the transactions before have left it
+    there = dict(state)  # as the transactions before have left it
     kind, action = tx.kind, tx.action
     if kind in (VAULT, ASK, PAY, RESCUE) and net.rules != 4:
         raise Bad("transaction: no vaults with these rules")
     sender = address(tx.suite, tx.key)
+    take_from_sender(net, there, state, tx, sender, height)
+    if kind in BY_KIND:
+        BY_KIND[kind](net, there, state, tx, sender, height)
+    else:
+        apply_trade(net, there, state, sender, kind, action, trades)
 
-    # All of them.
+    # The cost of entries: of every kind, accounts too.
+    made = [key for key in state if key not in there]
+    take_coin(state, sender, len(made) * net.entry_cost, "not enough coin for new entries")
+
+    check_how_many(net, there, tx, sender)
+
+    # "The signature data is good": last, because it is by far the slowest.
+    message = signed_message(tx)
+    for suite, key, signature in tx.signatures:
+        if not verify(suite, key, message, signature):
+            raise Bad("transaction: bad signature")
+
+
+def take_from_sender(net, there, state, tx, sender, height):
+    """What is asked of every kind, and the coin that leaves the sender."""
+    kind, action = tx.kind, tx.action
     if tx.chain_id != net.chain_id:
         raise Bad("transaction: other chain")
     if kind in (NONE, TRANSFER):
@@ -588,22 +705,11 @@ def apply_transaction(net, verify, state, tx, height, trades):
 
     income = 0
     if kind in (CLAIM, REFUND):
-        escrow = get_escrow(there, action["escrow"])
-        if escrow is None:
-            raise Bad("escrow is not there")
-        goes_to = escrow.recipient if kind == CLAIM else escrow.locker
+        escrow, goes_to = find_escrow(there, tx)
         if escrow.asset == COIN and goes_to == sender:
             income = escrow.amount
     elif kind in (ASK, PAY, RESCUE):
-        vault = get_vault(there, action["vault"])
-        if vault is None:
-            raise Bad("vault is not there")
-        if sender != (vault.rescuer if kind == RESCUE else vault.owner):
-            raise Bad("vault: not for this sender")
-        if kind == PAY:
-            goes_to, leaves = vault.to, vault.asked
-        elif kind == RESCUE:
-            goes_to, leaves = sender, vault.amount
+        vault, goes_to, leaves = find_vault(there, tx, sender)
         if kind != ASK and vault.asset == COIN and goes_to == sender:
             income = leaves
     if account is None and income == 0:
@@ -620,130 +726,210 @@ def apply_transaction(net, verify, state, tx, height, trades):
         raise Bad("transaction: too little for a new account")
     put_account(state, sender, balance + income - spent, nonce + 1)
 
-    # Then, by kind.
-    if kind == NONE:
-        earlier = set()
-        for to, amount in tx.outputs:
-            if (get_account(there, to) is None and to not in earlier
-                    and amount < net.min_new_account):
-                raise Bad("payment: too little for a new account")
-            earlier.add(to)
-            add_coin(state, to, amount)
 
-    elif kind == ISSUE:
-        if action["supply"] < 1:
-            raise Bad("issue: no supply")
-        token = H("token", txid(tx))
-        state[token_key(token)] = (sender + u64(action["supply"]) + u8(len(action["name"]))
-                                   + action["name"])
-        put_amount(state, balance_key(token, sender), action["supply"])
+def find_escrow(there, tx):
+    """The escrow that is claimed or refunded, and to whom it goes."""
+    escrow = get_escrow(there, tx.action["escrow"])
+    if escrow is None:
+        raise Bad("escrow is not there")
+    return escrow, escrow.recipient if tx.kind == CLAIM else escrow.locker
 
-    elif kind == TRANSFER:
-        token = action["token"]
-        need_token(there, token)
-        total = sum(amount for _, amount in tx.outputs)
-        take_amount(state, balance_key(token, sender), total, "transfer: not enough tokens")
-        for to, amount in tx.outputs:
-            add_amount(state, balance_key(token, to), amount)
 
-    elif kind == LOCK:
-        if action["amount"] < 1:
-            raise Bad("lock: of nothing")
-        if not action["deadline"] > height:
-            raise Bad("lock: deadline is not ahead")
-        if action["asset"] == COIN:
-            if (get_account(there, action["recipient"]) is None
-                    and action["amount"] < net.min_new_account + net.entry_cost):
-                raise Bad("lock: too little for a new account")
-        else:
-            need_token(there, action["asset"])
-            take_amount(state, balance_key(action["asset"], sender), action["amount"],
-                        "lock: not enough tokens")
-        state[escrow_key(H("escrow", txid(tx)))] = (
-            action["asset"] + u64(action["amount"]) + sender + action["recipient"]
-            + action["hashlock"] + u64(action["deadline"]))
+def find_vault(there, tx, sender):
+    """The vault that is meant, to whom it pays, and how much leaves it."""
+    vault = get_vault(there, tx.action["vault"])
+    if vault is None:
+        raise Bad("vault is not there")
+    if sender != (vault.rescuer if tx.kind == RESCUE else vault.owner):
+        raise Bad("vault: not for this sender")
+    if tx.kind == PAY:
+        return vault, vault.to, vault.asked
+    if tx.kind == RESCUE:
+        return vault, sender, vault.amount
+    return vault, None, 0
 
-    elif kind in (CLAIM, REFUND):
-        if kind == CLAIM:
-            if hashlib.sha256(action["secret"]).digest() != escrow.hashlock:
-                raise Bad("claim: wrong secret")
-            if height > escrow.deadline:
-                raise Bad("claim: too late")
-        elif not height > escrow.deadline:
-            raise Bad("refund: too early")
-        del state[escrow_key(action["escrow"])]
-        hand_over(state, escrow.asset, sender, goes_to, escrow.amount)
 
-    elif kind == VAULT:
-        if action["amount"] < 1:
-            raise Bad("vault: of nothing")
-        if not 1 <= action["delay"] <= 2 ** 32:
-            raise Bad("vault: delay is not from 1 to 2^32")
-        if action["rescuer"] == sender:
-            raise Bad("vault: the rescuer is the sender")
-        if action["asset"] == COIN:
-            # Also if the rescuer has an account.
-            if action["amount"] < net.min_new_account + net.entry_cost:
-                raise Bad("vault: too little coin")
-        else:
-            need_token(there, action["asset"])
-            if get_account(there, action["rescuer"]) is None:
-                raise Bad("vault: the rescuer of a token has no account")
-            take_amount(state, balance_key(action["asset"], sender), action["amount"],
-                        "vault: not enough tokens")
-        put_vault(state, H("vault", txid(tx)), Vault(
-            action["asset"], action["amount"], sender, action["rescuer"], action["delay"],
-            0, ZERO32, 0))
+def apply_payment(net, there, state, tx, sender, height):
+    """Coin for others."""
+    earlier = set()
+    for to, amount in tx.outputs:
+        if get_account(there, to) is None and to not in earlier and amount < net.min_new_account:
+            raise Bad("payment: too little for a new account")
+        earlier.add(to)
+        add_coin(state, to, amount)
 
-    elif kind == ASK:
-        amount, to = action["amount"], action["to"]
-        if amount > vault.amount:
-            raise Bad("ask: more than the vault holds")
-        if (amount == 0) != (to == ZERO32):
-            raise Bad("ask: an amount for nobody, or nothing for somebody")
-        if vault.asset == COIN and amount != 0:
-            if get_account(there, to) is None and amount < net.min_new_account:
-                raise Bad("ask: too little for a new account")
-            # So that a rescuer without an account can always open one with what is left.
-            if 0 < vault.amount - amount < net.min_new_account + net.entry_cost:
-                raise Bad("ask: leaves too little coin")
-        # TEXT: a `ready` over 2^64 - 1 cannot be written, so it is Bad, though not an "amount".
-        put_vault(state, action["vault"], vault._replace(
-            asked=amount, to=to, ready=height + vault.delay if amount != 0 else 0))
 
-    elif kind in (PAY, RESCUE):
-        if kind == PAY:
-            if vault.asked == 0:
-                raise Bad("pay: nothing is asked")
-            if height < vault.ready:
-                raise Bad("pay: too early")
-        hand_over(state, vault.asset, sender, goes_to, leaves)
-        if vault.amount == leaves:
-            del state[vault_key(action["vault"])]
-        else:
-            put_vault(state, action["vault"], vault._replace(
-                amount=vault.amount - leaves, asked=0, to=ZERO32, ready=0))
+def apply_issue(net, there, state, tx, sender, height):
+    """A new token."""
+    action = tx.action
+    if action["supply"] < 1:
+        raise Bad("issue: no supply")
+    token = H("token", txid(tx))
+    state[token_key(token)] = (
+        sender + u64(action["supply"]) + u8(len(action["name"])) + action["name"]
+    )
+    put_amount(state, balance_key(token, sender), action["supply"])
 
+
+def apply_transfer(net, there, state, tx, sender, height):
+    """Tokens for others."""
+    token = tx.action["token"]
+    need_token(there, token)
+    total = sum(amount for _, amount in tx.outputs)
+    take_amount(state, balance_key(token, sender), total, "transfer: not enough tokens")
+    for to, amount in tx.outputs:
+        add_amount(state, balance_key(token, to), amount)
+
+
+def apply_lock(net, there, state, tx, sender, height):
+    """A new escrow."""
+    action = tx.action
+    if action["amount"] < 1:
+        raise Bad("lock: of nothing")
+    if not action["deadline"] > height:
+        raise Bad("lock: deadline is not ahead")
+    if action["asset"] == COIN:
+        if (
+            get_account(there, action["recipient"]) is None
+            and action["amount"] < net.min_new_account + net.entry_cost
+        ):
+            raise Bad("lock: too little for a new account")
     else:
-        apply_trade(net, there, state, sender, kind, action, trades)
+        need_token(there, action["asset"])
+        take_amount(
+            state, balance_key(action["asset"], sender), action["amount"], "lock: not enough tokens"
+        )
+    state[escrow_key(H("escrow", txid(tx)))] = (
+        action["asset"]
+        + u64(action["amount"])
+        + sender
+        + action["recipient"]
+        + action["hashlock"]
+        + u64(action["deadline"])
+    )
 
-    # The cost of entries: of every kind, accounts too.
-    made = [key for key in state if key not in there]
-    take_coin(state, sender, len(made) * net.entry_cost, "not enough coin for new entries")
 
-    # How many accounts, how many others.
+def apply_claim_or_refund(net, there, state, tx, sender, height):
+    """An escrow goes to its recipient, or back."""
+    kind, action = tx.kind, tx.action
+    escrow, goes_to = find_escrow(there, tx)
+    if kind == CLAIM:
+        if hashlib.sha256(action["secret"]).digest() != escrow.hashlock:
+            raise Bad("claim: wrong secret")
+        if height > escrow.deadline:
+            raise Bad("claim: too late")
+    elif not height > escrow.deadline:
+        raise Bad("refund: too early")
+    del state[escrow_key(action["escrow"])]
+    hand_over(state, escrow.asset, sender, goes_to, escrow.amount)
+
+
+def apply_vault(net, there, state, tx, sender, height):
+    """A new vault."""
+    action = tx.action
+    if action["amount"] < 1:
+        raise Bad("vault: of nothing")
+    if not 1 <= action["delay"] <= 2**32:
+        raise Bad("vault: delay is not from 1 to 2^32")
+    if action["rescuer"] == sender:
+        raise Bad("vault: the rescuer is the sender")
+    if action["asset"] == COIN:
+        # Also if the rescuer has an account.
+        if action["amount"] < net.min_new_account + net.entry_cost:
+            raise Bad("vault: too little coin")
+    else:
+        need_token(there, action["asset"])
+        if get_account(there, action["rescuer"]) is None:
+            raise Bad("vault: the rescuer of a token has no account")
+        take_amount(
+            state,
+            balance_key(action["asset"], sender),
+            action["amount"],
+            "vault: not enough tokens",
+        )
+    put_vault(
+        state,
+        H("vault", txid(tx)),
+        Vault(
+            action["asset"],
+            action["amount"],
+            sender,
+            action["rescuer"],
+            action["delay"],
+            0,
+            ZERO32,
+            0,
+        ),
+    )
+
+
+def apply_ask(net, there, state, tx, sender, height):
+    """What a vault is to pay, and to whom."""
+    action = tx.action
+    vault = find_vault(there, tx, sender)[0]
+    amount, to = action["amount"], action["to"]
+    if amount > vault.amount:
+        raise Bad("ask: more than the vault holds")
+    if (amount == 0) != (to == ZERO32):
+        raise Bad("ask: an amount for nobody, or nothing for somebody")
+    if vault.asset == COIN and amount != 0:
+        if get_account(there, to) is None and amount < net.min_new_account:
+            raise Bad("ask: too little for a new account")
+        # So that a rescuer without an account can always open one with what is left.
+        if 0 < vault.amount - amount < net.min_new_account + net.entry_cost:
+            raise Bad("ask: leaves too little coin")
+    # TEXT: a `ready` over 2^64 - 1 cannot be written, so it is Bad, though not an "amount".
+    put_vault(
+        state,
+        action["vault"],
+        vault._replace(asked=amount, to=to, ready=height + vault.delay if amount != 0 else 0),
+    )
+
+
+def apply_pay_or_rescue(net, there, state, tx, sender, height):
+    """A vault pays what was asked, or all of it to the rescuer."""
+    kind, action = tx.kind, tx.action
+    vault, goes_to, leaves = find_vault(there, tx, sender)
+    if kind == PAY:
+        if vault.asked == 0:
+            raise Bad("pay: nothing is asked")
+        if height < vault.ready:
+            raise Bad("pay: too early")
+    hand_over(state, vault.asset, sender, goes_to, leaves)
+    if vault.amount == leaves:
+        del state[vault_key(action["vault"])]
+    else:
+        put_vault(
+            state,
+            action["vault"],
+            vault._replace(amount=vault.amount - leaves, asked=0, to=ZERO32, ready=0),
+        )
+
+
+BY_KIND = {
+    NONE: apply_payment,
+    ISSUE: apply_issue,
+    TRANSFER: apply_transfer,
+    LOCK: apply_lock,
+    CLAIM: apply_claim_or_refund,
+    REFUND: apply_claim_or_refund,
+    VAULT: apply_vault,
+    ASK: apply_ask,
+    PAY: apply_pay_or_rescue,
+    RESCUE: apply_pay_or_rescue,
+}
+
+
+def check_how_many(net, there, tx, sender):
+    """How many accounts, how many others."""
     if net.max_new != 0:
-        if kind == NONE and len({to for to, _ in tx.outputs
-                                 if get_account(there, to) is None}) > net.max_new:
+        if (
+            tx.kind == NONE
+            and len({to for to, _ in tx.outputs if get_account(there, to) is None}) > net.max_new
+        ):
             raise Bad("payment: too many new accounts")
-        if kind == TRANSFER and len({to for to, _ in tx.outputs if to != sender}) > net.max_new:
+        if tx.kind == TRANSFER and len({to for to, _ in tx.outputs if to != sender}) > net.max_new:
             raise Bad("transfer: to too many others")
-
-    # "The signature data is good": last, because it is by far the slowest.
-    message = signed_message(tx)
-    for suite, key, signature in tx.signatures:
-        if not verify(suite, key, message, signature):
-            raise Bad("transaction: bad signature")
 
 
 def hand_over(state, asset, sender, to, amount):
@@ -804,6 +990,7 @@ def apply_trade(net, there, state, sender, kind, action, trades):
 
 # ---------------------------------------------------- 9. Settling the trades
 
+
 def settle_orders(C, T, orders):
     """`orders`: a list of (sender, side, amount, least).
 
@@ -818,7 +1005,7 @@ def settle_orders(C, T, orders):
         b[i] = amount * 997 // 1000
         if b[i] > 0:
             limit[i] = Fraction(b[i], least) if side == 1 else Fraction(least, b[i])
-    inside = [i for i in placed if b[i] > 0]                     # always by place
+    inside = [i for i in placed if b[i] > 0]  # always by place
 
     while True:
         # 1.
@@ -829,8 +1016,11 @@ def settle_orders(C, T, orders):
 
         # 2.
         def f(x):
-            return Fraction(C + sum(b[i] for i in buyers if limit[i] >= x),
-                            T + sum(b[i] for i in sellers if limit[i] <= x))
+            return Fraction(
+                C + sum(b[i] for i in buyers if limit[i] >= x),
+                T + sum(b[i] for i in sellers if limit[i] <= x),
+            )
+
         over = under = None
         for x in sorted({limit[i] for i in inside}):
             if x >= f(x):
@@ -840,16 +1030,20 @@ def settle_orders(C, T, orders):
 
         # 3.
         edge = []
-        whole = ([i for i in buyers if over is not None and limit[i] >= over]
-                 + [i for i in sellers if under is not None and limit[i] <= under])
+        whole = [i for i in buyers if over is not None and limit[i] >= over] + [
+            i for i in sellers if under is not None and limit[i] <= under
+        ]
         if over is not None and f(over) == over:
             price = over
-            whole = ([i for i in buyers if limit[i] >= over]
-                     + [i for i in sellers if limit[i] <= over])
+            whole = [i for i in buyers if limit[i] >= over] + [
+                i for i in sellers if limit[i] <= over
+            ]
         # 4.
         else:
-            p = Fraction(C + sum(b[i] for i in whole if i in buyers),
-                         T + sum(b[i] for i in whole if i in sellers))
+            p = Fraction(
+                C + sum(b[i] for i in whole if i in buyers),
+                T + sum(b[i] for i in whole if i in sellers),
+            )
             if under is not None and p < under:
                 price = under
                 edge = [i for i in buyers if limit[i] == under]
@@ -870,7 +1064,7 @@ def settle_orders(C, T, orders):
                 room = T1 * price.numerator // price.denominator - C1
             else:
                 room = C1 * price.denominator // price.numerator - T1
-            for i in sorted(edge, key=lambda i: b[i]):           # stable: then by place
+            for i in sorted(edge, key=lambda i: b[i]):  # stable: then by place
                 _, _, amount, least = orders[i]
                 if in_part is None and b[i] <= room:
                     whole.append(i)
@@ -912,16 +1106,26 @@ def settle_orders(C, T, orders):
 
 
 def settle(net, state, trades):
-    results = {}                          # index in trades -> (coin, tokens, shares) back
-    for token in {t.token for t in trades}:              # tokens do not touch each other
+    results = {}  # index in trades -> (coin, tokens, shares) back
+    for token in {t.token for t in trades}:  # tokens do not touch each other
         C, T, S = get_pool(state, token)
         mine = [i for i, t in enumerate(trades) if t.token == token]
 
         # Orders.
         indexes = [i for i in mine if trades[i].kind == ORDER]
-        C, T, outcome = settle_orders(C, T, [
-            (trades[i].sender, trades[i].action["side"], trades[i].action["amount"],
-             trades[i].action["least"]) for i in indexes])
+        C, T, outcome = settle_orders(
+            C,
+            T,
+            [
+                (
+                    trades[i].sender,
+                    trades[i].action["side"],
+                    trades[i].action["amount"],
+                    trades[i].action["least"],
+                )
+                for i in indexes
+            ],
+        )
         for at, i in enumerate(indexes):
             given, got = outcome.get(at, (0, 0))
             back = trades[i].action["amount"] - given
@@ -953,7 +1157,7 @@ def settle(net, state, trades):
             if m < max(1, a["least"]):
                 results[i] = (a["coin"], a["tokens"], 0)
                 continue
-            coin, tokens = -(-m * C // S), -(-m * T // S)        # rounded up
+            coin, tokens = -(-m * C // S), -(-m * T // S)  # rounded up
             results[i] = (a["coin"] - coin, a["tokens"] - tokens, m)
             in_coin += coin
             in_tokens += tokens
@@ -965,20 +1169,23 @@ def settle(net, state, trades):
     # emptied and is made again is not in `new`, and costs nothing.
     for i, trade in enumerate(trades):
         coin, tokens, shares = results[i]
-        for key, amount in ((balance_key(trade.token, trade.sender), tokens),
-                            (shares_key(trade.token, trade.sender), shares)):
+        for key, amount in (
+            (balance_key(trade.token, trade.sender), tokens),
+            (shares_key(trade.token, trade.sender), shares),
+        ):
             makes = amount > 0 and key not in state
             add_amount(state, key, amount)
             if key in trade.new and not makes:
-                coin += net.entry_cost                           # not used: given back
+                coin += net.entry_cost  # not used: given back
         add_coin(state, trade.sender, coin)
 
 
 # -------------------------------------------------------------- 10. The miner
 
+
 def block_reward(net, height):
     halvings = height // net.halving_interval
-    return 0 if halvings >= 64 else net.reward // 2 ** halvings
+    return 0 if halvings >= 64 else net.reward // 2**halvings
 
 
 def execute(net, verify, state, txs, height, miner):
@@ -1001,13 +1208,33 @@ class Checker:
     def __init__(self, network, verify):
         self.network = net = network
         self.verify = verify
-        header = make_header(net.chain_id, 0, ZERO32, merkle_root([]), merkle_root([]),
-                             state_root({}), net.genesis_time, net.initial_target, ZERO32, 0,
-                             net.rules)
+        header = make_header(
+            net.chain_id,
+            0,
+            ZERO32,
+            merkle_root([]),
+            merkle_root([]),
+            state_root({}),
+            net.genesis_time,
+            net.initial_target,
+            ZERO32,
+            0,
+            net.rules,
+        )
         self.genesis = header + u32(0)
         self.genesis_hash = block_hash(header)
-        self.blocks = {self.genesis_hash: Known(self.genesis_hash, None, 0, net.genesis_time,
-                                                net.initial_target, 0, {}, state_root({}))}
+        self.blocks = {
+            self.genesis_hash: Known(
+                self.genesis_hash,
+                None,
+                0,
+                net.genesis_time,
+                net.initial_target,
+                0,
+                {},
+                state_root({}),
+            )
+        }
         self._seen = {hashlib.sha256(self.genesis).digest(): self.genesis_hash}
         self.tip = self.genesis_hash
 
@@ -1053,10 +1280,11 @@ class Checker:
 
         the_hash = block_hash(block.header)
         work = parent.work + block_work(block.target)
-        self.blocks[the_hash] = Known(the_hash, parent.hash, block.height, block.timestamp,
-                                      block.target, work, state, root)
+        self.blocks[the_hash] = Known(
+            the_hash, parent.hash, block.height, block.timestamp, block.target, work, state, root
+        )
         self._seen[seen] = the_hash
-        if work > self.blocks[self.tip].work:                    # with the same, the first stays
+        if work > self.blocks[self.tip].work:  # with the same, the first stays
             self.tip = the_hash
         return the_hash
 

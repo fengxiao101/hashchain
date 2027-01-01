@@ -51,7 +51,7 @@ class Reader:
     def take(self, n: int) -> bytes:
         if n < 0 or self._pos + n > len(self._data):
             raise DecodeError("truncated")
-        out = self._data[self._pos:self._pos + n]
+        out = self._data[self._pos : self._pos + n]
         self._pos += n
         return out
 

@@ -20,13 +20,13 @@ class Hashes:
 
     def __init__(self):
         self._keys = bytearray()
-        self._slots = array("I", bytes(4 * 1024))       # number + 1, or 0 for an empty one
+        self._slots = array("I", bytes(4 * 1024))  # number + 1, or 0 for an empty one
 
     def __len__(self) -> int:
         return len(self._keys) // KEY
 
     def key(self, number: int) -> bytes:
-        return bytes(self._keys[KEY * number:KEY * number + KEY])
+        return bytes(self._keys[KEY * number : KEY * number + KEY])
 
     @staticmethod
     def _first(key: bytes, slots) -> int:
@@ -42,7 +42,7 @@ class Hashes:
         at = self._first(key, slots)
         while slots[at]:
             start = KEY * (slots[at] - 1)
-            if keys[start:start + KEY] == key:
+            if keys[start : start + KEY] == key:
                 return slots[at] - 1
             at = (at + 1) & (len(slots) - 1)
         return -1
@@ -82,8 +82,8 @@ class Column(MutableMapping):
         if number < 0:
             return default
         start = number * self._width
-        found = int.from_bytes(self._values[start:start + self._width], "little")
-        return found - 1 if found else default          # (kept one higher: 0 is "none")
+        found = int.from_bytes(self._values[start : start + self._width], "little")
+        return found - 1 if found else default  # (kept one higher: 0 is "none")
 
     def __getitem__(self, key: bytes) -> int:
         found = self.get(key)
@@ -95,19 +95,19 @@ class Column(MutableMapping):
         return self.get(key) is not None
 
     def __setitem__(self, key: bytes, value: int) -> None:
-        raw = (value + 1).to_bytes(self._width, "little")       # raises if it does not fit
+        raw = (value + 1).to_bytes(self._width, "little")  # raises if it does not fit
         if value < 0:
             raise ValueError("negative")
         start = self._hashes.add(key) * self._width
         self._count += key not in self
         if len(self._values) < start + self._width:
             self._values += bytes(start + self._width - len(self._values))
-        self._values[start:start + self._width] = raw
+        self._values[start : start + self._width] = raw
 
     def __delitem__(self, key: bytes) -> None:
-        self[key]                       # KeyError if there is none
+        self[key]  # KeyError if there is none
         start = self._hashes.find(key) * self._width
-        self._values[start:start + self._width] = bytes(self._width)
+        self._values[start : start + self._width] = bytes(self._width)
         self._count -= 1
 
     def __len__(self) -> int:

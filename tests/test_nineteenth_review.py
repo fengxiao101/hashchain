@@ -87,8 +87,13 @@ class ClaimsOnAnOldRelease(Lab):
         self.block([issue])
         self.left_behind(40)
         me = cli.format_address(self.addr("me"))
-        for argv in (("escrow", self.escrow.hex()), ("pool", H(b"token", issue.txid).hex()),
-                     ("pending", self.key("me")), ("verify-balance", me), ("history", me)):
+        for argv in (
+            ("escrow", self.escrow.hex()),
+            ("pool", H(b"token", issue.txid).hex()),
+            ("pending", self.key("me")),
+            ("verify-balance", me),
+            ("history", me),
+        ):
             out, stop = self.run_it(*argv)
             self.assertIn("do not go by this: from block", stop or "", (argv, out))
 
@@ -106,21 +111,25 @@ class ClaimsOnAnOldRelease(Lab):
             with mock.patch.dict(chain_module.EDITIONS, {5: Edition()}):
                 new = Node(replace(self.P, changes=((fork + 1, 5),)), clock=self.clock)
                 self.addCleanup(new.stop)
-                for h in old.chain.main[1:fork + 1]:
+                for h in old.chain.main[1 : fork + 1]:
                     new.submit_block(old.chain.blocks[h], relay=False)
                 for _ in range(5 + more):
                     new.submit_block(mine(new.chain.build_block(bytes(32)), 0, 10**7), relay=False)
                 self.nodes[0] = new
-                _, stop = self.run_it("send", self.key("me"), cli.format_address(self.addr("other")), 5000)
+                _, stop = self.run_it(
+                    "send", self.key("me"), cli.format_address(self.addr("other")), 5000
+                )
                 self.assertIn("others follow later rules", stop or "", more)
                 self.assertEqual(new.pool.payments(), [])
             self.nodes[0] = old
 
     def test_many_blocks_ahead_are_not_taken_for_the_deadline(self):
         self.lock(blocks=2500)
-        with mock.patch.object(light, "MAX_HEADERS_PER_REPLY", 20), \
-                mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 20):
-            self.left_behind(45)                # more than was needed to know it
+        with (
+            mock.patch.object(light, "MAX_HEADERS_PER_REPLY", 20),
+            mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 20),
+        ):
+            self.left_behind(45)  # more than was needed to know it
         self.assertLess(self.nodes[0].unseen(), 100)
         _, stop = self.claim("--force", "--wait", 30)
         self.assertTrue(self.shown, stop)
@@ -128,14 +137,18 @@ class ClaimsOnAnOldRelease(Lab):
 
 class TheNode(unittest.TestCase):
     def setUp(self):
-        for patch in (mock.patch.dict(chain_module.EDITIONS, {4: Edition()}),
-                      mock.patch.object(light, "MAX_HEADERS_PER_REPLY", 5),
-                      mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 5),
-                      mock.patch.object(node_module, "SYNC_RETRIES", (0, 0))):
+        for patch in (
+            mock.patch.dict(chain_module.EDITIONS, {4: Edition()}),
+            mock.patch.object(light, "MAX_HEADERS_PER_REPLY", 5),
+            mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 5),
+            mock.patch.object(node_module, "SYNC_RETRIES", (0, 0)),
+        ):
             patch.start()
             self.addCleanup(patch.stop)
         clock = Clock()
-        self.old, self.new = Node(OLD, clock=clock), Node(replace(OLD, changes=((AT, 4),)), clock=clock)
+        self.old, self.new = Node(OLD, clock=clock), Node(
+            replace(OLD, changes=((AT, 4),)), clock=clock
+        )
         for n in (self.old, self.new):
             self.addCleanup(n.stop)
         while self.new.chain.height < AT - 1:
@@ -159,8 +172,9 @@ class TheNode(unittest.TestCase):
                 lost.append(url)
                 raise OSError("lost")
             return real(method, url, *args, **more)
+
         with mock.patch.object(node_module, "http_json", http):
-            for self.loss in (.05, .3, .6):
+            for self.loss in (0.05, 0.3, 0.6):
                 for _ in range(15):
                     self.old._rests.clear()
                     self.old._sync_round(self.url)
@@ -175,6 +189,7 @@ class TheNode(unittest.TestCase):
             batch = real(node, *args)
             read.append(len(batch))
             return batch
+
         with mock.patch.object(node_module.Node, "_peer_headers", counted):
             tally = {"headers": 0, "blocks": 0, "strange": False}
             self.old._sync_from(self.url, tally)

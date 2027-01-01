@@ -9,20 +9,39 @@ import time
 from dataclasses import dataclass, replace
 
 from .. import files, pool
-from ..chain import (ASK, CLAIM, DEPOSIT, ISSUE, LOCK, MULTI_SUITE, ON_VAULTS, ORDER, PAY, REFUND, RESCUE, TRADES, VAULT, WITHDRAW, ZERO_HASH, Params,
-                     Tx, pool_key, verify_tx)
+from ..chain import (
+    ASK,
+    CLAIM,
+    DEPOSIT,
+    ISSUE,
+    LOCK,
+    MULTI_SUITE,
+    ON_VAULTS,
+    ORDER,
+    PAY,
+    REFUND,
+    RESCUE,
+    TRADES,
+    VAULT,
+    WITHDRAW,
+    ZERO_HASH,
+    Params,
+    Tx,
+    pool_key,
+    verify_tx,
+)
 from ..encoding import H, DecodeError, Reader
 from ..light import MAX_HEADERS_PER_REPLY, LightClient, steady
 from .nodes import Nodes
 from .view import BY_NOTARIES, OFFLINE_HINT
 from .words import DEAD_DEPTH, EXPIRES_IN, Stop, who
 
-LOOK_BACK = 100             # blocks before signing that are also searched (reorganisations)
-SEARCH_SECONDS = 60         # longest spent looking through blocks for what used a number
-LOCK_WAIT = 30              # seconds one wallet run waits for another using the same key
-FAR_DEPTH = 100             # blocks after which a mined payment is remembered without its signature
-MAX_RECORD = 256 * 1024 * 1024      # bytes of one account's record
-MAX_REMEMBERED = 64         # payments kept in one key's record
+LOOK_BACK = 100  # blocks before signing that are also searched (reorganisations)
+SEARCH_SECONDS = 60  # longest spent looking through blocks for what used a number
+LOCK_WAIT = 30  # seconds one wallet run waits for another using the same key
+FAR_DEPTH = 100  # blocks after which a mined payment is remembered without its signature
+MAX_RECORD = 256 * 1024 * 1024  # bytes of one account's record
+MAX_REMEMBERED = 64  # payments kept in one key's record
 
 
 @dataclass
@@ -51,22 +70,24 @@ class Entry:
              Whoever holds the draft may complete and send it, so it is
              possible; but it holds no number
     """
+
     tx: Tx
     state: str = "waiting"
-    since: int = 0              # height of the chain when it was signed (-1: not known)
-    rivals: tuple = ()          # ids of earlier versions with the same number (bumped, cancelled)
-    at: tuple = None            # (height, hash) of the block in which its number was used
-    asked: int = 0              # height when it was found settled, or repeating it last refused
-    read: tuple = None          # (low, high, hash of high, hash below low): blocks known not to
-                                # hold anything with its number
-    offered: bool = False       # given to nodes, as far as this run knows (not kept in the file)
-    swap: dict = None           # (locks drafted here) what it answers; {}: nothing. None: not drafted here
-    chosen: bool = False        # (shared accounts) drafted or signed here. What was only sent on for others says nothing of whom the user knows.
-                                # None: an older release wrote it, which did not say
-    fresh: bool = False         # drafted or signed by this very command (not kept in the file)
+    since: int = 0  # height of the chain when it was signed (-1: not known)
+    rivals: tuple = ()  # ids of earlier versions with the same number (bumped, cancelled)
+    at: tuple = None  # (height, hash) of the block in which its number was used
+    asked: int = 0  # height when it was found settled, or repeating it last refused
+    read: tuple = None  # (low, high, hash of high, hash below low): blocks known not to
+    # hold anything with its number
+    offered: bool = False  # given to nodes, as far as this run knows (not kept in the file)
+    swap: dict = None  # (locks drafted here) what it answers; {}: nothing. None: not drafted here
+    # (shared accounts) drafted or signed here. What was only sent on for others says nothing of whom
+    # the user knows. None: an older release wrote it, which did not say
+    chosen: bool = False
+    fresh: bool = False  # drafted or signed by this very command (not kept in the file)
 
 
-OUT, MAYBE = "out", "maybe"     # what is known of a secret: see Record.known
+OUT, MAYBE = "out", "maybe"  # what is known of a secret: see Record.known
 
 
 def _checksum(whole: dict) -> str:
@@ -93,30 +114,45 @@ class Record:
     for one key take turns; otherwise both would use the same number.
     """
 
-    def __init__(self, base: str, chain_id: bytes, sender: bytes, say=print, keep: int = None, shared: bool = False):
-        self.shared = shared        # whether it is a shared account's. (Said by the account: to see it by the path failed twice)
-        self.keep = keep or EXPIRES_IN      # blocks a settled payment is remembered
-        self.told = 0               # a height the user gave, good for this command only
+    def __init__(
+        self,
+        base: str,
+        chain_id: bytes,
+        sender: bytes,
+        say=print,
+        keep: int = None,
+        shared: bool = False,
+    ):
+        # whether it is a shared account's. (Said by the account: to see it by the path failed
+        # twice)
+        self.shared = shared
+        self.keep = keep or EXPIRES_IN  # blocks a settled payment is remembered
+        self.told = 0  # a height the user gave, good for this command only
         self.path = base + ".sent"
         self.chain_id, self.sender, self._say = chain_id, sender, say
-        self.entries, self._others, self._foreign = [], [], []      # (this network's; other networks'; of other keys, as they were read)
-        self.secrets = {}           # hash of a secret -> OUT or MAYBE, for good. The one place where it
-                                    # is known whether a claim may still be held back (see `out`)
-        self.seen = 0               # height of the last chain somebody vouched for
-        self.sure = -DEAD_DEPTH     # what could only be mined up to a block below this never will be: see `settle`
-        self.final_only = False     # whether nothing after the newest final block could be looked at
+        # (this network's; other networks'; of other keys, as they were read)
+        self.entries, self._others, self._foreign = ([], [], [])
+        self.secrets = {}  # hash of a secret -> OUT or MAYBE, for good. The one place where it
+        # is known whether a claim may still be held back (see `out`)
+        self.seen = 0  # height of the last chain somebody vouched for
+        # what could only be mined up to a block below this never will be: see `settle`
+        self.sure = -DEAD_DEPTH
+        self.final_only = False  # whether nothing after the newest final block could be looked at
 
     @classmethod
     def sound(cls, base: str, sender: bytes = b"") -> bool:
-        """Raises Stop if the wallet would not go by the record there, so far as that shows; more of it shows if the
-        key's address is known. Returns whether what is in it is of that key."""
+        """Raises Stop if the wallet would not go by the record there, so far as that shows; more of
+        it shows if the key's address is known. Returns whether what is in it is of that key."""
         record = cls(base, b"", sender)
         record._load()
         if not sender:
             return True
-        for e in record._others:                # (of whatever network: `_load` looks at one)
+        for e in record._others:  # (of whatever network: `_load` looks at one)
             if e.state != "settled" and e.tx.sig and not verify_tx(e.tx):
-                raise Stop(f"STOPPED: the record of payments sent, {record.path}, is damaged: it holds a payment that this key never signed")
+                raise Stop(
+                    f"STOPPED: the record of payments sent, {record.path}, is damaged: it holds a "
+                    "payment that this key never signed"
+                )
         return bool(record._others) or not json.loads(files.read(record.path, MAX_RECORD))["sent"]
 
     def look(self, client: LightClient) -> None:
@@ -126,8 +162,10 @@ class Record:
         try:
             self._lock = files.open_ordinary(self.path + ".lock", os.O_WRONLY | os.O_CREAT)
         except OSError as error:
-            raise Stop(f"error: cannot keep a record of payments at {self.path} "
-                       f"({error.strerror}). Nothing was sent.") from None
+            raise Stop(
+                f"error: cannot keep a record of payments at {self.path} ({error.strerror}). "
+                "Nothing was sent."
+            ) from None
         deadline, told = steady() + LOCK_WAIT, False
         while True:
             try:
@@ -136,8 +174,10 @@ class Record:
             except OSError:
                 if steady() > deadline:
                     os.close(self._lock)
-                    raise Stop("error: another wallet run for this key has not finished. "
-                               "Nothing was sent. Try again when it has.") from None
+                    raise Stop(
+                        "error: another wallet run for this key has not finished. Nothing was "
+                        "sent. Try again when it has."
+                    ) from None
                 if not told:
                     self._say("waiting for another wallet run for this key to finish...")
                     told = True
@@ -154,33 +194,51 @@ class Record:
         self._teach()
 
     def _teach(self) -> None:
-        """Whom this account paid is known from now on. This is the only place where that is learned from payments: here it is certain whose
-        they are. No file can say so. What lies beside a key, a stranger may have put there, and written in it what they liked; so a payment
-        counts by its signature. A shared account's counts if it was drafted or signed here as well, and not if it was only sent on: whoever
-        drafted that may be anybody. (A draft without signatures counts in the command that makes it. Later, or where nothing says who made
-        it, it only leaves known what is known: that file too may have come on a stick from another machine.)"""
-        from .. import people                # (which needs this module)
+        """Whom this account paid is known from now on. This is the only place where that is learned
+        from payments: here it is certain whose they are. No file can say so. What lies beside a
+        key, a stranger may have put there, and written in it what they liked; so a payment counts
+        by its signature. A shared account's counts if it was drafted or signed here as well, and
+        not if it was only sent on: whoever drafted that may be anybody. (A draft without signatures
+        counts in the command that makes it. Later, or where nothing says who made it, it only
+        leaves known what is known: that file too may have come on a stick from another machine.)
+        """
+        from .. import people  # (which needs this module)
+
         shared, done, hoped = self.shared, {}, {}
         for e in self._others + self.entries:
-            into = done if e.state == "settled" else hoped if e.state in ("waiting", "unclear", "drafted") else None
+            into = (
+                done
+                if e.state == "settled"
+                else hoped if e.state in ("waiting", "unclear", "drafted") else None
+            )
             if into is None or (e.chosen is False if shared else not e.tx.sig):
                 continue
-            tx = e.tx if not shared or e.fresh or e.chosen and e.tx.sig else None       # (None: it teaches nothing new)
+            # (None: it teaches nothing new)
+            tx = e.tx if not shared or e.fresh or e.chosen and e.tx.sig else None
             for addr in (e.tx.sender, *recipients(e.tx)):
                 if tx or addr not in into:
                     into.pop(addr, None)
                     into[addr] = tx
         # What `_load` looked at already, or was made just now.
         certain = {id(e.tx) for e in self.entries if e.fresh or e.state != "settled" and e.tx.sig}
-        people.paid(self.sender, done, hoped, verify_tx, lambda tx: id(tx) in certain,
-                    wait=1.0 if any(e.fresh for e in self.entries) else 0)      # (a draft teaches only now, and is never as urgent as a claim)
+        # (a draft teaches only now, and is never as urgent as a claim)
+        people.paid(
+            self.sender,
+            done,
+            hoped,
+            verify_tx,
+            lambda tx: id(tx) in certain,
+            wait=1.0 if any(e.fresh for e in self.entries) else 0,
+        )
 
     def _load(self) -> None:
         """A record that cannot be read whole is not an empty one: what is
         missing from it could be paid again."""
-        damaged = Stop(f"STOPPED: the record of payments sent, {self.path}, is damaged. Nothing was "
-                       f"sent. Something may still be waiting that this wallet no longer knows of. "
-                       f"Look at the balance; if you are sure nothing is, move that file away.")
+        damaged = Stop(
+            f"STOPPED: the record of payments sent, {self.path}, is damaged. Nothing was sent. "
+            "Something may still be waiting that this wallet no longer knows of. Look at the "
+            "balance; if you are sure nothing is, move that file away."
+        )
         try:
             whole = json.loads(files.read(self.path, MAX_RECORD))
             stored, self.seen = whole["sent"], int(whole.get("seen", 0))
@@ -188,7 +246,8 @@ class Record:
             if "sum" in whole and whole.pop("sum") != _checksum(whole):
                 raise damaged
             secrets = whole.get("secrets", [])
-            before = not isinstance(secrets, dict)      # written before stage 15, when each claim had its own
+            # written before stage 15, when each claim had its own
+            before = not isinstance(secrets, dict)
             self.secrets = {bytes.fromhex(h): OUT if before else secrets[h] for h in secrets}
             if not set(self.secrets.values()) <= {OUT, MAYBE}:
                 raise damaged
@@ -207,28 +266,43 @@ class Record:
                 else:
                     tx = Tx.decode(bytes.fromhex(item["tx"]))
                 at, read = item.get("at"), item.get("read")
-                entry = Entry(tx, item["state"] if item["state"] in STATES else "waiting",
-                              max(-1, int(item["since"])),
-                              tuple(bytes.fromhex(r) for r in item["rivals"][:64]),
-                              (int(at[0]), bytes.fromhex(at[1])) if at else None,
-                              int(item.get("asked", 0)),
-                              (int(read[0]), int(read[1]), bytes.fromhex(read[2]),
-                               bytes.fromhex(read[3])) if read else None, offered=True,
-                              swap=item.get("swap") if isinstance(item.get("swap"), dict) else None,
-                              chosen=item["chosen"] is True if "chosen" in item else None)
+                entry = Entry(
+                    tx,
+                    item["state"] if item["state"] in STATES else "waiting",
+                    max(-1, int(item["since"])),
+                    tuple(bytes.fromhex(r) for r in item["rivals"][:64]),
+                    (int(at[0]), bytes.fromhex(at[1])) if at else None,
+                    int(item.get("asked", 0)),
+                    (
+                        (int(read[0]), int(read[1]), bytes.fromhex(read[2]), bytes.fromhex(read[3]))
+                        if read
+                        else None
+                    ),
+                    offered=True,
+                    swap=item.get("swap") if isinstance(item.get("swap"), dict) else None,
+                    chosen=item["chosen"] is True if "chosen" in item else None,
+                )
             except (ValueError, TypeError, KeyError, IndexError, AttributeError, DecodeError):
                 raise damaged from None
             if before and tx.kind == CLAIM and not self.out(tx.action):
                 # Where nothing was said it counts as out: held back, the
                 # coin would be lost if it was.
-                known = OUT if item.get("out") is not False else MAYBE if item.get("maybe") is True else None
+                known = (
+                    OUT
+                    if item.get("out") is not False
+                    else MAYBE if item.get("maybe") is True else None
+                )
                 self.learn(tx.action, known or self.known(tx.action))
             if tx.sender != self.sender:
-                self._foreign.append(item)          # another key's: not ours to judge, and not to forget either. (Whoever looked with
-                continue                            # a wrong address wiped out what the key had paid, and it could be paid again.)
+                # another key's: not ours to judge, and not to forget either. (Whoever looked with a
+                # wrong address wiped out what the key had paid, and it could be paid again.)
+                self._foreign.append(item)
+                continue
             if tx.chain_id != self.chain_id:
                 self._others.append(entry)
-            elif entry.state == "settled" or tx.suite == MULTI_SUITE and not tx.sig or verify_tx(tx):
+            elif (
+                entry.state == "settled" or tx.suite == MULTI_SUITE and not tx.sig or verify_tx(tx)
+            ):
                 # (A draft, or what was mined, can only make this wallet more
                 # careful; and there may be hundreds of the latter.)
                 self.entries.append(entry)
@@ -239,8 +313,13 @@ class Record:
         # Nothing that may still be mined is ever dropped to save space:
         # `room()` stops new payments first. Only finished ones make way.
         def finished(e) -> bool:
-            return e.state == "settled" or e.state == "drafted" and bool(e.tx.expires) \
+            return (
+                e.state == "settled"
+                or e.state == "drafted"
+                and bool(e.tx.expires)
                 and e.tx.expires < self.sure
+            )
+
         live = [e for e in self.entries if not finished(e) or e.state == "settled"]
         done = [e for e in self.entries if e.state != "settled" and finished(e)][-MAX_REMEMBERED:]
         kept = self._others + done + live
@@ -252,18 +331,33 @@ class Record:
                 # signatures are nearly all of its size, and a busy account
                 # has thousands of these.
                 e.tx, e.at = replace(e.tx, sig=b""), (e.at[0], b"")
-        whole = {"seen": self.seen, "sure": self.sure, "secrets": {h.hex(): what for h, what in self.secrets.items()}, "sent": [
-            {"tx": (e.tx.encode() if e.tx.sig else e.tx.body()).hex(), "unsigned": not e.tx.sig,
-             "state": e.state, "since": e.since,
-             "rivals": [r.hex() for r in e.rivals],
-             "at": [e.at[0], e.at[1].hex()] if e.at else None, "asked": e.asked,
-             "read": [*e.read[:2], e.read[2].hex(), e.read[3].hex()] if e.read else None,
-             **({} if e.swap is None else {"swap": e.swap}), **({} if e.chosen is None else {"chosen": e.chosen})}
-            for e in kept] + self._foreign}
+        whole = {
+            "seen": self.seen,
+            "sure": self.sure,
+            "secrets": {h.hex(): what for h, what in self.secrets.items()},
+            "sent": [
+                {
+                    "tx": (e.tx.encode() if e.tx.sig else e.tx.body()).hex(),
+                    "unsigned": not e.tx.sig,
+                    "state": e.state,
+                    "since": e.since,
+                    "rivals": [r.hex() for r in e.rivals],
+                    "at": [e.at[0], e.at[1].hex()] if e.at else None,
+                    "asked": e.asked,
+                    "read": [*e.read[:2], e.read[2].hex(), e.read[3].hex()] if e.read else None,
+                    **({} if e.swap is None else {"swap": e.swap}),
+                    **({} if e.chosen is None else {"chosen": e.chosen}),
+                }
+                for e in kept
+            ]
+            + self._foreign,
+        }
         text = json.dumps({**whole, "sum": _checksum(whole)}).encode()
         if len(text) > MAX_RECORD:
-            raise Stop(f"STOPPED: the record of payments sent, {self.path}, would grow past what can "
-                       f"be read back. Nothing new was sent.")
+            raise Stop(
+                f"STOPPED: the record of payments sent, {self.path}, would grow past what can be "
+                "read back. Nothing new was sent."
+            )
         files.replace(self.path, text)
 
     def known(self, action: tuple) -> str:
@@ -272,7 +366,9 @@ class Record:
         user's own node was sent it and has not answered; None if it has not
         left this machine. Signed is not shown: until it is OUT, every check
         that comes before showing a secret is made again each time."""
-        return self.secrets.get(hashlib.sha256(action[2]).digest()) if action[:1] == (CLAIM,) else None
+        return (
+            self.secrets.get(hashlib.sha256(action[2]).digest()) if action[:1] == (CLAIM,) else None
+        )
 
     def out(self, action: tuple) -> bool:
         return self.known(action) == OUT
@@ -295,17 +391,26 @@ class Record:
         (Never for a claim whose secret is out, unless no node would take it.)"""
         waiting = len(self.live())
         if waiting >= pool.WINDOW:
-            raise Stop(f"STOPPED: {waiting} payments from {whose} are waiting to be mined, the most "
-                       f"a node takes. Nothing new was sent. Try again once some are mined.")
-        if not secret_out and sum(e.state not in ("settled", "unclear") and not self.over(e)
-                                  for e in self.entries) >= MAX_REMEMBERED:
+            raise Stop(
+                f"STOPPED: {waiting} payments from {whose} are waiting to be mined, the most a "
+                "node takes. Nothing new was sent. Try again once some are mined."
+            )
+        if (
+            not secret_out
+            and sum(
+                e.state not in ("settled", "unclear") and not self.over(e) for e in self.entries
+            )
+            >= MAX_REMEMBERED
+        ):
             shared = whose != "this key"
-            raise Stop(f"STOPPED: too many payments from {whose} were refused, replaced or signed and "
-                       f"could still turn up. Nothing new was signed or sent. They run out once their "
-                       f"last blocks have passed, and if you go by notaries once those have signed so far (if they never "
-                       f"will again, --notary none goes by work alone). Run '{'multisig-pending' if shared else 'pending'}', "
-                       f"which looks at the chain and shows them"
-                       + (OFFLINE_HINT if shared else "") + ".")
+            raise Stop(
+                f"STOPPED: too many payments from {whose} were refused, replaced or signed and "
+                "could still turn up. Nothing new was signed or sent. They run out once their "
+                "last blocks have passed, and if you go by notaries once those have signed so far "
+                "(if they never will again, --notary none goes by work alone). Run "
+                f"'{'multisig-pending' if shared else 'pending'}', which looks at the chain and "
+                "shows them" + (OFFLINE_HINT if shared else "") + "."
+            )
 
     def settle(self, client: LightClient, count: int, find_used) -> tuple:
         """Bring entries up to date with the sender's proven count. Returns
@@ -331,21 +436,29 @@ class Record:
         self.sure = horizon
         for e in self.entries:
             if e.since < 0 and e.tx.nonce >= count:
-                e.since = client.height     # its number is unused so far: no block below holds it
+                e.since = client.height  # its number is unused so far: no block below holds it
 
         def stands(at) -> bool:
             # One below what we hold is looked up again: it may have been
             # undone while nobody was looking. (No hash: it was already that
             # deep when it was found.)
-            return at is not None and (not at[1] or (
-                client.base <= at[0] <= client.height and client.hash_at(at[0]) == at[1]))
+            return at is not None and (
+                not at[1]
+                or (client.base <= at[0] <= client.height and client.hash_at(at[0]) == at[1])
+            )
+
         for e in self.entries:
             if e.state in ("settled", "beaten") and not stands(e.at):
                 e.state, e.at = "waiting" if e.state == "settled" else "replaced", None
         for e in self.entries:
-            if e.state == "lapsed" and e.tx.expires > client.height and e.tx.nonce >= count:     # another chain now, and shorter
-                e.state = "replaced" if any(o.state == "waiting" and o.tx.nonce == e.tx.nonce for o in self.entries) else "waiting"
-        freed = {}                          # numbers given back that several versions claim
+            # another chain now, and shorter
+            if e.state == "lapsed" and e.tx.expires > client.height and e.tx.nonce >= count:
+                e.state = (
+                    "replaced"
+                    if any(o.state == "waiting" and o.tx.nonce == e.tx.nonce for o in self.entries)
+                    else "waiting"
+                )
+        freed = {}  # numbers given back that several versions claim
         for e in self.entries:
             if e.state == "unclear" and e.tx.nonce >= count:
                 if e.tx.nonce in freed:
@@ -364,14 +477,18 @@ class Record:
                 continue
             txid, height = used[number]
             for e in versions:
-                e.state = "settled" if e.tx.txid == txid else "beaten"      # (txid may be None)
+                e.state = "settled" if e.tx.txid == txid else "beaten"  # (txid may be None)
                 if e.state == "settled" and e.tx.kind == CLAIM:
-                    self.learn(e.tx.action, OUT)            # there for all to read
+                    self.learn(e.tx.action, OUT)  # there for all to read
                 e.at = (height, client.hash_at(height) if height >= client.base else b"")
-                e.asked = client.height     # known from now on, however long ago it was
-            news.append((next((e for e in versions if e.state == "settled"), None),
-                         height if txid else None,
-                         [e for e in versions if e.state == "beaten"]))
+                e.asked = client.height  # known from now on, however long ago it was
+            news.append(
+                (
+                    next((e for e in versions if e.state == "settled"), None),
+                    height if txid else None,
+                    [e for e in versions if e.state == "beaten"],
+                )
+            )
         dead, kept = [], []
         for e in self.entries:
             past = bool(e.tx.expires) and e.tx.expires < horizon
@@ -383,8 +500,10 @@ class Record:
             elif e.state == "lapsed" and past:
                 dead.append(e)
             elif e.state == "settled":
-                if any(e is mined for mined, _, _ in news) or \
-                        max(e.at[0], e.asked) + self.keep >= horizon + DEAD_DEPTH:
+                if (
+                    any(e is mined for mined, _, _ in news)
+                    or max(e.at[0], e.asked) + self.keep >= horizon + DEAD_DEPTH
+                ):
                     kept.append(e)
             elif e.state == "unclear" or not past:
                 kept.append(e)
@@ -401,8 +520,9 @@ class Record:
         no danger: only one payment per number can ever be mined. A replaced
         one counts: it may still win. `but` is the payment itself.)"""
         if action[:1] and action[0] in pool.HINDERS:
-            return []                       # an escrow is settled once, whatever is sent; and to ask, or have paid
-                                            # what was asked, a second time brings nobody anything more
+            return []  # an escrow is settled once, whatever is sent; and to ask, or have paid
+            # what was asked, a second time brings nobody anything more
+
         def deed(outs, act):
             # In whatever order or parts the same people get the same. And a
             # lock's deadline is counted from the newest block, so typing the
@@ -411,16 +531,25 @@ class Record:
             each = {}
             for to, amount in outs:
                 each[to] = each.get(to, 0) + amount
-            return each, act[:{LOCK: 5, ORDER: 4, DEPOSIT: 2, WITHDRAW: 3}.get(act[0])] if act else act
+            return each, (
+                act[: {LOCK: 5, ORDER: 4, DEPOSIT: 2, WITHDRAW: 3}.get(act[0])] if act else act
+            )
 
         def near(act):
             # A deposit offers what fits the price now, so its amounts move
             # with the price. Those of about the same size are taken for one.
-            return action[:1] != (DEPOSIT,) or all(abs(a - b) * 10 <= max(a, b) for a, b in zip(act[2:4], action[2:4]))
-        return [e for e in self.entries if deed(e.tx.outputs, e.tx.action) == deed(outputs, action)
-                and near(e.tx.action)
-                and e.tx.txid != but
-                and not (e.state in ("refused", "lapsed", "drafted") and e.tx.nonce == number)]
+            return action[:1] != (DEPOSIT,) or all(
+                abs(a - b) * 10 <= max(a, b) for a, b in zip(act[2:4], action[2:4])
+            )
+
+        return [
+            e
+            for e in self.entries
+            if deed(e.tx.outputs, e.tx.action) == deed(outputs, action)
+            and near(e.tx.action)
+            and e.tx.txid != but
+            and not (e.state in ("refused", "lapsed", "drafted") and e.tx.nonce == number)
+        ]
 
     def next_number(self, count: int) -> int:
         """The lowest number no live payment holds. (Not always one past the
@@ -435,7 +564,9 @@ class Record:
         """Add an entry. A waiting one with the same number is now replaced
         (and still remembered: it was shown, and may yet win the race).
         Returns those."""
-        put_aside = [e for e in self.entries if e.state == "waiting" and e.tx.nonce == entry.tx.nonce]
+        put_aside = [
+            e for e in self.entries if e.state == "waiting" and e.tx.nonce == entry.tx.nonce
+        ]
         for e in put_aside:
             e.state = "replaced"
         self.entries.append(entry)
@@ -450,8 +581,8 @@ class Search:
     def __init__(self, nodes: Nodes, params: Params, client: LightClient, sender: bytes):
         self.nodes, self.params, self.client, self.sender = nodes, params, client, sender
         self.end = steady() + SEARCH_SECONDS
-        self._ours = {}             # height -> [(number, id)] of this sender's payments there
-        self._old = {}              # height -> header, below what `client` holds
+        self._ours = {}  # height -> [(number, id)] of this sender's payments there
+        self._old = {}  # height -> header, below what `client` holds
 
     def _header(self, height: int, expected: bytes):
         """The header at `height`. `expected`: its hash, if already known."""
@@ -461,7 +592,7 @@ class Search:
         while height not in self._old:
             if expected is not None:
                 high, top = height, expected
-            else:                   # down from the lowest one that links up to what we hold
+            else:  # down from the lowest one that links up to what we hold
                 high = min((h for h in self._linked), default=client.base) - 1
                 top = (self._old[high + 1] if high + 1 in self._old else client.headers[0]).prev
             low = max(1, high - MAX_HEADERS_PER_REPLY + 1)
@@ -478,7 +609,9 @@ class Search:
     def _in_block(self, header) -> list:
         if header.height not in self._ours:
             block = self.nodes.block(self.params, header, self.end - steady())
-            self._ours[header.height] = [(t.nonce, t.txid) for t in block.txs if t.sender == self.sender]
+            self._ours[header.height] = [
+                (t.nonce, t.txid) for t in block.txs if t.sender == self.sender
+            ]
         return self._ours[header.height]
 
     def what_used(self, entries: list):
@@ -486,16 +619,23 @@ class Search:
         (None, our height) if every block that any of them could be in was
         read, in this run or before, and none has it; or None: not known."""
         client, number = self.client, entries[0].tx.nonce
-        final = client.height - DEAD_DEPTH          # what was read above this is read again
+        final = client.height - DEAD_DEPTH  # what was read above this is read again
         high = max(min(e.tx.expires or client.height, client.height) for e in entries)
-        low = 1 if any(e.since < 0 for e in entries) else max(1, min(e.since for e in entries) - LOOK_BACK)
+        low = (
+            1
+            if any(e.since < 0 for e in entries)
+            else max(1, min(e.since for e in entries) - LOOK_BACK)
+        )
         done = next((e.read for e in entries if e.read), None)
-        if done and client.base <= done[1] and (done[1] > client.height
-                                                or client.hash_at(done[1]) != done[2]):
-            done = None                             # it was undone
+        if (
+            done
+            and client.base <= done[1]
+            and (done[1] > client.height or client.hash_at(done[1]) != done[2])
+        ):
+            done = None  # it was undone
         height, expected, whole, top = high, None, True, None
         while height >= low:
-            if done and height <= done[1]:          # joined to what was read before
+            if done and height <= done[1]:  # joined to what was read before
                 if top is None:
                     top = done[1], done[2]
                 height, expected, done = done[0] - 1, done[3], None
@@ -509,8 +649,8 @@ class Search:
                 hit = next((txid for n, txid in self._in_block(header) if n == number), None)
                 if hit is not None:
                     return hit, height
-            except Stop:                            # nobody would show this one: look on, but it
-                whole = False                       # may be there, so nothing below it counts
+            except Stop:  # nobody would show this one: look on, but it
+                whole = False  # may be there, so nothing below it counts
                 if steady() > self.end:
                     break
             if whole and height <= final:
@@ -527,17 +667,22 @@ def record_base(keyfile: str) -> str:
     folder, name = os.path.split(os.path.abspath(keyfile))
     beside = os.path.join(os.path.realpath(folder), name)
     if beside != base and os.path.lexists(beside + ".sent"):
-        raise Stop(f"STOPPED: there is a record of payments beside the link {keyfile}, and the "
-                   f"record of this key belongs beside {base}. Nothing was sent. If "
-                   f"there is none there yet, move it there. If there is, what is in the other may "
-                   f"still be waiting: remove that one only once its last blocks have passed.")
+        raise Stop(
+            f"STOPPED: there is a record of payments beside the link {keyfile}, and the record of "
+            f"this key belongs beside {base}. Nothing was sent. If there is none there yet, move "
+            "it there. If there is, what is in the other may still be waiting: remove that one "
+            "only once its last blocks have passed."
+        )
     return base
 
 
 def payees(tx: Tx) -> set:
     """Who gets something by it, or may. (For a trade: the pool.)"""
-    return {to for to, _ in tx.outputs} | ({tx.action[3]} if tx.kind == LOCK or tx.kind == ASK and tx.action[2] else
-                                           {pool_key(tx.action[1])} if tx.kind in TRADES else set())
+    return {to for to, _ in tx.outputs} | (
+        {tx.action[3]}
+        if tx.kind == LOCK or tx.kind == ASK and tx.action[2]
+        else {pool_key(tx.action[1])} if tx.kind in TRADES else set()
+    )
 
 
 def made_id(tx: Tx):
@@ -559,13 +704,18 @@ def _with_a_vault(tx: Tx) -> str:
     """What is done with a vault, in words."""
     if tx.kind == VAULT:
         _, asset, held, rescuer, delay = tx.action
-        return (f"{amount_of(held, asset)} into a vault, id {made_id(tx)[1]}: whatever is asked of it waits {delay} "
-                f"blocks, and {who(rescuer)} can take ALL of it at any moment")
+        return (
+            f"{amount_of(held, asset)} into a vault, id {made_id(tx)[1]}: whatever is asked of it "
+            f"waits {delay} blocks, and {who(rescuer)} can take ALL of it at any moment"
+        )
     name = tx.action[1].hex()
     if tx.kind == ASK:
         _, _, asked, to = tx.action
-        return (f"asks {asked} of vault {name} for {who(to)}, to be paid once its waiting time is over"
-                if asked else f"takes back what was asked of vault {name}")
+        return (
+            f"asks {asked} of vault {name} for {who(to)}, to be paid once its waiting time is over"
+            if asked
+            else f"takes back what was asked of vault {name}"
+        )
     if tx.kind == PAY:
         return f"has vault {name} pay what was asked of it"
     assert tx.kind == RESCUE
@@ -582,8 +732,10 @@ def describe(tx: Tx, own: bytes = None) -> str:
     if tx.kind == LOCK:
         _, asset, amount, recipient, hashlock, deadline = tx.action
         what = "coin" if asset == ZERO_HASH else f"of token {asset.hex()}"
-        return (f"lock of {amount} {what} for {who(recipient)} up to block {deadline}, hash "
-                f"{hashlock.hex()}, {made[0]} id {made[1]}")
+        return (
+            f"lock of {amount} {what} for {who(recipient)} up to block {deadline}, hash "
+            f"{hashlock.hex()}, {made[0]} id {made[1]}"
+        )
     if made:
         return f"{tx.kind}, {made[0]} id {made[1]}"
     if tx.kind in (CLAIM, REFUND):
@@ -591,13 +743,17 @@ def describe(tx: Tx, own: bytes = None) -> str:
     if tx.kind == ORDER:
         _, token, sells_coin, amount, least = tx.action
         what = "coin", f"of token {token.hex()}"
-        return (f"order: {amount} {what[not sells_coin]} for at least {least} {what[sells_coin]}")
+        return f"order: {amount} {what[not sells_coin]} for at least {least} {what[sells_coin]}"
     if tx.kind == DEPOSIT:
-        return (f"deposit of up to {tx.action[2]} coin and {tx.action[3]} of token {tx.action[1].hex()} in its pool, "
-                f"for at least {tx.action[4]} shares")
+        return (
+            f"deposit of up to {tx.action[2]} coin and {tx.action[3]} of token "
+            f"{tx.action[1].hex()} in its pool, for at least {tx.action[4]} shares"
+        )
     if tx.kind == WITHDRAW:
-        return (f"withdrawal of {tx.action[2]} shares from the pool of token {tx.action[1].hex()}, for at least "
-                f"{tx.action[3]} coin and {tx.action[4]} of the token")
+        return (
+            f"withdrawal of {tx.action[2]} shares from the pool of token {tx.action[1].hex()}, for "
+            f"at least {tx.action[3]} coin and {tx.action[4]} of the token"
+        )
     unit = f"of token {tx.action[1].hex()}" if tx.kind else "coin"
     return ", ".join(f"{amount} {unit} to {who(to)}" for to, amount in tx.outputs)
 
@@ -610,20 +766,32 @@ def recipients(tx: Tx) -> list:
 def records_in(folder: str, start: str = "") -> list:
     """The records of payments there: of keys, beside them; or of shared accounts."""
     try:
-        return [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.startswith(start) and n.endswith(".sent")
-                and (start or os.path.isfile(os.path.join(folder, n[:-5])))]
+        return [
+            os.path.join(folder, n)
+            for n in sorted(os.listdir(folder))
+            if n.startswith(start)
+            and n.endswith(".sent")
+            and (start or os.path.isfile(os.path.join(folder, n[:-5])))
+        ]
     except OSError:
         return []
 
 
 def named_in(path: str, most: int) -> set:
-    """Whom the payments in a record went to, or may still go to, and which accounts they left: as it says, true or not. What was
-    cancelled or refused went to nobody."""
+    """Whom the payments in a record went to, or may still go to, and which accounts they left: as
+    it says, true or not. What was cancelled or refused went to nobody."""
     found = set()
-    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, DecodeError):
-        for item in json.loads(files.read(path, most))["sent"]:         # (whoever needs that record will say what is wrong with it)
+    with contextlib.suppress(
+        OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, DecodeError
+    ):
+        # (whoever needs that record will say what is wrong with it)
+        for item in json.loads(files.read(path, most))["sent"]:
             if item["state"] in ("settled", "waiting", "unclear", "drafted"):
                 whole = item["state"] != "drafted" and not item.get("unsigned")
-                tx = Tx.decode(bytes.fromhex(item["tx"])) if whole else Tx.read(Reader(bytes.fromhex(item["tx"])), signed=False)
+                tx = (
+                    Tx.decode(bytes.fromhex(item["tx"]))
+                    if whole
+                    else Tx.read(Reader(bytes.fromhex(item["tx"])), signed=False)
+                )
                 found.update((tx.sender, *recipients(tx)))
     return found

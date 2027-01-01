@@ -9,9 +9,26 @@ import tracemalloc
 import unittest
 
 from hashchain.encoding import H
-from hashchain.state import (DEPTH, EMPTY, PACK, Invalid, State, _Branch, _bit, _key, _path, _unpack,
-                             account_key, decode_value, encode_value, escrow_key, token_balance_key, token_key,
-                             verify_account_proof, verify_entry_proof)
+from hashchain.state import (
+    DEPTH,
+    EMPTY,
+    PACK,
+    Invalid,
+    State,
+    _Branch,
+    _bit,
+    _key,
+    _path,
+    _unpack,
+    account_key,
+    decode_value,
+    encode_value,
+    escrow_key,
+    token_balance_key,
+    token_key,
+    verify_account_proof,
+    verify_entry_proof,
+)
 
 
 def addr(i: int) -> bytes:
@@ -38,23 +55,34 @@ def shape_ok(node, depth=0, prefix=0):
         assert node is None or 1 <= len(entries) <= PACK
         assert all(_path(_key(e)) >> (DEPTH - depth) == prefix for e in entries if depth)
         return len(entries)
-    count = shape_ok(node.left, depth + 1, prefix << 1) + shape_ok(node.right, depth + 1,
-                                                                   (prefix << 1) | 1)
+    count = shape_ok(node.left, depth + 1, prefix << 1) + shape_ok(
+        node.right, depth + 1, (prefix << 1) | 1
+    )
     assert count > PACK // 2, "a branch above too few entries"
     return count
 
 
 def plain_root(entries: dict) -> bytes:
     """The root as docs/spec.md defines it, straight from a dictionary."""
+
     def part(leaves, bits):
         if len(leaves) < 2:
             return H(b"state-leaf", leaves[0][1]) if leaves else bytes(32)
-        return H(b"state-node", part([e for e in leaves if e[0][bits] == "0"], bits + 1)
-                 + part([e for e in leaves if e[0][bits] == "1"], bits + 1))
+        return H(
+            b"state-node",
+            part([e for e in leaves if e[0][bits] == "0"], bits + 1)
+            + part([e for e in leaves if e[0][bits] == "1"], bits + 1),
+        )
+
     leaves = []
     for key, value in entries.items():
         key = account_key(key) if len(key) == 32 else key
-        leaves.append((f"{int.from_bytes(H(b'state-path', key), 'big'):0256b}", key + encode_value(key, value)))
+        leaves.append(
+            (
+                f"{int.from_bytes(H(b'state-path', key), 'big'):0256b}",
+                key + encode_value(key, value),
+            )
+        )
     return H(b"state", len(leaves).to_bytes(8, "big") + part(leaves, 0))
 
 
@@ -111,7 +139,7 @@ class TestAgainstDictionary(unittest.TestCase):
         removed = state.copy()
         removed.pop(addr(7))
         self.assertNotEqual(removed.root(), root)
-        self.assertEqual(state.root(), root)       # the copies did not touch the original
+        self.assertEqual(state.root(), root)  # the copies did not touch the original
 
     def test_empty_state(self):
         self.assertEqual(len(State()), 0)
@@ -148,7 +176,9 @@ class TestAgainstDictionary(unittest.TestCase):
     def test_more_side_by_side_than_a_pack_holds(self):
         """An attacker who seeks keys that begin alike: they come to lie deep
         down, under branches with one side, and go again."""
-        alike = [a for a in map(addr, range(60_000)) if _path(account_key(a)) >> (DEPTH - 11) == 5][:PACK + 8]
+        alike = [a for a in map(addr, range(60_000)) if _path(account_key(a)) >> (DEPTH - 11) == 5][
+            : PACK + 8
+        ]
         self.assertGreater(len(alike), PACK)
         plain = {a: (n, 0) for n, a in enumerate(alike)}
         for order in (alike, alike[::-1]):
@@ -159,7 +189,7 @@ class TestAgainstDictionary(unittest.TestCase):
                 self.assertGreaterEqual(len(proof["siblings"]), 11 if n + 1 < len(order) else 0)
                 self.assertEqual(verify_account_proof(state.root(), a, proof), plain[a])
                 state.pop(a)
-                self.assertEqual(state.root(), plain_root({k: plain[k] for k in order[n + 1:]}))
+                self.assertEqual(state.root(), plain_root({k: plain[k] for k in order[n + 1 :]}))
                 shape_ok(state._tree)
             self.assertIsNone(state._tree)
 
@@ -223,7 +253,9 @@ class TestProofs(unittest.TestCase):
         for i in range(1000, 1200):
             key = account_key(addr(i))
             self.assertIsNone(verify_entry_proof(self.root, key, self.state.prove(key)))
-            self.assertEqual(verify_account_proof(self.root, addr(i), self.state.prove(key)), (0, 0))
+            self.assertEqual(
+                verify_account_proof(self.root, addr(i), self.state.prove(key)), (0, 0)
+            )
 
     def test_absence_in_tiny_states(self):
         key = account_key(addr(5))
@@ -231,8 +263,9 @@ class TestProofs(unittest.TestCase):
         self.assertIsNone(verify_entry_proof(empty.root(), key, empty.prove(key)))
         one = State({addr(1): (3, 4)})
         self.assertIsNone(verify_entry_proof(one.root(), key, one.prove(key)))
-        self.assertEqual(verify_account_proof(one.root(), addr(1), one.prove(account_key(addr(1)))),
-                         (3, 4))
+        self.assertEqual(
+            verify_account_proof(one.root(), addr(1), one.prove(account_key(addr(1)))), (3, 4)
+        )
 
     def test_a_present_entry_cannot_be_proved_absent(self):
         # The attacker holds the whole state and tries every honest proof,
@@ -255,11 +288,12 @@ class TestProofs(unittest.TestCase):
     def test_an_absent_entry_cannot_be_proved_present(self):
         key = account_key(addr(5000))
         honest = self.state.prove(key)
-        forged_leaf = (key + bytes(7) + b"\x64" + bytes(8)).hex()       # balance 100
+        forged_leaf = (key + bytes(7) + b"\x64" + bytes(8)).hex()  # balance 100
         for siblings in (honest["siblings"], honest["siblings"][:-1], []):
             with self.assertRaises(Invalid):
-                verify_entry_proof(self.root, key, {**honest, "siblings": siblings,
-                                                    "leaf": forged_leaf})
+                verify_entry_proof(
+                    self.root, key, {**honest, "siblings": siblings, "leaf": forged_leaf}
+                )
 
     def test_a_value_cannot_be_altered(self):
         key = self.full(next(iter(self.entries)))
@@ -275,9 +309,10 @@ class TestProofs(unittest.TestCase):
         victim = self.full(next(iter(self.entries)))
         for other in list(self.entries)[1:40]:
             other = self.full(other)
-            proof = self.state.prove(other)             # valid for `other`
-            if _path(other) >> (DEPTH - len(proof["siblings"])) == \
-                    _path(victim) >> (DEPTH - len(proof["siblings"])):
+            proof = self.state.prove(other)  # valid for `other`
+            if _path(other) >> (DEPTH - len(proof["siblings"])) == _path(victim) >> (
+                DEPTH - len(proof["siblings"])
+            ):
                 continue
             with self.assertRaises(Invalid):
                 verify_entry_proof(self.root, victim, proof)
@@ -287,16 +322,19 @@ class TestProofs(unittest.TestCase):
         tree = self.state._tree
         left, right = tree.hashes
         fake = account_key(left) + right[:16]
-        proof = {"count": len(self.state), "tree_root": H(b"state-node", left + right).hex(), "siblings": [],
-                 "leaf": fake.hex()}
+        proof = {
+            "count": len(self.state),
+            "tree_root": H(b"state-node", left + right).hex(),
+            "siblings": [],
+            "leaf": fake.hex(),
+        }
         with self.assertRaises(Invalid):
             verify_entry_proof(self.root, account_key(left), proof)
 
     def test_wrong_count_or_root(self):
         key = self.full(next(iter(self.entries)))
         proof = self.state.prove(key)
-        for bad in ({**proof, "count": proof["count"] + 1},
-                    {**proof, "tree_root": EMPTY.hex()}):
+        for bad in ({**proof, "count": proof["count"] + 1}, {**proof, "tree_root": EMPTY.hex()}):
             with self.assertRaises(Invalid):
                 verify_entry_proof(self.root, key, bad)
         with self.assertRaises(Invalid):
@@ -305,13 +343,29 @@ class TestProofs(unittest.TestCase):
     def test_malformed_proofs_raise_only_invalid(self):
         key = self.full(next(iter(self.entries)))
         good = self.state.prove(key)
-        junk = [None, [], "x", 5, {}, {**good, "count": "5"}, {**good, "count": True},
-                {**good, "count": -1}, {**good, "count": 2**64}, {**good, "count": 1.0},
-                {**good, "tree_root": "zz"}, {**good, "tree_root": "00"},
-                {**good, "siblings": None}, {**good, "siblings": ["00"]},
-                {**good, "siblings": [5]}, {**good, "siblings": good["siblings"] * 300},
-                {**good, "leaf": ""}, {**good, "leaf": "09" + "00" * 40},
-                {**good, "leaf": "00" * 33}, {**good, "leaf": 7}, {**good, "leaf": "0"}]
+        junk = [
+            None,
+            [],
+            "x",
+            5,
+            {},
+            {**good, "count": "5"},
+            {**good, "count": True},
+            {**good, "count": -1},
+            {**good, "count": 2**64},
+            {**good, "count": 1.0},
+            {**good, "tree_root": "zz"},
+            {**good, "tree_root": "00"},
+            {**good, "siblings": None},
+            {**good, "siblings": ["00"]},
+            {**good, "siblings": [5]},
+            {**good, "siblings": good["siblings"] * 300},
+            {**good, "leaf": ""},
+            {**good, "leaf": "09" + "00" * 40},
+            {**good, "leaf": "00" * 33},
+            {**good, "leaf": 7},
+            {**good, "leaf": "0"},
+        ]
         for proof in junk:
             with self.assertRaises(Invalid):
                 verify_entry_proof(self.root, key, proof)
@@ -321,8 +375,9 @@ class TestProofs(unittest.TestCase):
 
     def test_random_damage_never_verifies_to_a_different_answer(self):
         rng = random.Random(4)
-        keys = [self.full(k) for k in list(self.entries)[:20]] + \
-               [account_key(addr(i)) for i in range(3000, 3020)]
+        keys = [self.full(k) for k in list(self.entries)[:20]] + [
+            account_key(addr(i)) for i in range(3000, 3020)
+        ]
         for key in keys:
             good = self.state.prove(key)
             truth = verify_entry_proof(self.root, key, good)
@@ -337,8 +392,9 @@ class TestProofs(unittest.TestCase):
                 elif field == "drop" and bad["siblings"]:
                     del bad["siblings"][rng.randrange(len(bad["siblings"]))]
                 elif field == "add":
-                    bad["siblings"].insert(rng.randrange(len(bad["siblings"]) + 1),
-                                           os.urandom(32).hex())
+                    bad["siblings"].insert(
+                        rng.randrange(len(bad["siblings"]) + 1), os.urandom(32).hex()
+                    )
                 elif field == "leaf" and bad["leaf"]:
                     raw = bytearray(bytes.fromhex(bad["leaf"]))
                     raw[rng.randrange(len(raw))] ^= 1 << rng.randrange(8)

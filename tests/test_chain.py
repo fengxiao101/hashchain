@@ -16,7 +16,7 @@ class LedgerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.a, cls.b = key("alice"), key("bob")
-        cls.pay0 = cls.a.pay(cls.b.addr, 100, nonce=0)      # signed once, reused
+        cls.pay0 = cls.a.pay(cls.b.addr, 100, nonce=0)  # signed once, reused
         cls.pay1 = cls.a.pay(cls.b.addr, 100, nonce=1)
 
     def funded(self):
@@ -68,16 +68,22 @@ class LedgerTests(unittest.TestCase):
 
     def test_amount_changed_after_signing(self):
         chain = self.funded()
-        self.rejects(chain, forge(chain, [replace(self.pay0, outputs=((self.b.addr, 10_000),))]), "bad signature")
+        self.rejects(
+            chain,
+            forge(chain, [replace(self.pay0, outputs=((self.b.addr, 10_000),))]),
+            "bad signature",
+        )
 
     def test_recipient_changed_after_signing(self):
         chain = self.funded()
-        self.rejects(chain, forge(chain, [replace(self.pay0, outputs=((MINER, 100),))]), "bad signature")
+        self.rejects(
+            chain, forge(chain, [replace(self.pay0, outputs=((MINER, 100),))]), "bad signature"
+        )
 
     def test_signature_swapped_under_a_mined_header(self):
         chain = self.funded()
         block = forge(chain, [self.pay0])
-        other = self.a.pay(self.b.addr, 100, nonce=0)       # valid, but not committed to
+        other = self.a.pay(self.b.addr, 100, nonce=0)  # valid, but not committed to
         swapped = Block(block.header, (other,))
         self.assertEqual(swapped.hash, block.hash)
         self.rejects(chain, swapped, "root mismatch")
@@ -127,8 +133,9 @@ class LedgerTests(unittest.TestCase):
         chain = self.funded()
         rich = dict(chain.state())
         rich[MINER] = (10**15, 0)
-        self.rejects(chain, forge(chain, miner=MINER, state_root=state_root(rich)),
-                     "state root mismatch")
+        self.rejects(
+            chain, forge(chain, miner=MINER, state_root=state_root(rich)), "state root mismatch"
+        )
 
     def test_block_without_enough_work(self):
         chain = new_chain(Params(name="hard", difficulty_bits=40))
@@ -210,20 +217,22 @@ class LedgerTests(unittest.TestCase):
         block = extend(chain, MINER, [self.pay0])
         raw = block.encode()
         self.assertEqual(Block.decode(raw, 64), block)
-        for bad in (raw + b"\x00", raw[:-1], raw[:50], b"", b"\x02" + raw[1:]):      # (an older version)
+        # (an older version)
+        for bad in (raw + b"\x00", raw[:-1], raw[:50], b"", b"\x02" + raw[1:]):
             with self.assertRaises(DecodeError):
                 Block.decode(bad, 64)
-        self.assertEqual(Block.decode(b"\x04" + raw[1:], 64).header.edition, 4)     # judged by its height, later
+        # judged by its height, later
+        self.assertEqual(Block.decode(b"\x04" + raw[1:], 64).header.edition, 4)
         with self.assertRaises(DecodeError):
-            Block.decode(raw, 0)                                 # count above the limit
+            Block.decode(raw, 0)  # count above the limit
         header_len = len(block.header.encode())
-        huge_count = raw[:header_len] + b"\xff\xff\xff\xff" + raw[header_len + 4:]
+        huge_count = raw[:header_len] + b"\xff\xff\xff\xff" + raw[header_len + 4 :]
         with self.assertRaises(DecodeError):
             Block.decode(huge_count, 64)
 
     def test_transaction_with_unknown_suite_rejected(self):
         raw = bytearray(self.pay0.encode())
-        raw[33] = 200                                            # the suite byte
+        raw[33] = 200  # the suite byte
         with self.assertRaises(DecodeError):
             Tx.decode(bytes(raw))
 

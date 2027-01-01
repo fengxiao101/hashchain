@@ -1,4 +1,5 @@
-"""The wallet and the command line are many files. What would go wrong between them without a word (stage 49)."""
+"""The wallet and the command line are many files. What would go wrong between them without a word
+(stage 49)."""
 
 import ast
 import glob
@@ -13,7 +14,7 @@ from .helpers import cli, patched
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAM = os.path.dirname(HERE)
-BIG = 900                   # lines: a part longer than that is no part
+BIG = 900  # lines: a part longer than that is no part
 
 
 def parts_of(package) -> list:
@@ -35,12 +36,18 @@ class Parts(unittest.TestCase):
         for package in (wallet, hashchain.commands):
             before = set()
             for name, path in parts_of(package):
-                needs = {node.module.split(".")[0] for node in ast.walk(read(path))
-                         if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module}
-                self.assertLessEqual(needs, before, f"{package.__name__}.{name} needs what comes later")
+                needs = {
+                    node.module.split(".")[0]
+                    for node in ast.walk(read(path))
+                    if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module
+                }
+                self.assertLessEqual(
+                    needs, before, f"{package.__name__}.{name} needs what comes later"
+                )
                 before.add(name)
         for _, path in parts_of(wallet):
-            self.assertNotIn("commands", ast.dump(read(path)))      # (and the wallet does not know the command line)
+            # (and the wallet does not know the command line)
+            self.assertNotIn("commands", ast.dump(read(path)))
 
     def test_none_is_so_long_that_nobody_reads_it(self):
         for package in (wallet, hashchain.commands):
@@ -61,20 +68,31 @@ class Parts(unittest.TestCase):
         self.assertEqual(changing & taken, set())
 
     def test_no_test_changes_what_nobody_goes_by(self):
-        old = re.compile(r"patch\.object\((?:cli|(?:cli\.)?wallet), |setattr, (?:wallet|cli), |patch\([\"']hashchain\.(?:wallet|commands|__main__)\b")
+        old = re.compile(
+            r"patch\.object\((?:cli|(?:cli\.)?wallet), |setattr, (?:wallet|cli), "
+            r"|patch\([\"']hashchain\.(?:wallet|commands|__main__)\b"
+        )
         for path in glob.glob(os.path.join(HERE, "*.py")):
             with open(path) as f:
                 for number, line in enumerate(f, 1):
-                    if old.search(line) and "re.compile" not in line and "`mock" not in line and "With `" not in line:
+                    if (
+                        old.search(line)
+                        and "re.compile" not in line
+                        and "`mock" not in line
+                        and "With `" not in line
+                    ):
                         self.fail(f"{path}:{number}: use `patched`")
 
     def test_patched_reaches_every_part(self):
         with patched(wallet, "steady", lambda: 5.0):
             for part in (wallet.nodes, wallet.view, wallet.waiting):
                 self.assertEqual(part.steady(), 5.0)
-        self.assertNotEqual(wallet.nodes.steady(), 5.0)             # and is put back
+        self.assertNotEqual(wallet.nodes.steady(), 5.0)  # and is put back
         with patched(wallet, "OTHERS_SECONDS", 1):
-            self.assertEqual((wallet.nodes.OTHERS_SECONDS, wallet.view.OTHERS_SECONDS, wallet.OTHERS_SECONDS), (1, 1, 1))
+            self.assertEqual(
+                (wallet.nodes.OTHERS_SECONDS, wallet.view.OTHERS_SECONDS, wallet.OTHERS_SECONDS),
+                (1, 1, 1),
+            )
         with self.assertRaisesRegex(AssertionError, "would test nothing"):
             patched(wallet, "no_such_name", 1)
         with self.assertRaisesRegex(AssertionError, "use `patched`"):

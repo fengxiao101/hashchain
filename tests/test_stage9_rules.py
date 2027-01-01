@@ -10,8 +10,19 @@ from unittest import mock
 
 from hashchain import chain as chain_module
 from hashchain import sig
-from hashchain.chain import (CLAIM, LOCK, REFUND, ZERO_HASH, Chain, Invalid, Params, Tx, address,
-                             apply_tx, mine)
+from hashchain.chain import (
+    CLAIM,
+    LOCK,
+    REFUND,
+    ZERO_HASH,
+    Chain,
+    Invalid,
+    Params,
+    Tx,
+    address,
+    apply_tx,
+    mine,
+)
 from hashchain.encoding import H, U64_MAX
 from tests.helpers import PARAMS, Clock, extend, key, new_chain
 
@@ -21,8 +32,9 @@ HASHLOCK = hashlib.sha256(SECRET).digest()
 
 
 def coin(state) -> int:
-    return (sum(v[0] for k, v in state.items() if len(k) == 32)
-            + sum(v[1] for k, v in state.items() if len(k) == 33 and k[0] == 3 and v[0] == ZERO_HASH))
+    return sum(v[0] for k, v in state.items() if len(k) == 32) + sum(
+        v[1] for k, v in state.items() if len(k) == 33 and k[0] == 3 and v[0] == ZERO_HASH
+    )
 
 
 class Expiry(unittest.TestCase):
@@ -42,9 +54,9 @@ class Expiry(unittest.TestCase):
         for height in (11, 12, 10**9, U64_MAX):
             with self.assertRaisesRegex(Invalid, "expired"):
                 apply_tx(state.copy(), tx, PARAMS, height=height)
-        with self.assertRaisesRegex(Invalid, "expired"):       # not knowing the height is not a pass
+        with self.assertRaisesRegex(Invalid, "expired"):  # not knowing the height is not a pass
             apply_tx(state.copy(), tx, PARAMS)
-        apply_tx(state.copy(), self.pay(expires=0), PARAMS, height=U64_MAX)     # 0: never expires
+        apply_tx(state.copy(), self.pay(expires=0), PARAMS, height=U64_MAX)  # 0: never expires
 
     def test_expiry_is_signed(self):
         tx = self.pay(expires=1)
@@ -56,7 +68,8 @@ class Expiry(unittest.TestCase):
 
     def test_miner_cannot_slip_an_expired_payment_into_a_block(self):
         from tests.helpers import forge
-        dead = self.pay(expires=1)                              # the next block is 2
+
+        dead = self.pay(expires=1)  # the next block is 2
         self.assertEqual(self.chain.build_block(MINER, [dead]).txs, ())
         with self.assertRaisesRegex(Invalid, "expired"):
             self.chain.add_block(forge(self.chain, [dead], miner=MINER))
@@ -64,7 +77,9 @@ class Expiry(unittest.TestCase):
     def test_out_of_range(self):
         for bad in (-1, U64_MAX + 1):
             with self.assertRaises((Invalid, ValueError)):
-                apply_tx(self.chain.state().copy(), replace(self.pay(0), expires=bad), PARAMS, height=2)
+                apply_tx(
+                    self.chain.state().copy(), replace(self.pay(0), expires=bad), PARAMS, height=2
+                )
 
 
 class SelfPaying(unittest.TestCase):
@@ -76,7 +91,9 @@ class SelfPaying(unittest.TestCase):
         extend(self.chain, self.a.addr)
 
     def lock(self, amount, to, nonce=0, fee=1, deadline=50, asset=ZERO_HASH):
-        tx = self.a.act((LOCK, asset, amount, to, HASHLOCK, deadline), nonce, fee=fee, params=self.P)
+        tx = self.a.act(
+            (LOCK, asset, amount, to, HASHLOCK, deadline), nonce, fee=fee, params=self.P
+        )
         extend(self.chain, MINER, [tx])
         return H(b"escrow", tx.txid)
 
@@ -87,43 +104,66 @@ class SelfPaying(unittest.TestCase):
         claim = self.new.act((CLAIM, escrow, SECRET), 0, fee=300, params=self.P)
         block = extend(self.chain, MINER, [claim])
         self.assertEqual(block.txs, (claim,))
-        self.assertEqual(self.chain.account(self.new.addr), (4650, 1))        # (50 for the account's storage)
-        self.assertEqual(coin(self.chain.state()), before + self.P.reward - 50)     # nothing else made or lost
+        # (50 for the account's storage)
+        self.assertEqual(self.chain.account(self.new.addr), (4650, 1))
+        # nothing else made or lost
+        self.assertEqual(coin(self.chain.state()), before + self.P.reward - 50)
 
     def test_newcomer_cannot_spend_more_than_the_escrow_holds_or_open_with_dust(self):
         escrow = self.lock(5000, self.new.addr)
         state = self.chain.state()
-        for fee, why in ((5001, "insufficient balance"), (3951, "too small to open"), (5000, "too small")):
+        for fee, why in (
+            (5001, "insufficient balance"),
+            (3951, "too small to open"),
+            (5000, "too small"),
+        ):
             with self.assertRaisesRegex(Invalid, why):
-                apply_tx(state.copy(), self.new.act((CLAIM, escrow, SECRET), 0, fee=fee, params=self.P),
-                         self.P, height=3)
-        apply_tx(state.copy(), self.new.act((CLAIM, escrow, SECRET), 0, fee=3950, params=self.P),
-                 self.P, height=3)
+                apply_tx(
+                    state.copy(),
+                    self.new.act((CLAIM, escrow, SECRET), 0, fee=fee, params=self.P),
+                    self.P,
+                    height=3,
+                )
+        apply_tx(
+            state.copy(),
+            self.new.act((CLAIM, escrow, SECRET), 0, fee=3950, params=self.P),
+            self.P,
+            height=3,
+        )
 
     def test_a_stranger_cannot_have_their_fee_paid_from_someone_elses_escrow(self):
         escrow = self.lock(5000, self.b.addr)
-        for stranger in (self.new,):                            # has no account at all
+        for stranger in (self.new,):  # has no account at all
             with self.assertRaisesRegex(Invalid, "insufficient balance"):
-                apply_tx(self.chain.state().copy(),
-                         stranger.act((CLAIM, escrow, SECRET), 0, fee=10, params=self.P), self.P, height=3)
+                apply_tx(
+                    self.chain.state().copy(),
+                    stranger.act((CLAIM, escrow, SECRET), 0, fee=10, params=self.P),
+                    self.P,
+                    height=3,
+                )
 
     def test_one_who_locked_everything_can_take_it_back(self):
-        everything = self.P.reward - 1 - 50                     # all but the fee and the storage cost
+        everything = self.P.reward - 1 - 50  # all but the fee and the storage cost
         escrow = self.lock(everything, self.b.addr, deadline=3)
         self.assertEqual(self.chain.account(self.a.addr), (0, 1))
-        extend(self.chain, MINER)                               # height 3; refundable from 4
+        extend(self.chain, MINER)  # height 3; refundable from 4
         refund = self.a.act((REFUND, escrow), 1, fee=200, params=self.P)
         extend(self.chain, MINER, [refund])
         self.assertEqual(self.chain.account(self.a.addr), (everything - 200, 2))
 
     def test_token_escrow_gives_no_coin_for_the_fee(self):
         from hashchain.chain import ISSUE
+
         issue = self.a.act((ISSUE, b"gold", 100), 0, params=self.P)
         extend(self.chain, MINER, [issue])
         escrow = self.lock(40, self.new.addr, nonce=1, asset=H(b"token", issue.txid))
         with self.assertRaisesRegex(Invalid, "insufficient balance"):
-            apply_tx(self.chain.state().copy(),
-                     self.new.act((CLAIM, escrow, SECRET), 0, fee=1, params=self.P), self.P, height=5)
+            apply_tx(
+                self.chain.state().copy(),
+                self.new.act((CLAIM, escrow, SECRET), 0, fee=1, params=self.P),
+                self.P,
+                height=5,
+            )
 
 
 class NetworkIdentity(unittest.TestCase):
@@ -144,7 +184,9 @@ class MinersChoice(unittest.TestCase):
     @staticmethod
     def tx(params, who, nonce, fee, outputs=1, expires=0):
         pub = who.to_bytes(32, "big")
-        return Tx(params.chain_id, 1, pub, nonce, fee, ((MINER, 1),) * outputs, bytes(7856), (), expires)
+        return Tx(
+            params.chain_id, 1, pub, nonce, fee, ((MINER, 1),) * outputs, bytes(7856), (), expires
+        )
 
     def funded(self, count, max_txs=8):
         params = Params(name="choice", difficulty_bits=4, max_txs=max_txs)
@@ -189,9 +231,9 @@ class MinersChoice(unittest.TestCase):
         small = [self.tx(p, who, 0, 8_600) for who in range(1, 7)]
         fees = sum(t.fee for t in chain.build_block(MINER, run + small).txs)
         self.assertEqual(fees, 6 * 8_600)
-        run[5] = self.tx(p, 0, 5, 51_590)               # best by rate is still the six small ones
+        run[5] = self.tx(p, 0, 5, 51_590)  # best by rate is still the six small ones
         self.assertEqual(set(chain.build_block(MINER, run + small).txs), set(small))
-        big = self.tx(p, 7, 0, 9_000, outputs=32)       # poor rate, but there is room for it anyway
+        big = self.tx(p, 7, 0, 9_000, outputs=32)  # poor rate, but there is room for it anyway
         self.assertIn(big, chain.build_block(MINER, [big] + small[:5]).txs)
 
     def test_blocks_are_valid_and_not_much_worse_than_simple_strategies(self):
@@ -200,8 +242,11 @@ class MinersChoice(unittest.TestCase):
         rng = random.Random(9)
         p, chain = self.funded(10, max_txs=12)
         for _ in range(60):
-            pool = [self.tx(p, who, n, rng.choice((0, 1, 5, 30, 200)), rng.choice((1, 1, 8, 32)))
-                    for who in range(10) for n in range(rng.randrange(0, 5))]
+            pool = [
+                self.tx(p, who, n, rng.choice((0, 1, 5, 30, 200)), rng.choice((1, 1, 8, 32)))
+                for who in range(10)
+                for n in range(rng.randrange(0, 5))
+            ]
             rng.shuffle(pool)
             block = chain.build_block(MINER, pool)
             earned = sum(t.fee for t in block.txs)
@@ -223,7 +268,7 @@ class MinersChoice(unittest.TestCase):
             extend(rival, bytes([9]) * 32)
         lost = chain.tip
         chain.add_block(rival.blocks[rival.main[1]])
-        self.assertEqual(chain.dropped, [])                     # a tie changes nothing
+        self.assertEqual(chain.dropped, [])  # a tie changes nothing
         chain.add_block(rival.blocks[rival.main[2]])
         self.assertEqual(chain.dropped, [lost])
         extend(chain, MINER)

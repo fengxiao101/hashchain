@@ -19,10 +19,11 @@ from concurrent.futures import ThreadPoolExecutor
 from .encoding import H
 from .state import CannotCheck
 
-SIZES = (0, 1, 2, 4, 8, 16, 32, 64)     # MB for one try
-REMEMBERED = 100_000                    # headers whose work was found good, so that it is done once for each
+SIZES = (0, 1, 2, 4, 8, 16, 32, 64)  # MB for one try
+REMEMBERED = 100_000  # headers whose work was found good, so that it is done once for each
 
-_good, _crew, _lock = {}, None, threading.Lock()        # (_good: a dictionary, because it keeps their order)
+# (_good: a dictionary, because it keeps their order)
+_good, _crew, _lock = ({}, None, threading.Lock())
 _mine = threading.local()
 
 
@@ -38,9 +39,14 @@ def number(encoded: bytes, name: bytes, memory_mb: int) -> int:
         return int.from_bytes(name, "big")
     size = memory_mb * 1024 * 1024
     if not available():
-        raise CannotCheck("this network's work needs scrypt, which this Python does not have (Apple's own has not); use another")
+        raise CannotCheck(
+            "this network's work needs scrypt, which this Python does not have (Apple's own has "
+            "not); use another"
+        )
     try:
-        mixed = hashlib.scrypt(encoded, salt=b"hashchain work", n=size // 1024, r=8, p=1, maxmem=2 * size, dklen=32)
+        mixed = hashlib.scrypt(
+            encoded, salt=b"hashchain work", n=size // 1024, r=8, p=1, maxmem=2 * size, dklen=32
+        )
     except (ValueError, MemoryError, OSError, AttributeError) as error:
         raise CannotCheck(f"cannot check the work of blocks: {type(error).__name__}") from None
     return int.from_bytes(H(b"work", name + mixed), "big")
@@ -67,7 +73,7 @@ def known(name: bytes, memory_mb: int) -> bool:
 def remember(name: bytes, memory_mb: int) -> None:
     with _lock:
         while len(_good) >= REMEMBERED:
-            del _good[next(iter(_good))]            # the oldest, not all of them at once
+            del _good[next(iter(_good))]  # the oldest, not all of them at once
         _good[name + bytes([memory_mb])] = None
 
 
@@ -104,14 +110,16 @@ def spent() -> float:
 def _ahead(headers: list, memory_mb: int, sound) -> None:
     step = 2 * (os.cpu_count() or 1)
     for at in range(0, len(headers), step):
-        part = headers[at:at + step]
+        part = headers[at : at + step]
         fit = next((i for i, header in enumerate(part) if not sound(header)), len(part))
         todo = [h for h in part[:fit] if not known(h.hash, memory_mb)]
         if not all(list(crew().map(lambda h: enough(h, memory_mb), todo))) or fit < len(part):
             return
 
 
-def search(encoded: bytes, name_of, target: int, start: int, tries: int, memory_mb: int, threads: int):
+def search(
+    encoded: bytes, name_of, target: int, start: int, tries: int, memory_mb: int, threads: int
+):
     """The first nonce found, of `tries` from `start` on, that does the work,
     or None. `encoded` is the header without its nonce (the last 8 bytes)."""
     found = []
@@ -123,5 +131,6 @@ def search(encoded: bytes, name_of, target: int, start: int, tries: int, memory_
             whole = encoded + nonce.to_bytes(8, "big")
             if number(whole, name_of(whole), memory_mb) <= target:
                 found.append(nonce)
+
     list(crew().map(one, range(threads)))
     return found[0] if found else None

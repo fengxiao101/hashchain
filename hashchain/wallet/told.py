@@ -19,7 +19,7 @@ def _home() -> str:
     return os.environ.get("HASHCHAIN_HOME") or os.path.join(os.path.expanduser("~"), ".hashchain")
 
 
-found_open = ""             # what `home` found and mended, if so
+found_open = ""  # what `home` found and mended, if so
 
 
 def home() -> str:
@@ -34,16 +34,22 @@ def home() -> str:
         os.chmod(path, 0o700)
         if stat.S_IMODE(info.st_mode) & 0o022:
             global found_open
-            found_open = f"other users of this machine could write in {path}, and what is there is believed. It is closed to them now"
-            print(f"WARNING: {found_open}. If there are others, look at what is kept: 'check', 'networks', and your nodes, notaries and anchor",
-                  file=sys.stderr)
+            found_open = (
+                f"other users of this machine could write in {path}, and what is there is "
+                "believed. It is closed to them now"
+            )
+            print(
+                f"WARNING: {found_open}. If there are others, look at what is kept: 'check', "
+                "'networks', and your nodes, notaries and anchor",
+                file=sys.stderr,
+            )
     return path
 
 
 def _named(name: str, what: str, option: str, read) -> dict:
     """What the user named once, for each network. If that cannot be read
     they must know, or they would go on as if it still held."""
-    if not os.path.lexists(_home()):        # (a node needs none, and may have no place to make one)
+    if not os.path.lexists(_home()):  # (a node needs none, and may have no place to make one)
         return {}
     path = os.path.join(home(), name)
     try:
@@ -54,17 +60,21 @@ def _named(name: str, what: str, option: str, read) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):
-        raise Stop(f"error: {path} cannot be read, and with it {what} that you named with {option}. Delete it, "
-                   f"and say {option} again") from None
+        raise Stop(
+            f"error: {path} cannot be read, and with it {what} that you named with {option}. "
+            f"Delete it, and say {option} again"
+        ) from None
 
 
-SHARED = re.compile("shared-[0-9a-f]{64}[.]sent")       # the record of a shared account, in the wallet's own folder
-TOLD = "told"               # who changes the notaries or the anchors has this lock
+# the record of a shared account, in the wallet's own folder
+SHARED = re.compile("shared-[0-9a-f]{64}[.]sent")
+TOLD = "told"  # who changes the notaries or the anchors has this lock
 
 
 def _name(name: str, read_all, params: Params, value) -> None:
     """Raises OSError or Stop if it cannot be kept: who relies on it must know."""
-    from .. import networks                  # (which needs this module)
+    from .. import networks  # (which needs this module)
+
     with networks.changing(TOLD, "what you named for a network"):
         stored = {k: v for k, v in read_all().items() if k != params.chain_id.hex()}
         if value:
@@ -76,7 +86,7 @@ def _read_notaries(kept: dict) -> tuple:
     who = tuple(sorted(bytes.fromhex(a) for a in kept["who"]))
     if len(set(who)) != len(who) or not all(len(a) == HASH_LEN for a in who):
         raise ValueError("not a list of notaries")
-    Notaries(bytes(HASH_LEN), who, kept["needed"])          # raises ValueError if that is no set of them
+    Notaries(bytes(HASH_LEN), who, kept["needed"])  # raises ValueError if that is no set of them
     return who, kept["needed"]
 
 
@@ -92,8 +102,12 @@ def notaries_of(params: Params):
 
 def remember_notaries(params: Params, notaries) -> None:
     """From now on every command goes by them. None: by nobody."""
-    _name("notaries.json", _all_notaries, params,
-          notaries and {"who": [a.hex() for a in sorted(notaries[0])], "needed": notaries[1]})
+    _name(
+        "notaries.json",
+        _all_notaries,
+        params,
+        notaries and {"who": [a.hex() for a in sorted(notaries[0])], "needed": notaries[1]},
+    )
 
 
 def _anchors() -> dict:
@@ -102,7 +116,11 @@ def _anchors() -> dict:
 
 def read_anchor(text: str) -> tuple:
     """(height, hash) from HEIGHT:HASH, or ValueError."""
-    found = re.fullmatch(r"([1-9][0-9]{0,17}):([0-9a-fA-F]{64})", text, re.ASCII) if isinstance(text, str) else None
+    found = (
+        re.fullmatch(r"([1-9][0-9]{0,17}):([0-9a-fA-F]{64})", text, re.ASCII)
+        if isinstance(text, str)
+        else None
+    )
     if not found:
         raise ValueError("an anchor looks like HEIGHT:HASH, as 'anchor' shows it")
     return int(found[1]), bytes.fromhex(found[2])
@@ -120,8 +138,14 @@ def remember_anchor(params: Params, anchor) -> None:
 
 
 def _all_own() -> dict:
-    """For all networks. If it is damaged the user must know: to name one of them anew would lose the others."""
-    return _named("own-nodes.json", "the nodes of yours", "--trust-node", lambda urls: [net.name_of(u) for u in urls])
+    """For all networks. If it is damaged the user must know: to name one of them anew would lose
+    the others."""
+    return _named(
+        "own-nodes.json",
+        "the nodes of yours",
+        "--trust-node",
+        lambda urls: [net.name_of(u) for u in urls],
+    )
 
 
 def own_nodes(params: Params) -> list:
@@ -141,13 +165,16 @@ def has_other_nodes(params: Params) -> bool:
 def remember_own_nodes(params: Params, urls: list) -> None:
     path, stored, known = os.path.join(home(), "own-nodes.json"), _all_own(), own_nodes(params)
     if set(urls) <= set(known):
-        return                      # (said every time; a full disk must not matter then)
+        return  # (said every time; a full disk must not matter then)
     stored[params.chain_id.hex()] = known + [u for u in urls if u not in known]
     try:
         files.replace(path, json.dumps(stored).encode())
     except OSError as error:
-        print(f"NOTE: cannot write {path} ({error.strerror}), so your own node is not remembered: name it "
-              f"again the next time")          # no reason to hold up a claim
+        # no reason to hold up a claim
+        print(
+            f"NOTE: cannot write {path} ({error.strerror}), so your own node is not remembered: "
+            "name it again the next time"
+        )
 
 
 def read_secret(path: str) -> bytes:
@@ -159,7 +186,9 @@ def read_secret(path: str) -> bytes:
     except OSError as error:
         raise Stop(f"error: cannot read {path}: {error.strerror}") from None
     if open_to:
-        raise Stop(f"error: other users of this machine can read or change {path}. Run: chmod 600 {path}")
+        raise Stop(
+            f"error: other users of this machine can read or change {path}. Run: chmod 600 {path}"
+        )
     if not re.fullmatch(rb"[0-9a-f]{64}\s*", raw):
         raise Stop(f"error: {path} is not a file made by 'node-secret'")
     return bytes.fromhex(raw.decode())
@@ -179,8 +208,10 @@ def node_secrets() -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, AttributeError, TypeError, RecursionError):
-        raise Stop(f"error: {path} cannot be read. It holds what your nodes prove themselves with. Remove it, and name "
-                   f"each of them again with --trust-node and --node-secret") from None
+        raise Stop(
+            f"error: {path} cannot be read. It holds what your nodes prove themselves with. Remove "
+            "it, and name each of them again with --trust-node and --node-secret"
+        ) from None
 
 
 def remember_secrets(urls: list, secret: bytes) -> None:
@@ -191,10 +222,14 @@ def remember_secrets(urls: list, secret: bytes) -> None:
     if held != known:
         path = os.path.join(home(), "node-secrets.json")
         try:
-            files.replace(path, json.dumps({url: secret.hex() for url, secret in held.items()}).encode())
+            files.replace(
+                path, json.dumps({url: secret.hex() for url, secret in held.items()}).encode()
+            )
         except OSError as error:
-            raise Stop(f"error: cannot write {path} ({error.strerror}), so the next command would believe that node "
-                       f"without a proof") from None
+            raise Stop(
+                f"error: cannot write {path} ({error.strerror}), so the next command would believe "
+                "that node without a proof"
+            ) from None
 
 
 def owned_anywhere(url: str) -> bool:
@@ -220,13 +255,14 @@ def forget_own_nodes(params: Params, urls: list) -> None:
 
 
 def mine_path(ending: str = ".pem") -> str:
-    """The key that the wallet keeps itself (`start` makes it), and with ".json" what is known of it without its passphrase."""
+    """The key that the wallet keeps itself (`start` makes it), and with ".json" what is known of it
+    without its passphrase."""
     return os.path.join(_home(), "mine" + ending)
 
 
 def kept_of_mine():
-    """(address, kind of key, whether its paper was typed back), or None if there is no such key. The address is what this file says: whoever
-    opens the key holds the two against each other."""
+    """(address, kind of key, whether its paper was typed back), or None if there is no such key.
+    The address is what this file says: whoever opens the key holds the two against each other."""
     path = mine_path(".json")
     if not os.path.lexists(path):
         return None
@@ -236,11 +272,21 @@ def kept_of_mine():
         if len(addr) != HASH_LEN or type(suite) is not int or type(on_paper) is not bool:
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        raise Stop(f"error: {path} cannot be read, so it is not known what the address of your key is. Delete it, and "
-                   + ("say 'start': it is made again from the key" if os.path.lexists(mine_path()) else
-                      "say 'start --from-paper': the file of the key itself is gone too, so the paper is needed")) from None
+        raise Stop(
+            f"error: {path} cannot be read, so it is not known what the address of your key is. "
+            "Delete it, and "
+            + (
+                "say 'start': it is made again from the key"
+                if os.path.lexists(mine_path())
+                else "say 'start --from-paper': the file of the key itself is gone too, so the "
+                "paper is needed"
+            )
+        ) from None
     return addr, suite, on_paper
 
 
 def keep_mine(addr: bytes, suite: int, on_paper: bool) -> None:
-    files.replace(os.path.join(home(), "mine.json"), json.dumps({"address": addr.hex(), "suite": suite, "on_paper": on_paper}).encode())
+    files.replace(
+        os.path.join(home(), "mine.json"),
+        json.dumps({"address": addr.hex(), "suite": suite, "on_paper": on_paper}).encode(),
+    )

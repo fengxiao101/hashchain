@@ -14,9 +14,9 @@ import tempfile
 import time
 
 sys.path.insert(0, ".")
-from hashchain.encoding import H                            # noqa: E402
-from hashchain.shelf import Kept, Shelf                     # noqa: E402
-from hashchain.state import State                           # noqa: E402
+from hashchain.encoding import H  # noqa: E402
+from hashchain.shelf import Kept, Shelf  # noqa: E402
+from hashchain.state import State  # noqa: E402
 
 
 def addr(i: int) -> bytes:
@@ -25,7 +25,12 @@ def addr(i: int) -> bytes:
 
 def held() -> float:
     """MB this program has in memory now."""
-    return int(subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True).stdout) / 1024
+    return (
+        int(
+            subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True).stdout
+        )
+        / 1024
+    )
 
 
 def one(kind: str, accounts: int, changes: int) -> None:
@@ -53,8 +58,11 @@ def one(kind: str, accounts: int, changes: int) -> None:
                 shelf.tidy(kept, shelf.put_away([state]))
             times.append(time.perf_counter() - start)
         del kept[:-1]
-        line = (f"{kind:>6}: {held() - before:7.0f} MB held; {accounts:,} accounts made in {made:.0f} s; a block with "
-                f"{changes} changes takes {1000 * sorted(times)[100]:.0f} ms, the slowest {1000 * max(times):.0f} ms")
+        line = (
+            f"{kind:>6}: {held() - before:7.0f} MB held; {accounts:,} accounts made in {made:.0f} "
+            f"s; a block with {changes} changes takes {1000 * sorted(times)[100]:.0f} ms, the "
+            f"slowest {1000 * max(times):.0f} ms"
+        )
         if shelf:
             start = time.perf_counter()
             shelf.keep([Kept(bytes(32), 1, 1, state)], 0)
@@ -62,8 +70,10 @@ def one(kind: str, accounts: int, changes: int) -> None:
             start = time.perf_counter()
             again = Shelf(shelf._path, bytes(32)).open()[0][0].state
             assert again.root() == state.root()
-            line += (f"; {shelf.size() / 1e6:.0f} MB of files; a checkpoint {1000 * saved:.0f} ms, "
-                     f"opened again in {1000 * (time.perf_counter() - start):.0f} ms")
+            line += (
+                f"; {shelf.size() / 1e6:.0f} MB of files; a checkpoint {1000 * saved:.0f} ms, "
+                f"opened again in {1000 * (time.perf_counter() - start):.0f} ms"
+            )
         print(line, flush=True)
 
 
@@ -72,5 +82,12 @@ if __name__ == "__main__":
         one(sys.argv[3], int(sys.argv[1]), int(sys.argv[2]))
     else:
         for kind in ("memory", "disk"):
-            subprocess.run([sys.executable, *sys.argv[:1], *(sys.argv[1:] + ["300000", "500"][len(sys.argv) - 1:]), kind],
-                           check=True)
+            subprocess.run(
+                [
+                    sys.executable,
+                    *sys.argv[:1],
+                    *(sys.argv[1:] + ["300000", "500"][len(sys.argv) - 1 :]),
+                    kind,
+                ],
+                check=True,
+            )

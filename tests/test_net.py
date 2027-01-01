@@ -1,5 +1,5 @@
 """The network module, the file module, and the node's costs: gaps N7 to
-N12 of docs/stage9-plan.md, each replayed."""
+N12 of docs/history/stage9-plan.md, each replayed."""
 
 import errno
 import fcntl
@@ -40,8 +40,11 @@ class WebPages(unittest.TestCase):
         port, served = n.start(), []
         n.handle_get = lambda path: (served.append(path), (200, {}))[1]
         n.handle_post = lambda path, obj, source=None: (served.append(path), (200, {}))[1]
-        for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"},
-                        {"Sec-Fetch-Site": "cross-site"}):
+        for headers in (
+            {"Origin": "https://evil.example"},
+            {"Origin": "null"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
             for method in ("GET", "POST"):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 c.request(method, "/tx", body="{}" if method == "POST" else None, headers=headers)
@@ -72,7 +75,8 @@ class Outboxes(unittest.TestCase):
         for i in range(50):
             box.put("/block", {"block": str(i)})
         self.assertLessEqual(threading.active_count(), before + 1)
-        self.assertLessEqual(box.waiting(), net.OUTBOX_PAYMENTS + net.OUTBOX_BLOCKS + 1)   # and one being sent
+        # and one being sent
+        self.assertLessEqual(box.waiting(), net.OUTBOX_PAYMENTS + net.OUTBOX_BLOCKS + 1)
         box.close()
         self.assertLessEqual(box.waiting(), 1)
 
@@ -108,7 +112,7 @@ class Outboxes(unittest.TestCase):
         with mock.patch.object(net, "OUTBOX_IDLE", 0.01):
             for i in range(60):
                 box.put("/tx", {})
-                time.sleep(0.009 + (i % 5) * 0.001)         # right around the moment it gives up
+                time.sleep(0.009 + (i % 5) * 0.001)  # right around the moment it gives up
             self.assertTrue(wait_for(lambda: len(got) == 60), len(got))
 
 
@@ -119,6 +123,7 @@ class CostsThatMustNotGrow(unittest.TestCase):
     def test_status_and_new_blocks_never_walk_the_chain(self):
         class Long(list):
             """A best chain that notices being read from end to end."""
+
             def __iter__(self):
                 raise AssertionError("walked the whole chain")
 
@@ -129,9 +134,15 @@ class CostsThatMustNotGrow(unittest.TestCase):
         n.chain.main = Long(n.chain.main)
         self.assertEqual(n.handle_get("/status")[1]["height"], 5)
         from hashchain.chain import mine
+
         n.submit_block(mine(n.chain.build_block(MINER), 0, 10**7), relay=False)
-        for path in ("/fees", f"/account/{MINER.hex()}", "/headers/from/3", "/block/height/2",
-                     f"/proof/account/{MINER.hex()}/{n.chain.tip.hex()}"):
+        for path in (
+            "/fees",
+            f"/account/{MINER.hex()}",
+            "/headers/from/3",
+            "/block/height/2",
+            f"/proof/account/{MINER.hex()}/{n.chain.tip.hex()}",
+        ):
             self.assertEqual(n.handle_get(path)[0], 200, path)
 
 
@@ -175,7 +186,7 @@ class Replacements(unittest.TestCase):
         self.assertEqual(n.handle_get("/fees")[1], {"least": 10, "now": 10})
         n.submit_tx(alice.pay(MINER, 5, 0, fee=800))
         n.submit_tx(bob.pay(MINER, 5, 0, fee=8000))
-        self.assertEqual(n.pool.going_rate(64, 10**6), 10)          # room for all
+        self.assertEqual(n.pool.going_rate(64, 10**6), 10)  # room for all
         size = len(bob.pay(MINER, 5, 0).encode())
         for places, last_in in ((1, 8000), (2, 800)):
             rate = n.pool.going_rate(places, 10**6)
@@ -195,8 +206,9 @@ class Files(unittest.TestCase):
         calls, real = [], fcntl.fcntl
         if not hasattr(fcntl, "F_FULLFSYNC"):
             self.skipTest("this system's fsync reaches the disk")
-        with mock.patch.object(files.fcntl, "fcntl",
-                               lambda fd, op, *a: (calls.append(op), real(fd, op, *a))[1]):
+        with mock.patch.object(
+            files.fcntl, "fcntl", lambda fd, op, *a: (calls.append(op), real(fd, op, *a))[1]
+        ):
             files.replace(self.path, b"x")
             files.create(self.path + "2", b"x")
             n = Node(PARAMS, os.path.join(self.tmp.name, "node"), clock=Clock())
@@ -211,10 +223,12 @@ class Files(unittest.TestCase):
             self.skipTest("this system's fsync reaches the disk")
         with mock.patch.object(files.fcntl, "fcntl", side_effect=OSError(errno.ENOTSUP, "no")):
             files.replace(self.path, b"x")
-        with mock.patch.object(files.fcntl, "fcntl", side_effect=OSError(errno.EIO, "bad disk")), \
-                self.assertRaises(OSError):
+        with (
+            mock.patch.object(files.fcntl, "fcntl", side_effect=OSError(errno.EIO, "bad disk")),
+            self.assertRaises(OSError),
+        ):
             files.replace(self.path, b"y")
-        self.assertEqual(files.read(self.path, 9), b"x")            # and the old one still stands
+        self.assertEqual(files.read(self.path, 9), b"x")  # and the old one still stands
 
     def test_links_pipes_and_folders_are_refused_at_once(self):
         victim = self.path + ".victim"
@@ -228,7 +242,7 @@ class Files(unittest.TestCase):
                 with self.assertRaises(files.NotOrdinary, msg=kind):
                     os.close(files.open_ordinary(f"{self.path}.{kind}", flags))
                 self.assertLess(time.time() - begin, 1, "it hung")
-        files.replace(self.path + ".link", b"new")                  # the link goes, not its target
+        files.replace(self.path + ".link", b"new")  # the link goes, not its target
         self.assertEqual(files.read(victim, 99), b"precious")
         with self.assertRaises(FileExistsError):
             files.create(victim, b"z")
@@ -241,7 +255,7 @@ class Files(unittest.TestCase):
             os.mkfifo(os.path.join(folder, name))
             begin = time.time()
             try:
-                Node(PARAMS, folder, clock=Clock()).stop()          # pool.dat is simply replaced
+                Node(PARAMS, folder, clock=Clock()).stop()  # pool.dat is simply replaced
             except (RuntimeError, OSError):
                 pass
             self.assertLess(time.time() - begin, 8, name)
@@ -256,7 +270,7 @@ class Files(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             Node(PARAMS, folder, clock=Clock())
         os.unlink(os.path.join(folder, "blocks.dat.sealkey"))
-        n = Node(PARAMS, folder, clock=Clock())                     # not "in use by another node"
+        n = Node(PARAMS, folder, clock=Clock())  # not "in use by another node"
         self.assertEqual(n.chain.height, 1)
         n.stop()
 
@@ -265,11 +279,15 @@ class Files(unittest.TestCase):
         them forgot what it had just accepted."""
         alice, folder = key("alice"), os.path.join(self.tmp.name, "node")
         n = Node(PARAMS, folder, clock=Clock())
-        n.submit_block(__import__("hashchain.chain", fromlist=["mine"]).mine(
-            n.chain.build_block(alice.addr), 0, 10**7), relay=False)
+        n.submit_block(
+            __import__("hashchain.chain", fromlist=["mine"]).mine(
+                n.chain.build_block(alice.addr), 0, 10**7
+            ),
+            relay=False,
+        )
         for i in range(3):
             n.submit_tx(alice.pay(MINER, 5, i))
-        n._close_files()                                            # killed: nothing was tidied up
+        n._close_files()  # killed: nothing was tidied up
         again = Node(PARAMS, folder, clock=Clock())
         self.addCleanup(again.stop)
         self.assertEqual(sorted(k[1] for k in again.pool.keys()), [0, 1, 2])
@@ -278,17 +296,18 @@ class Files(unittest.TestCase):
 class Sockets(unittest.TestCase):
     def test_connections_are_closed_whatever_happens(self):
         """Descriptors that leak end a long-running node."""
+
         def junk(connection, _):
             connection.sendall(b"not http\r\n\r\n")
 
         server, url = raw_server(junk)
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
-        count = lambda: len(os.listdir("/dev/fd"))                  # noqa: E731
+        count = lambda: len(os.listdir("/dev/fd"))  # noqa: E731
         before = count()
         for _ in range(40):
             with self.assertRaises(OSError):
                 http_json("GET", url + "/status")
-        with socket.socket() as s:                                  # and one nobody listens on
+        with socket.socket() as s:  # and one nobody listens on
             s.bind(("127.0.0.1", 0))
             dead = f"http://127.0.0.1:{s.getsockname()[1]}/"
         for _ in range(40):

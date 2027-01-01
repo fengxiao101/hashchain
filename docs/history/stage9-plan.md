@@ -87,7 +87,7 @@ Block and transaction formats change. Chains made before cannot be loaded.
 
 Built, and reviewed by three attackers (the wallet, the node, and for the
 first time money). They confirmed 32 flaws, 8 of them high. All are fixed,
-each with a test that plays it: C114 to C141 in [gaps.md](gaps.md).
+each with a test that plays it: C114 to C141 in [gaps.md](../gaps.md).
 
 What the round taught:
 

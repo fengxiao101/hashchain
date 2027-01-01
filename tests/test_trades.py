@@ -14,8 +14,27 @@ import unittest
 from collections import Counter
 from fractions import Fraction
 
-from hashchain.chain import (DEPOSIT, ISSUE, LOCK, ORDER, TRANSFER, WITHDRAW, ZERO_HASH, Chain, Invalid, Params, State,
-                             Tx, address, apply_tx, decode_value, mine, settle_trades, state_root, verify_entry_proof)
+from hashchain.chain import (
+    DEPOSIT,
+    ISSUE,
+    LOCK,
+    ORDER,
+    TRANSFER,
+    WITHDRAW,
+    ZERO_HASH,
+    Chain,
+    Invalid,
+    Params,
+    State,
+    Tx,
+    address,
+    apply_tx,
+    decode_value,
+    mine,
+    settle_trades,
+    state_root,
+    verify_entry_proof,
+)
 from hashchain.encoding import H, U64_MAX, DecodeError
 from hashchain.exchange import LOCKED
 from hashchain.pool import Pool
@@ -24,7 +43,9 @@ from tests.helpers import Clock
 from tests.test_always import fast_signatures, signed
 
 COST = 50
-P = Params(name="trades", difficulty_bits=4, entry_cost=COST, min_new_account=10, max_txs=64, reward=0)
+P = Params(
+    name="trades", difficulty_bits=4, entry_cost=COST, min_new_account=10, max_txs=64, reward=0
+)
 PEOPLE = range(1, 7)
 ADDR = {w: address(1, w.to_bytes(32, "big")) for w in PEOPLE}
 GOLD, IRON = bytes([1]) * 32, bytes([2]) * 32
@@ -90,8 +111,13 @@ class Trades(unittest.TestCase):
             side = rng.random() < 0.5
             amount, pool = size(coin if side else tokens), state.get(pool_key(token)) or (1, 1, 1)
             here, there = pool[:2] if side else (pool[1], pool[0])
-            action = (ORDER, token, side, amount,
-                      max(1, int(amount * there // (here + amount) * rng.choice((0, 0.9, 0.99, 1.1)))))
+            action = (
+                ORDER,
+                token,
+                side,
+                amount,
+                max(1, int(amount * there // (here + amount) * rng.choice((0, 0.9, 0.99, 1.1)))),
+            )
         elif kind < 0.65:
             action = (DEPOSIT, token, size(coin), size(tokens), rng.choice((0, 1, 5000)))
         elif kind < 0.8:
@@ -100,7 +126,14 @@ class Trades(unittest.TestCase):
         elif kind < 0.9:
             action, outputs = (TRANSFER, token), [(ADDR[rng.choice(PEOPLE)], size(tokens))]
         elif kind < 0.95:
-            action = (LOCK, rng.choice((ZERO_HASH, token)), size(tokens), ADDR[rng.choice(PEOPLE)], bytes(32), 10**6)
+            action = (
+                LOCK,
+                rng.choice((ZERO_HASH, token)),
+                size(tokens),
+                ADDR[rng.choice(PEOPLE)],
+                bytes(32),
+                10**6,
+            )
         else:
             action, outputs = (), [(ADDR[rng.choice(PEOPLE)], size(coin))]
         return act(who, number, action, outputs, fee=0)
@@ -132,40 +165,55 @@ class Trades(unittest.TestCase):
                     self.assertEqual(now["shares", token], 0)
                     old, new = state.get(pool_key(token)), after.get(pool_key(token))
                     if old:
-                        self.assertGreaterEqual(Fraction(new[0] * new[1], new[2]**2), Fraction(old[0] * old[1], old[2]**2))
+                        self.assertGreaterEqual(
+                            Fraction(new[0] * new[1], new[2] ** 2),
+                            Fraction(old[0] * old[1], old[2] ** 2),
+                        )
                 for trade, (did, coin, tokens, shares) in results:
                     done[trade.kind, did] += 1
                     offer = trade.offer
                     if trade.kind == ORDER:
                         side, amount, least = offer
                         got, back = (tokens, coin) if side else (coin, tokens)
-                        self.assertTrue(back < amount and got * amount >= least * (amount - back) if did else
-                                        (got, back) == (0, amount))
+                        self.assertTrue(
+                            back < amount and got * amount >= least * (amount - back)
+                            if did
+                            else (got, back) == (0, amount)
+                        )
                         done["in part"] += bool(did and back)
                     elif trade.kind == WITHDRAW:
-                        self.assertTrue(coin >= offer[1] and tokens >= offer[2] if did else shares == offer[0])
+                        self.assertTrue(
+                            coin >= offer[1] and tokens >= offer[2] if did else shares == offer[0]
+                        )
                     else:
                         self.assertTrue(shares >= offer[2] if did else (coin, tokens) == offer[:2])
                 # Any other order that keeps each person's own.
-                if all(state.get(pool_key(t.action[1])) for t in txs if t.kind in (ORDER, DEPOSIT, WITHDRAW)):
+                if all(
+                    state.get(pool_key(t.action[1]))
+                    for t in txs
+                    if t.kind in (ORDER, DEPOSIT, WITHDRAW)
+                ):
                     for _ in range(3):
                         turns = [t.sender for t in txs]
                         rng.shuffle(turns)
                         queues = {w: iter([t for t in txs if t.sender == w]) for w in turns}
                         other = [next(queues[w]) for w in turns]
                         moved, valid, _ = self.play(state, other)
-                        if len(valid) == len(other):        # (one may have lived on what another paid it)
+                        if len(valid) == len(other):  # (one may have lived on what another paid it)
                             self.assertEqual(self.but_burned(moved), self.but_burned(after))
                             done["moved"] += 1
                 state = after
-        self.assertGreater(min(done[k, d] for k in (ORDER, DEPOSIT, WITHDRAW) for d in (True, False)), 40, done)
+        self.assertGreater(
+            min(done[k, d] for k in (ORDER, DEPOSIT, WITHDRAW) for d in (True, False)), 40, done
+        )
         self.assertGreater(done["moved"], 500, done)
 
     def but_burned(self, state):
         """All but coin accounts: who pays for a storage entry can depend on
         whether a transfer to them came before."""
-        return {k: v if len(k) != 32 else (v[0] // (COST * 100), v[1]) for k, v in state.items()} and \
-            {k: v for k, v in state.items() if len(k) != 32}
+        return {
+            k: v if len(k) != 32 else (v[0] // (COST * 100), v[1]) for k, v in state.items()
+        } and {k: v for k, v in state.items() if len(k) != 32}
 
     def test_the_chain_takes_them(self):
         """Mined, proved to a light client, and undone again."""
@@ -180,13 +228,21 @@ class Trades(unittest.TestCase):
             built = chain.build_block(bytes([9]) * 32, txs)
             self.assertEqual(len(built.txs), len(txs))
             chain.add_block(mine(built, 0, 10**7))
+
         issue = signed(p, me, 0, 0, (), (ISSUE, b"gold", 10**9))
         token = H(b"token", issue.txid)
         block(issue)
-        self.assertEqual(chain.build_block(ADDR[3], [signed(p, other, 0, 0, (), (ORDER, token, True, 5, 1))]).txs, ())
+        self.assertEqual(
+            chain.build_block(
+                ADDR[3], [signed(p, other, 0, 0, (), (ORDER, token, True, 5, 1))]
+            ).txs,
+            (),
+        )
         # Opened and traded with in one block, by two people.
-        block(signed(p, me, 1, 5, (), (DEPOSIT, token, 10**8, 10**8, 1)),
-              signed(p, other, 0, 0, (), (ORDER, token, True, 10**6, 980_000)))
+        block(
+            signed(p, me, 1, 5, (), (DEPOSIT, token, 10**8, 10**8, 1)),
+            signed(p, other, 0, 0, (), (ORDER, token, True, 10**6, 980_000)),
+        )
         state = chain.state()
         got = state[token_balance_key(token, ADDR[other])]
         self.assertTrue(980_000 <= got < 997_000, got)
@@ -210,22 +266,31 @@ class Trades(unittest.TestCase):
         opened, _, _ = self.play(state, [act(1, 0, (DEPOSIT, GOLD, 10**5, 10**5, 0))])
         self.assertEqual(opened[pool_key(GOLD)], (10**5, 10**5, 10**5))
         for before, who, action in (
-                (state, 1, (ORDER, GOLD, True, 5, 1)),                     # no pool
-                (state, 1, (WITHDRAW, GOLD, 5, 0, 0)),
-                (state, 1, (DEPOSIT, GOLD, 1000, 1000, 0)),                # too little to open one
-                (state, 1, (DEPOSIT, GOLD, 10**5, 10**5, 10**5 - 999)),    # fewer shares than named
-                (state, 1, (DEPOSIT, bytes(32), 10**5, 10**5, 0)),         # coin with itself
-                (state, 1, (DEPOSIT, bytes([9]) * 32, 10**5, 10**5, 0)),   # no such token
-                (opened, 1, (ORDER, GOLD, True, 0, 1)), (opened, 1, (ORDER, GOLD, True, 1, 0)),
-                (opened, 1, (ORDER, GOLD, 1, 5, 1)), (opened, 1, (ORDER, GOLD, True, -5, 1)),
-                (opened, 1, (ORDER, GOLD, True, 10**7, 1)), (opened, 1, (ORDER, GOLD, False, 10**7, 1)),
-                (opened, 1, (ORDER, GOLD, True, U64_MAX + 1, 1)),
-                (opened, 1, (WITHDRAW, GOLD, 10**5, 0, 0)), (opened, 1, (WITHDRAW, GOLD, 0, 0, 0)),
-                (opened, 2, (WITHDRAW, GOLD, 1, 0, 0)), (opened, 2, (DEPOSIT, GOLD, 5, 1, 0)),
-                (opened, 1, (DEPOSIT, GOLD, 5, 0, 0)), (opened, 1, (DEPOSIT, GOLD, 0, 5, 0))):
+            (state, 1, (ORDER, GOLD, True, 5, 1)),  # no pool
+            (state, 1, (WITHDRAW, GOLD, 5, 0, 0)),
+            (state, 1, (DEPOSIT, GOLD, 1000, 1000, 0)),  # too little to open one
+            (state, 1, (DEPOSIT, GOLD, 10**5, 10**5, 10**5 - 999)),  # fewer shares than named
+            (state, 1, (DEPOSIT, bytes(32), 10**5, 10**5, 0)),  # coin with itself
+            (state, 1, (DEPOSIT, bytes([9]) * 32, 10**5, 10**5, 0)),  # no such token
+            (opened, 1, (ORDER, GOLD, True, 0, 1)),
+            (opened, 1, (ORDER, GOLD, True, 1, 0)),
+            (opened, 1, (ORDER, GOLD, 1, 5, 1)),
+            (opened, 1, (ORDER, GOLD, True, -5, 1)),
+            (opened, 1, (ORDER, GOLD, True, 10**7, 1)),
+            (opened, 1, (ORDER, GOLD, False, 10**7, 1)),
+            (opened, 1, (ORDER, GOLD, True, U64_MAX + 1, 1)),
+            (opened, 1, (WITHDRAW, GOLD, 10**5, 0, 0)),
+            (opened, 1, (WITHDRAW, GOLD, 0, 0, 0)),
+            (opened, 2, (WITHDRAW, GOLD, 1, 0, 0)),
+            (opened, 2, (DEPOSIT, GOLD, 5, 1, 0)),
+            (opened, 1, (DEPOSIT, GOLD, 5, 0, 0)),
+            (opened, 1, (DEPOSIT, GOLD, 0, 5, 0)),
+        ):
             with self.subTest(action):
                 copy = before.copy()
-                tx = Tx(P.chain_id, 1, who.to_bytes(32, "big"), before[ADDR[who]][1], 0, (), b"", action)
+                tx = Tx(
+                    P.chain_id, 1, who.to_bytes(32, "big"), before[ADDR[who]][1], 0, (), b"", action
+                )
                 with self.assertRaises(Invalid):
                     apply_tx(copy, tx, P, check_sig=False, height=5, later=[])
                 self.assertEqual(copy.root(), before.root())
@@ -251,8 +316,12 @@ class Trades(unittest.TestCase):
         pool.check(state, 5)
 
     def test_encoding(self):
-        for action in ((ORDER, GOLD, True, 5, U64_MAX), (ORDER, GOLD, False, 1, 1), (DEPOSIT, GOLD, 1, 2, 3),
-                       (WITHDRAW, GOLD, 3, 2, 1)):
+        for action in (
+            (ORDER, GOLD, True, 5, U64_MAX),
+            (ORDER, GOLD, False, 1, 1),
+            (DEPOSIT, GOLD, 1, 2, 3),
+            (WITHDRAW, GOLD, 3, 2, 1),
+        ):
             tx = act(1, 0, action)
             self.assertEqual(Tx.decode(tx.encode()), tx)
             raw = bytearray(tx.encode())

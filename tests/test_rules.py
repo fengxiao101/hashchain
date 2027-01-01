@@ -4,8 +4,19 @@ import unittest
 from dataclasses import replace
 
 from hashchain import chain as chain_module
-from hashchain.chain import (MAX_BLOCK_BYTES, MAX_OUTPUTS, MAX_TARGET, Block, Chain, Invalid,
-                             Params, Tx, mine, state_root, work_of)
+from hashchain.chain import (
+    MAX_BLOCK_BYTES,
+    MAX_OUTPUTS,
+    MAX_TARGET,
+    Block,
+    Chain,
+    Invalid,
+    Params,
+    Tx,
+    mine,
+    state_root,
+    work_of,
+)
 from hashchain.encoding import DecodeError, U64_MAX
 from tests.helpers import PARAMS, extend, forge, key, new_chain, side_block
 
@@ -80,30 +91,39 @@ class DifficultyTests(unittest.TestCase):
         chain, clock = self.chain()
         grow(chain, clock, 6, spacing=10)
         fork_point = chain.tip
-        grow(chain, clock, 3, spacing=10_000)               # easy branch: targets relax
+        grow(chain, clock, 3, spacing=10_000)  # easy branch: targets relax
         easy_tip, easy_work = chain.tip, chain.total_work
         cursor, added = fork_point, 0
-        while chain.tip == easy_tip:                         # hard branch: 1 second apart
+        while chain.tip == easy_tip:  # hard branch: 1 second apart
             parent = chain.blocks[cursor].header
             state = dict(chain.state(cursor))
             state[OTHER] = (state.get(OTHER, (0, 0))[0] + chain.params.reward, 0)
-            header = replace(parent, height=parent.height + 1, prev=cursor,
-                             timestamp=parent.timestamp + 1, target=chain.next_target(cursor),
-                             state_root=state_root(state), miner=OTHER, nonce=0)
+            header = replace(
+                parent,
+                height=parent.height + 1,
+                prev=cursor,
+                timestamp=parent.timestamp + 1,
+                target=chain.next_target(cursor),
+                state_root=state_root(state),
+                miner=OTHER,
+                nonce=0,
+            )
             block = mine(Block(header), 0, 10**8)
             chain.add_block(block)
             cursor, added = block.hash, added + 1
             self.assertLess(added, 200)
         self.assertEqual(chain.tip, cursor)
         self.assertGreater(chain.total_work, easy_work)
-        self.assertEqual(work_of(chain.params.initial_target), 2 ** 8)
+        self.assertEqual(work_of(chain.params.initial_target), 2**8)
 
 
 class SupplyTests(unittest.TestCase):
     def test_reward_halves_and_supply_is_capped(self):
         params = Params(name="halving", difficulty_bits=4, reward=1000, halving_interval=3)
-        self.assertEqual([params.reward_at(h) for h in (1, 2, 3, 5, 6, 9, 30, 10**6)],
-                         [1000, 1000, 500, 500, 250, 125, 0, 0])
+        self.assertEqual(
+            [params.reward_at(h) for h in (1, 2, 3, 5, 6, 9, 30, 10**6)],
+            [1000, 1000, 500, 500, 250, 125, 0, 0],
+        )
         chain = new_chain(params)
         for _ in range(40):
             extend(chain, MINER)
@@ -116,7 +136,7 @@ class SupplyTests(unittest.TestCase):
         chain = new_chain(params)
         extend(chain, MINER)
         state = dict(chain.state())
-        state[MINER] = (state[MINER][0] + 1000, 0)           # height 2 pays only 500
+        state[MINER] = (state[MINER][0] + 1000, 0)  # height 2 pays only 500
         with self.assertRaisesRegex(Invalid, "state root mismatch"):
             chain.add_block(forge(chain, miner=MINER, state_root=state_root(state)))
 
@@ -141,7 +161,7 @@ class BatchPaymentTests(unittest.TestCase):
         paid = sum(amount for _, amount in outputs)
         self.assertEqual(chain.account(self.a.addr), (PARAMS.reward - paid - 7, 1))
         self.assertEqual(Tx.decode(tx.encode()), tx)
-        self.assertLess(len(tx.encode()) / MAX_OUTPUTS, 300)     # bytes per payment
+        self.assertLess(len(tx.encode()) / MAX_OUTPUTS, 300)  # bytes per payment
 
     def test_repeated_and_self_outputs_add_up(self):
         chain = self.funded()
@@ -195,7 +215,7 @@ class SizeAndMemoryTests(unittest.TestCase):
         extend(chain, a.addr)
         txs = [a.pay(MINER, 1, nonce=n) for n in range(3)]
         original = chain_module.MAX_BLOCK_BYTES
-        chain_module.MAX_BLOCK_BYTES = 20_000                # room for two signatures
+        chain_module.MAX_BLOCK_BYTES = 20_000  # room for two signatures
         try:
             block = chain.build_block(MINER, txs)
             self.assertEqual(len(block.txs), 2)
@@ -211,21 +231,24 @@ class SizeAndMemoryTests(unittest.TestCase):
         200 GB in a year of full blocks with 50,000 accounts."""
         import random
         from unittest import mock
-        with mock.patch.object(chain_module, "STATE_CACHE", 2), \
-                mock.patch.object(chain_module, "STATE_CHECKPOINT", 2):
+
+        with (
+            mock.patch.object(chain_module, "STATE_CACHE", 2),
+            mock.patch.object(chain_module, "STATE_CHECKPOINT", 2),
+        ):
             now = [1_000_000]
             chain, seen = Chain(PARAMS, lambda: now[0]), []
             for _ in range(600):
                 now[0] += PARAMS.block_seconds
                 extend(chain, OTHER)
                 seen.append(len(chain._pinned))
-            self.assertLess(max(seen), 22)                  # not 300
+            self.assertLess(max(seen), 22)  # not 300
             heights = sorted(chain.headers[h].height for h in chain._pinned)
             for below, above in zip(heights, heights[1:]):  # and none is far to replay from
                 self.assertLessEqual(above - below, max(2, (chain.height - below) // 2 + 2))
             for h in random.Random(4).sample(chain.main[1:], 40):
                 self.assertEqual(chain.state(h).root(), chain.headers[h].state_root)
-            self.assertLess(len(chain._pinned), 22)         # looking back does not fill it again
+            self.assertLess(len(chain._pinned), 22)  # looking back does not fill it again
 
     def test_old_balances_are_rebuilt_exactly_after_leaving_memory(self):
         """Forget all but two snapshots, then fork from deep history."""
@@ -247,7 +270,7 @@ class SizeAndMemoryTests(unittest.TestCase):
             for h in chain.main[1:]:
                 self.assertEqual(state_root(chain.state(h)), chain.blocks[h].header.state_root)
             tip = chain.tip
-            self.assertTrue(chain.add_block(side_block(chain, old, OTHER)))   # deep side branch
+            self.assertTrue(chain.add_block(side_block(chain, old, OTHER)))  # deep side branch
             self.assertEqual(chain.tip, tip)
             self.assertEqual(chain.account(OTHER), (77, 0))
         finally:

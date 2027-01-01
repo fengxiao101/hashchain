@@ -9,15 +9,19 @@ import unittest
 from hashchain.wallet import objection
 
 MARGIN = 8
-CASES = list(itertools.product((False, True), (False, True), range(-3, 16), (90, 99, 100, 101),
-                               range(4), range(3)))
+CASES = list(
+    itertools.product(
+        (False, True), (False, True), range(-3, 16), (90, 99, 100, 101), range(4), range(3)
+    )
+)
 
 
 class EveryCase(unittest.TestCase):
     def each(self):
         for out, forced, left, height, rivals, waiting in CASES:
             yield (out, forced, left, height, rivals, waiting), objection(
-                out, forced, left, MARGIN, height, 100, rivals, waiting)
+                out, forced, left, MARGIN, height, 100, rivals, waiting
+            )
 
     def test_a_secret_first_goes_out_only_when_all_is_well(self):
         for (out, forced, left, height, rivals, waiting), why in self.each():
@@ -48,7 +52,9 @@ class EveryCase(unittest.TestCase):
         for (out, forced, left, height, rivals, waiting), why in self.each():
             if why is not None:
                 for less in range(-3, left):
-                    self.assertIsNotNone(objection(out, forced, less, MARGIN, height, 100, rivals, waiting))
+                    self.assertIsNotNone(
+                        objection(out, forced, less, MARGIN, height, 100, rivals, waiting)
+                    )
 
 
 if __name__ == "__main__":

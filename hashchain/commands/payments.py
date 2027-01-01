@@ -6,7 +6,19 @@ from .. import wallet
 from ..chain import CLAIM, ISSUE, TRADES, TRANSFER, escrow_key, token_balance_key
 from ..encoding import H
 from ..wallet import Shared, Stop
-from .common import _addr, _await, _look_at_typed, _nodes, _not_outdated, _pairs, _params, _policy, _sender, _submit, _view
+from .common import (
+    _addr,
+    _await,
+    _look_at_typed,
+    _nodes,
+    _not_outdated,
+    _pairs,
+    _params,
+    _policy,
+    _sender,
+    _submit,
+    _view,
+)
 from .swaps import _claim_most
 from .trades import _still_fits, _traded
 
@@ -20,8 +32,10 @@ def _all_of_it(args) -> str:
     _look_at_typed(args)
     client, nodes, params, sender = _view(args)(), _nodes(args), _params(args), _sender(args)
     if any(e.state == "waiting" for e in sender.waiting()[0]):
-        raise Stop("STOPPED: payments from this key are waiting to be mined, so it is not known what will be left. Nothing was sent. Try "
-                   "again after the next block or two")
+        raise Stop(
+            "STOPPED: payments from this key are waiting to be mined, so it is not known what "
+            "will be left. Nothing was sent. Try again after the next block or two"
+        )
     if args.token:
         held = nodes.entry(client, token_balance_key(args.token, sender.address))
         if not held:
@@ -30,9 +44,16 @@ def _all_of_it(args) -> str:
     if args.fee is None:
         args.fee = sender.fee_for(((to, 1),), (), None, args.allow_high_fee)
     has = nodes.account(client, sender.address)[0]
-    rest = has - args.fee - wallet.opening_cost(nodes, client, params, sender.address, ((to, 1),), (), print)
+    rest = (
+        has
+        - args.fee
+        - wallet.opening_cost(nodes, client, params, sender.address, ((to, 1),), (), print)
+    )
     if rest <= 0:
-        raise Stop(f"error: this key holds {has} coin, and that is not enough for the fee. Nothing was sent.")
+        raise Stop(
+            f"error: this key holds {has} coin, and that is not enough for the fee. Nothing was "
+            "sent."
+        )
     print(f"sends {rest} coin: all that this key holds, but for a fee of {args.fee}")
     return str(rest)
 
@@ -66,29 +87,51 @@ def _show_pending(account, args) -> list:
         print(f"what is finished cannot be told from this chain. {wallet.FIRST_LOOK}")
     waiting = [e for e in entries if e.state == "waiting"]
     if not waiting:
-        print(f"nothing from {account.whose} is waiting to be mined (chain at block {client.height})")
+        print(
+            f"nothing from {account.whose} is waiting to be mined (chain at block {client.height})"
+        )
     held, free = {e.tx.nonce for e in waiting}, account.count
     while free in held:
         free += 1
     if free is not None and any(number > free for number in held):
-        print(f"number {free} stands empty, and no later one can be mined until it is used: the next "
-              f"payment sent will take it (one coin to yourself will do)")
-    notes = {"waiting": "", "refused": "REFUSED by nodes, but could still turn up: ",
-             "replaced": "replaced by a later version, but could still win: ",
-             "beaten": "BEATEN by another with its number, and dead for good once a few more blocks pass: ",
-             "lapsed": "EXPIRED, and dead for good once a few more blocks pass: ",
-             "drafted": "DRAFTED or signed here, and possible once somebody sends it with enough "
-                        "signatures: ",
-             "unclear": "NOT KNOWN YET what became of it: "}
+        print(
+            f"number {free} stands empty, and no later one can be mined until it is used: the next "
+            "payment sent will take it (one coin to yourself will do)"
+        )
+    notes = {
+        "waiting": "",
+        "refused": "REFUSED by nodes, but could still turn up: ",
+        "replaced": "replaced by a later version, but could still win: ",
+        "beaten": "BEATEN by another with its number, and dead for good once a few more blocks "
+        "pass: ",
+        "lapsed": "EXPIRED, and dead for good once a few more blocks pass: ",
+        "drafted": "DRAFTED or signed here, and possible once somebody sends it with enough "
+        "signatures: ",
+        "unclear": "NOT KNOWN YET what became of it: ",
+    }
     if _params(args).notaries:
-        notes = {state: text.replace("once a few more blocks pass", "once your notaries have signed so far") for state, text in notes.items()}
+        notes = {
+            state: text.replace(
+                "once a few more blocks pass", "once your notaries have signed so far"
+            )
+            for state, text in notes.items()
+        }
     for e in sorted(entries, key=lambda e: e.tx.nonce):
         tx = e.tx
-        print(f"{notes[e.state]}number {tx.nonce}: {wallet.describe(tx, tx.sender)}; fee {tx.fee}; "
-              + (f"possible up to block {tx.expires} (chain at {client.height})" if tx.expires
-                 else "never expires") + f"; id {tx.txid.hex()}")
+        print(
+            f"{notes[e.state]}number {tx.nonce}: {wallet.describe(tx, tx.sender)}; fee {tx.fee}; "
+            + (
+                f"possible up to block {tx.expires} (chain at {client.height})"
+                if tx.expires
+                else "never expires"
+            )
+            + f"; id {tx.txid.hex()}"
+        )
         if e.state == "waiting" and tx.kind == CLAIM:
-            print("  ITS SECRET IS OUT: if no 'claim' is running for it, run the same claim again now, and leave it running")
+            print(
+                "  ITS SECRET IS OUT: if no 'claim' is running for it, run the same claim again "
+                "now, and leave it running"
+            )
     _not_outdated(client, args)
     return waiting
 
@@ -101,15 +144,29 @@ def cmd_bump(args):
         if tx.kind == CLAIM:
             found = _nodes(args).entry(client, escrow_key(tx.action[1]))
             return None if found is None else _claim_most(_nodes(args), client, sender, found)[0]
-    entry, known = sender.replace(args.number, look=look, fee=args.fee,
-                                         allow_high_fee=args.allow_high_fee,
-                                         expires_in=args.expires_in)
+
+    entry, known = sender.replace(
+        args.number,
+        look=look,
+        fee=args.fee,
+        allow_high_fee=args.allow_high_fee,
+        expires_in=args.expires_in,
+    )
     (_traded if entry.tx.kind in TRADES else _await)(args, entry, known)
 
 
 def cmd_cancel(args):
-    print("offering a payment of nothing to nobody with the same number. If a miner takes it "
-          "first, the original can never be mined; if not, the original stands.")
-    _await(args, *_sender(args).replace(args.number, cancel=True, fee=args.fee,
-                                        allow_high_fee=args.allow_high_fee,
-                                        expires_in=args.expires_in))
+    print(
+        "offering a payment of nothing to nobody with the same number. If a miner takes it first, "
+        "the original can never be mined; if not, the original stands."
+    )
+    _await(
+        args,
+        *_sender(args).replace(
+            args.number,
+            cancel=True,
+            fee=args.fee,
+            allow_high_fee=args.allow_high_fee,
+            expires_in=args.expires_in,
+        ),
+    )

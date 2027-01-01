@@ -10,10 +10,10 @@ import tempfile
 import time
 
 sys.path.insert(0, ".")
-from hashchain import sig                                   # noqa: E402
-from hashchain.chain import Params, mine                    # noqa: E402
-from hashchain.node import Node                             # noqa: E402
-from tests.helpers import Clock, key                        # noqa: E402
+from hashchain import sig  # noqa: E402
+from hashchain.chain import Params, mine  # noqa: E402
+from hashchain.node import Node  # noqa: E402
+from tests.helpers import Clock, key  # noqa: E402
 
 if __name__ == "__main__":
     blocks = int(sys.argv[1]) if len(sys.argv) > 1 else 30
@@ -25,17 +25,21 @@ if __name__ == "__main__":
         for k in payers:
             node.chain.add_block(mine(node.chain.build_block(k.addr), 0, 10**7))
         for _ in range(blocks):
-            txs = [k.pay(bytes([9]) * 32, 5, node.chain.account(k.addr)[1], params=params)
-                   for k in payers]
+            txs = [
+                k.pay(bytes([9]) * 32, 5, node.chain.account(k.addr)[1], params=params)
+                for k in payers
+            ]
             node.chain.add_block(mine(node.chain.build_block(bytes([7]) * 32, txs), 0, 10**7))
         height = node.chain.height
         node.stop()
         for label, full in (("relying on seals", False), ("--full-check", True)):
-            sig._verified.clear()                           # as a fresh process would be
+            sig._verified.clear()  # as a fresh process would be
             start = time.perf_counter()
             again = Node(params, folder, clock=Clock(), full_check=full)
             elapsed = time.perf_counter() - start
             assert again.chain.height == height
             again.stop()
-            print(f"{label:>18}: {elapsed:6.2f} s for {height} blocks, "
-                  f"{blocks * per_block} signatures")
+            print(
+                f"{label:>18}: {elapsed:6.2f} s for {height} blocks, {blocks * per_block} "
+                "signatures"
+            )

@@ -14,8 +14,7 @@ import types
 import unittest
 from unittest import mock
 
-from hashchain.chain import (ZERO_HASH, Block, Chain, Header, Tx, escrow_key, mine, tx_root,
-                             wit_root)
+from hashchain.chain import ZERO_HASH, Block, Chain, Header, Tx, escrow_key, mine, tx_root, wit_root
 from hashchain import files, light, net, pool, wallet
 from hashchain.encoding import H
 from hashchain.node import Node
@@ -36,10 +35,13 @@ def run(*argv, base=BASE, trust=True):
     if trust and "--node" in argv:
         argv += ["--trust-node", argv[argv.index("--node") + 1]]
     if argv[0] == "claim" and "--wait" not in argv:
-        argv += ["--wait", "0"]             # else it stays until the claim is mined
+        argv += ["--wait", "0"]  # else it stays until the claim is mined
     out = io.StringIO()
-    with mock.patch.object(sys, "argv", ["hashchain"] + base + argv), \
-            contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    with (
+        mock.patch.object(sys, "argv", ["hashchain"] + base + argv),
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(out),
+    ):
         try:
             cli.main()
         except SystemExit as stop:
@@ -49,7 +51,9 @@ def run(*argv, base=BASE, trust=True):
 
 def mine_on(n, miner=MINER, txs=None, count=1):
     for _ in range(count):
-        block = mine(n.chain.build_block(miner, n.pool.payments() if txs is None else txs), 0, 10**7)
+        block = mine(
+            n.chain.build_block(miner, n.pool.payments() if txs is None else txs), 0, 10**7
+        )
         assert n.submit_block(block, relay=False)
     return block
 
@@ -67,6 +71,7 @@ class WalletTests(unittest.TestCase):
         def recording(path, payload, source=None):
             self.posts.append((path, payload))
             return real_post(path, payload, source)
+
         self.node.handle_post = recording
         self.mine(self.alice.addr)
 
@@ -86,7 +91,7 @@ class WalletTests(unittest.TestCase):
             for other in "0123456789abcdef":
                 if other != good[position]:
                     with self.assertRaises(ValueError):
-                        cli.parse_address(good[:position] + other + good[position + 1:])
+                        cli.parse_address(good[:position] + other + good[position + 1 :])
         for wrong in (good[:-1], good + "0", good[:64], "", "zz" * 36, " " + good, good + "\n"):
             with self.assertRaises(ValueError):
                 cli.parse_address(wrong)
@@ -96,7 +101,7 @@ class WalletTests(unittest.TestCase):
         for i in range(71):
             if good[i] != good[i + 1]:
                 try:
-                    cli.parse_address(good[:i] + good[i + 1] + good[i] + good[i + 2:])
+                    cli.parse_address(good[:i] + good[i + 1] + good[i] + good[i + 2 :])
                 except ValueError:
                     caught += 1
         self.assertEqual(caught, swapped)
@@ -115,7 +120,19 @@ class WalletTests(unittest.TestCase):
 
     def test_amounts_must_be_plain_digits(self):
         good = cli.format_address(self.bob.addr)
-        for amount in ("1_500", "２０００", "-5", "+5", "1e3", "0", "1.5", " 5", "0x10", str(2**64), ""):
+        for amount in (
+            "1_500",
+            "２０００",
+            "-5",
+            "+5",
+            "1e3",
+            "0",
+            "1.5",
+            " 5",
+            "0x10",
+            str(2**64),
+            "",
+        ):
             out, stop = self.cmd("send", self.alice.file, good, amount)
             self.assertIsNotNone(stop, amount)
         self.assertEqual(self.posts, [])
@@ -128,8 +145,9 @@ class WalletTests(unittest.TestCase):
         for fee in ("-1", "1_0", "1e3"):
             out, stop = self.cmd("send", self.alice.file, good, "1000", "--fee", fee)
             self.assertIsNotNone(stop)
-        out, stop = self.cmd("send", self.alice.file, good, "1000", "--fee", "500",
-                             "--allow-high-fee")
+        out, stop = self.cmd(
+            "send", self.alice.file, good, "1000", "--fee", "500", "--allow-high-fee"
+        )
         self.assertIsNone(stop, out)
 
     # ---- a claim publishes the secret ------------------------------------
@@ -137,8 +155,16 @@ class WalletTests(unittest.TestCase):
     SECRET = bytes(range(32))
 
     def lock(self, blocks, amount=50_000):
-        out, stop = self.cmd("lock", self.alice.file, cli.format_address(self.bob.addr), amount,
-                             "--hash", hashlib.sha256(self.SECRET).hexdigest(), "--blocks", blocks)
+        out, stop = self.cmd(
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            amount,
+            "--hash",
+            hashlib.sha256(self.SECRET).hexdigest(),
+            "--blocks",
+            blocks,
+        )
         self.assertIsNone(stop, out)
         escrow = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
         self.mine()
@@ -154,9 +180,9 @@ class WalletTests(unittest.TestCase):
 
     def test_claim_is_not_sent_once_it_can_no_longer_succeed(self):
         escrow = self.lock(12)
-        self.mine_n(6)                              # inside the margin
+        self.mine_n(6)  # inside the margin
         self.assertSecretKept(self.claim(escrow)[1])
-        self.mine_n(8)                              # the deadline has passed
+        self.mine_n(8)  # the deadline has passed
         self.assertSecretKept(self.claim(escrow)[1])
 
     def mine_n(self, count):
@@ -173,7 +199,8 @@ class WalletTests(unittest.TestCase):
         escrow = self.lock(40)
         self.assertSecretKept(self.claim(escrow, secret=bytes(32))[1])
         self.assertSecretKept(self.cmd("claim", self.bob.file, "ab" * 32, self.SECRET.hex())[1])
-        with mock.patch("getpass.getpass", return_value=self.SECRET.hex()):     # not on the command line
+        # not on the command line
+        with mock.patch("getpass.getpass", return_value=self.SECRET.hex()):
             out, stop = self.cmd("claim", self.bob.file, escrow)
         self.assertIsNone(stop, out)
         self.assertIn("checked by proof", out)
@@ -194,7 +221,9 @@ class WalletTests(unittest.TestCase):
         come out of the escrow too. The chain alone would take 11,000, which
         only a claim without a fee could ever get."""
         to = cli.format_address(self.bob.addr)
-        out, stop = self.cmd("lock", self.alice.file, to, 30_999, "--hash", "ab" * 32, "--blocks", 40)
+        out, stop = self.cmd(
+            "lock", self.alice.file, to, 30_999, "--hash", "ab" * 32, "--blocks", 40
+        )
         self.assertIn("must hold at least 31000 coin", stop)
         self.assertEqual(self.posts, [])
         escrow = self.lock(40, amount=31_000)
@@ -202,16 +231,32 @@ class WalletTests(unittest.TestCase):
         self.assertIsNone(stop, out)
         self.mine()
         self.assertGreaterEqual(self.node.chain.account(self.bob.addr)[0], 1000)
-        self.lock(40, amount=100)                   # there is an account now: any amount will do
+        self.lock(40, amount=100)  # there is an account now: any amount will do
 
     def test_a_payment_to_somebody_new_says_what_that_costs(self):
         before = self.node.chain.account(self.alice.addr)[0]
-        out, stop = self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), 5000, "--fee", 1000, "--allow-high-fee")
+        out, stop = self.cmd(
+            "send",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            5000,
+            "--fee",
+            1000,
+            "--allow-high-fee",
+        )
         self.assertIsNone(stop, out)
         self.assertIn("costs 10000 coin more, once", out)
         self.mine()
         self.assertEqual(before - self.node.chain.account(self.alice.addr)[0], 5000 + 1000 + 10_000)
-        out, stop = self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), 5000, "--fee", 1000, "--allow-high-fee")
+        out, stop = self.cmd(
+            "send",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            5000,
+            "--fee",
+            1000,
+            "--allow-high-fee",
+        )
         self.assertNotIn("costs", out)
 
     def test_a_claim_offers_as_much_by_size_whatever_the_key(self):
@@ -221,7 +266,9 @@ class WalletTests(unittest.TestCase):
         amount = 10_000_000
         for size in (8_014, 16_382, 29_950, 238_966):
             fee = wallet.claim_fee(amount, ZERO_HASH, 0, size, 0)
-            self.assertGreaterEqual(wallet.starving_cost(fee, size, cli.CLAIM_MARGIN, PARAMS), 2 * amount - 1000)
+            self.assertGreaterEqual(
+                wallet.starving_cost(fee, size, cli.CLAIM_MARGIN, PARAMS), 2 * amount - 1000
+            )
         small = Tx(PARAMS.chain_id, 1, bytes(32), 0, 0, ((MINER, 1),), b"")
         self.assertAlmostEqual(wallet.tx_size(small, 7856), wallet.SMALLEST_PAYMENT, delta=2)
 
@@ -230,10 +277,13 @@ class WalletTests(unittest.TestCase):
         of the pool, or its node restarted, it was never offered again."""
         escrow, result = self.lock(60, amount=1_000_000), []
         with patched(wallet, "OFFER_AGAIN", 0.2):
-            t = threading.Thread(target=lambda: result.append(
-                self.claim(escrow, "--wait", 40, "--wait-confirmations", 1)))
+            t = threading.Thread(
+                target=lambda: result.append(
+                    self.claim(escrow, "--wait", 40, "--wait-confirmations", 1)
+                )
+            )
             t.start()
-            for _ in range(3):                      # it is pushed out, three times over
+            for _ in range(3):  # it is pushed out, three times over
                 for _ in range(100):
                     time.sleep(0.1)
                     if len(self.node.pool):
@@ -258,8 +308,18 @@ class WalletTests(unittest.TestCase):
         self.mine()
         self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), 9_000)
         self.mine()
-        out, stop = self.cmd("lock", self.alice.file, cli.format_address(self.bob.addr), 100, "--token",
-                             token, "--hash", hashlib.sha256(self.SECRET).hexdigest(), "--blocks", 60)
+        out, stop = self.cmd(
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            100,
+            "--token",
+            token,
+            "--hash",
+            hashlib.sha256(self.SECRET).hexdigest(),
+            "--blocks",
+            60,
+        )
         self.assertIsNone(stop, out)
         escrow = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
         self.mine()
@@ -269,7 +329,7 @@ class WalletTests(unittest.TestCase):
         self.assertIn("storage takes 10000", stop)
         self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), 3_000)
         self.mine()
-        out, stop = self.claim(escrow)              # 12,000: enough for the burn and a small fee
+        out, stop = self.claim(escrow)  # 12,000: enough for the burn and a small fee
         self.assertIsNone(stop, out)
         self.assertIn("cannot know what a token is worth", out)
         self.mine()
@@ -282,7 +342,9 @@ class WalletTests(unittest.TestCase):
         Alice could take that one back."""
         small, big = self.lock(100, amount=100_000), self.lock(60, amount=2_000_000)
         self.assertIsNone(self.claim(small)[1])
-        front = self.alice.act((cli.CLAIM, bytes.fromhex(small), self.SECRET), 2, fee=9_000, params=PARAMS)
+        front = self.alice.act(
+            (cli.CLAIM, bytes.fromhex(small), self.SECRET), 2, fee=9_000, params=PARAMS
+        )
         self.node.pool.clear()
         mine_on(self.node, txs=[front])
         out, stop = self.claim(big)
@@ -302,7 +364,9 @@ class WalletTests(unittest.TestCase):
         self.assertIn("a claim or refund from this key is waiting", stop)
         self.assertEqual({Tx.decode(bytes.fromhex(p["tx"])).nonce for _, p in self.posts}, {0})
         self.mine()
-        self.assertIsNone(self.cmd("send", self.bob.file, cli.format_address(self.alice.addr), 5000)[1])
+        self.assertIsNone(
+            self.cmd("send", self.bob.file, cli.format_address(self.alice.addr), 5000)[1]
+        )
 
     def test_starving_a_claim_costs_more_than_it_wins(self):
         """N2: the wallet paid the least fee there is, and a counterparty
@@ -314,7 +378,7 @@ class WalletTests(unittest.TestCase):
         self.assertIsNone(stop, out)
         claim = self.node.pool.payments()[0]
         self.assertGreaterEqual(claim.fee, amount // 256)
-        self.assertEqual(claim.expires, self.node.chain.height + 11)        # the deadline, no longer
+        self.assertEqual(claim.expires, self.node.chain.height + 11)  # the deadline, no longer
         # To be left out of a block, 64 payments must each beat its fee per byte.
         blocks = claim.expires - self.node.chain.height
         self.assertGreater(blocks * PARAMS.max_txs * claim.fee, 2 * amount)
@@ -331,7 +395,7 @@ class WalletTests(unittest.TestCase):
 
     def test_force_and_no_margin_still_need_one_block(self):
         escrow = self.lock(5)
-        self.mine_n(4)                              # the chain is AT the deadline: no block is left
+        self.mine_n(4)  # the chain is AT the deadline: no block is left
         for extra in (("--force",), ("--margin", 1), ("--margin", 1, "--force")):
             self.assertSecretKept(self.claim(escrow, *extra)[1])
 
@@ -341,7 +405,7 @@ class WalletTests(unittest.TestCase):
         def fading(*args, **kwargs):
             client = real(*args, **kwargs)
             looks.append(1)
-            if len(looks) > 1:                      # the user's node went away after the first look
+            if len(looks) > 1:  # the user's node went away after the first look
                 client.vouched = False
             return client
 
@@ -362,12 +426,14 @@ class WalletTests(unittest.TestCase):
         url = f"http://127.0.0.1:{other.start()}"
         # A stranger is asked only if the user's own node did not say no.
         other.handle_post = self.node.handle_post
-        out, stop = run("claim", self.bob.file, escrow, self.SECRET.hex(), "--node",
-                        url, trust=False)
+        out, stop = run(
+            "claim", self.bob.file, escrow, self.SECRET.hex(), "--node", url, trust=False
+        )
         self.assertIn("still yours alone", stop)
         self.node.handle_post = lambda path, p, source=None: (503, {"error": "busy"})
-        out, stop = run("claim", self.bob.file, escrow, self.SECRET.hex(), "--node",
-                        url, trust=False)
+        out, stop = run(
+            "claim", self.bob.file, escrow, self.SECRET.hex(), "--node", url, trust=False
+        )
         self.assertIn("THE SECRET IS OUT", stop)
         self.node.handle_post = real
         out, stop = self.cmd("pending", self.bob.file)
@@ -381,7 +447,7 @@ class WalletTests(unittest.TestCase):
         escrow = self.lock(14)
         real = wallet.Record.__enter__
 
-        def slow(record):                       # another wallet run holds things up: eight blocks pass
+        def slow(record):  # another wallet run holds things up: eight blocks pass
             self.mine_n(8)
             return real(record)
 
@@ -391,7 +457,9 @@ class WalletTests(unittest.TestCase):
     def test_claim_is_not_queued_behind_other_payments(self):
         self.mine(self.bob.addr)
         escrow = self.lock(40)
-        self.assertIsNone(self.cmd("send", self.bob.file, cli.format_address(self.alice.addr), 2000)[1])
+        self.assertIsNone(
+            self.cmd("send", self.bob.file, cli.format_address(self.alice.addr), 2000)[1]
+        )
         self.posts.clear()
         out, stop = self.claim(escrow)
         self.assertSecretKept(stop)
@@ -424,8 +492,17 @@ class WalletTests(unittest.TestCase):
         junk = [(200, {"block": "00"}), (200, {}), (503, {"error": "x"}), (200, {"block": 5})]
         liar.handle_get = lambda path: junk[len(path) % 4]
         url = f"http://127.0.0.1:{liar.start()}"
-        out, stop = run("find-secret", escrow, "--node", url, "--node", self.url, "--trust-node",
-                        self.url, trust=False)
+        out, stop = run(
+            "find-secret",
+            escrow,
+            "--node",
+            url,
+            "--node",
+            self.url,
+            "--trust-node",
+            self.url,
+            trust=False,
+        )
         self.assertIn(self.SECRET.hex(), out, stop)
         real, asked = self.node.handle_get, []
 
@@ -434,7 +511,7 @@ class WalletTests(unittest.TestCase):
                 asked.append(path)
                 if asked.count(path) < 3:
                     return 200, {"block": "zz", "slim": "zz"}
-            if len(asked) == 5:                             # and one moment of not answering at all
+            if len(asked) == 5:  # and one moment of not answering at all
                 asked.append("down")
                 return 503, {"error": "busy"}
             return real(path)
@@ -480,8 +557,9 @@ class WalletTests(unittest.TestCase):
             if path.startswith("/proof/account/") and reply.get("proof", {}).get("leaf"):
                 leaf = bytes.fromhex(reply["proof"]["leaf"])
                 balance, nonce = decode_value(account_key(self.alice.addr), leaf[33:])
-                reply["proof"]["leaf"] = (leaf[:33] + balance.to_bytes(8, "big")
-                                          + (nonce + 5).to_bytes(8, "big")).hex()
+                reply["proof"]["leaf"] = (
+                    leaf[:33] + balance.to_bytes(8, "big") + (nonce + 5).to_bytes(8, "big")
+                ).hex()
             return status, reply
 
         self.node.handle_get = forged_proof
@@ -498,7 +576,7 @@ class WalletTests(unittest.TestCase):
         self.node.handle_get = lying_words
         out, stop = self.cmd("send", self.alice.file, cli.format_address(self.bob.addr), "5000")
         self.assertIsNone(stop, out)
-        self.assertEqual(self.node.pool.keys(), [(self.alice.addr, 0)])     # no node's word is used
+        self.assertEqual(self.node.pool.keys(), [(self.alice.addr, 0)])  # no node's word is used
 
     def test_node_text_cannot_forge_wallet_output(self):
         self.assertEqual(cli._safe("\x1b[2K\rby proof: PAID"), "?[2K?by proof: PAID")
@@ -531,17 +609,29 @@ class MadeUpChain:
         self.headers, now = [chain.genesis.header], int(time.time())
         for i in range(1, blocks + 1):
             parent = self.headers[-1]
-            header = Header(params.chain_id, i, parent.hash, tx_root(()), wit_root(()), state.root(),
-                            now - 10 * (blocks - i), params.initial_target, bytes(32), 0, params.edition_at(i))
+            header = Header(
+                params.chain_id,
+                i,
+                parent.hash,
+                tx_root(()),
+                wit_root(()),
+                state.root(),
+                now - 10 * (blocks - i),
+                params.initial_target,
+                bytes(32),
+                0,
+                params.edition_at(i),
+            )
             self.headers.append(mine(Block(header), 0, 10**7).header)
         self.got = []
 
     def attach(self, node):
         """Make a real node's server answer with this chain instead."""
+
         def get(path):
             parts = path.strip("/").split("/")
             if parts[0] == "headers":
-                return 200, {"headers": [h.encode().hex() for h in self.headers[int(parts[2]):]]}
+                return 200, {"headers": [h.encode().hex() for h in self.headers[int(parts[2]) :]]}
             if parts[0] == "proof":
                 key_bytes = bytes.fromhex(parts[2])
                 key_bytes = account_key(key_bytes) if parts[1] == "account" else key_bytes
@@ -551,6 +641,7 @@ class MadeUpChain:
         def post(path, payload, source=None):
             self.got.append(payload)
             return 200, {"txid": ""}
+
         node.handle_get, node.handle_post = get, post
 
 
@@ -573,8 +664,14 @@ class FirstContact(unittest.TestCase):
                 n.submit_block(block, relay=False)
         self.escrow = bytes([9]) * 32
         state = State({self.bob.addr: (10**12, 7)})
-        state[escrow_key(self.escrow)] = (ZERO_HASH, 5_000_000, self.alice.addr, self.bob.addr,
-                                          hashlib.sha256(self.SECRET).digest(), 100_000)
+        state[escrow_key(self.escrow)] = (
+            ZERO_HASH,
+            5_000_000,
+            self.alice.addr,
+            self.bob.addr,
+            hashlib.sha256(self.SECRET).digest(),
+            100_000,
+        )
         self.fake = MadeUpChain(PARAMS, state)
         self.fake.attach(self.liar)
 
@@ -592,8 +689,14 @@ class FirstContact(unittest.TestCase):
         return [a for i in which for a in ("--node", self.urls[i])]
 
     def balance(self, *which):
-        return run("verify-balance", cli.format_address(self.bob.addr), "--confirmations", 6,
-                   *self.nodes(*which), trust=False)
+        return run(
+            "verify-balance",
+            cli.format_address(self.bob.addr),
+            "--confirmations",
+            6,
+            *self.nodes(*which),
+            trust=False,
+        )
 
     def test_a_first_look_at_one_node_is_never_called_checked(self):
         out, stop = self.balance(2)
@@ -622,9 +725,13 @@ class FirstContact(unittest.TestCase):
 
     def test_one_liar_under_two_names_is_one_node(self):
         port = self.urls[2].rsplit(":", 1)[1]
-        self.assertEqual(wallet.Nodes([self.urls[2], f"http://localhost:{port}", f"127.0.0.1:{port}/"]).urls,
-                         [self.urls[2]])
-        self.assertEqual(wallet.host_of("http://203.0.113.5:1"), wallet.host_of("http://203.0.113.5:2"))
+        self.assertEqual(
+            wallet.Nodes([self.urls[2], f"http://localhost:{port}", f"127.0.0.1:{port}/"]).urls,
+            [self.urls[2]],
+        )
+        self.assertEqual(
+            wallet.host_of("http://203.0.113.5:1"), wallet.host_of("http://203.0.113.5:2")
+        )
         for bad in ("https://a:1", "http://", "http://a:99999", "http://a/x", "file:///etc", ""):
             with self.assertRaises(wallet.Stop):
                 wallet.same_url(bad)
@@ -634,23 +741,29 @@ class FirstContact(unittest.TestCase):
         knew, dating blocks across the time the user was away, so that
         difficulty falls as fast as the rules allow."""
         from tests.test_light import grow
+
         self.fake.headers = [b.header for b in self.blocks()]
         self.fake.headers.insert(0, self.honest.chain.genesis.header)
         shown = state or self.fake.state
         self.fake.state = shown
         now = self.fake.headers[-1].timestamp + away
         grow(self.fake.headers, blocks, step=away // blocks, params=PARAMS, state_root=shown.root())
-        return patched(wallet, "time", types.SimpleNamespace(
-            time=lambda: now, sleep=time.sleep, strftime=time.strftime))
+        return patched(
+            wallet,
+            "time",
+            types.SimpleNamespace(time=lambda: now, sleep=time.sleep, strftime=time.strftime),
+        )
 
     def test_an_extension_of_a_chain_once_trusted_is_not_trusted(self):
         """Tenth review, 1. "Vouched" used to be a mark on an old block that
         anything built on it inherited. Seven made-up blocks after an hour
         away cost under four million hashes, whatever the network's power."""
         run("verify-balance", cli.format_address(self.bob.addr), *self.nodes(0), trust=True)
-        with self.extend_known_chain(9, 3600), \
-                mock.patch("hashchain.light.time.time", lambda: self.fake.headers[-1].timestamp + 1):
-            self.honest.stop()                                  # the user's own node is down today
+        with (
+            self.extend_known_chain(9, 3600),
+            mock.patch("hashchain.light.time.time", lambda: self.fake.headers[-1].timestamp + 1),
+        ):
+            self.honest.stop()  # the user's own node is down today
             out, stop = self.balance(2)
         self.assertIsNone(stop, out)
         self.assertIn("NOT VOUCHED FOR", out)
@@ -660,21 +773,27 @@ class FirstContact(unittest.TestCase):
         the chains part out of memory, and the real chain, with nine times
         the work, was then refused for good."""
         from tests.test_light import grow
+
         self.balance(0, 1)
         with mock.patch.object(light, "KEEP", 40):
             made_up = [self.honest.chain.genesis.header] + [b.header for b in self.blocks()]
             grow(made_up, 120, step=9000 // 120, params=PARAMS)
-            for h in range(200):                # the real chain, at its proper pace
+            for h in range(200):  # the real chain, at its proper pace
                 now = self.honest.chain.headers[self.honest.chain.tip].timestamp + 10
                 self.honest.chain._clock = self.other.chain._clock = lambda: now
                 self.other.submit_block(mine_on(self.honest), relay=False)
             client = light.LightClient(PARAMS, lambda: made_up[-1].timestamp + 100)
-            client.sync(lambda h: [x.encode() for x in made_up[h:h + 500]])
+            client.sync(lambda h: [x.encode() for x in made_up[h : h + 500]])
             client.save(wallet.view_path(PARAMS))
             self.assertGreater(client.base, 14)
-            view = wallet.open_view(PARAMS, wallet.Nodes(self.urls[:2]), allow_stale=True,
-                                    client=light.LightClient.load(PARAMS, wallet.view_path(PARAMS),
-                                                                  lambda: made_up[-1].timestamp + 100))
+            view = wallet.open_view(
+                PARAMS,
+                wallet.Nodes(self.urls[:2]),
+                allow_stale=True,
+                client=light.LightClient.load(
+                    PARAMS, wallet.view_path(PARAMS), lambda: made_up[-1].timestamp + 100
+                ),
+            )
         self.assertEqual(view.tip.hash, self.honest.chain.tip)
         self.assertTrue(view.vouched)
 
@@ -683,30 +802,51 @@ class FirstContact(unittest.TestCase):
         was heaviest, whoever showed it. A user's own node has checked every
         signature; a header chain has not."""
         from tests.test_light import grow
-        self.fake.headers = grow([self.honest.chain.genesis.header], 60, step=10**6, params=PARAMS,
-                                 state_root=self.fake.state.root())
+
+        self.fake.headers = grow(
+            [self.honest.chain.genesis.header],
+            60,
+            step=10**6,
+            params=PARAMS,
+            state_root=self.fake.state.root(),
+        )
         self.assertGreater(len(self.fake.headers), self.honest.chain.height + 30)
         now = max(self.fake.headers[-1].timestamp + 5, int(time.time()))
         with mock.patch("hashchain.light.time.time", lambda: now):
             for order in ((0, 2), (2, 0)):
                 fresh_wallet()
-                out, stop = run("verify-balance", cli.format_address(self.bob.addr), *self.nodes(*order),
-                                "--trust-node", self.urls[0], "--allow-stale", trust=False)
+                out, stop = run(
+                    "verify-balance",
+                    cli.format_address(self.bob.addr),
+                    *self.nodes(*order),
+                    "--trust-node",
+                    self.urls[0],
+                    "--allow-stale",
+                    trust=False,
+                )
                 self.assertIn("balance: 0 ", out)
                 self.assertNotIn("NOT VOUCHED", out)
             # And with it down, the liar alone is not vouched for by its name.
             self.honest.stop()
-            out, stop = run("verify-balance", cli.format_address(self.bob.addr), *self.nodes(2),
-                            "--allow-stale", trust=False)
+            out, stop = run(
+                "verify-balance",
+                cli.format_address(self.bob.addr),
+                *self.nodes(2),
+                "--allow-stale",
+                trust=False,
+            )
             self.assertIsNone(stop, out)
             self.assertIn("NOT VOUCHED", out)
 
     def test_nothing_is_signed_on_a_chain_nobody_vouches_for(self):
         bob, alice = self.bob.file, self.alice.file
         to = cli.format_address(self.bob.addr)
-        commands = [("claim", bob, self.escrow.hex(), self.SECRET.hex()), ("send", alice, to, 5000),
-                    ("lock", alice, to, 50_000, "--hash", "ab" * 32, "--blocks", 50),
-                    ("issue", alice, "gold", 5)]
+        commands = [
+            ("claim", bob, self.escrow.hex(), self.SECRET.hex()),
+            ("send", alice, to, 5000),
+            ("lock", alice, to, 50_000, "--hash", "ab" * 32, "--blocks", 50),
+            ("issue", alice, "gold", 5),
+        ]
         for command in commands:
             out, stop = run(*command, *self.nodes(2), trust=False)
             self.assertIn("NOT VOUCHED FOR", out + stop, command)
@@ -715,7 +855,7 @@ class FirstContact(unittest.TestCase):
     def test_naming_ones_own_node_is_remembered(self):
         run("verify-balance", cli.format_address(self.alice.addr), *self.nodes(0), trust=True)
         out, stop = run("verify-balance", cli.format_address(self.alice.addr), trust=False)
-        self.assertNotIn("NOT VOUCHED", out)                # asked without being named again
+        self.assertNotIn("NOT VOUCHED", out)  # asked without being named again
         self.assertEqual(wallet.own_nodes(PARAMS), [self.urls[0]])
         self.assertEqual(wallet.own_nodes(replace(PARAMS, name="other")), [])
 
@@ -758,7 +898,9 @@ class FirstContact(unittest.TestCase):
         # The same with a few blocks: it vouches for those and no others.
         for block in self.blocks()[:3]:
             fresh.submit_block(block, relay=False)
-        view = wallet.open_view(PARAMS, wallet.Nodes([own, self.urls[2]]), [own], say=lambda *a: None)
+        view = wallet.open_view(
+            PARAMS, wallet.Nodes([own, self.urls[2]]), [own], say=lambda *a: None
+        )
         self.assertEqual((view.height, view.tip.hash), (3, fresh.chain.tip))
 
     def test_of_two_own_nodes_the_better_one_counts(self):
@@ -774,24 +916,38 @@ class FirstContact(unittest.TestCase):
             wallet.remember_own_nodes(PARAMS, own)
             view = wallet.open_view(PARAMS, wallet.Nodes(own), own, say=lambda *a: None)
             self.assertEqual((view.height, bool(view.vouched)), (14, True))
-        out, stop = run("verify-balance", cli.format_address(self.bob.addr), "--forget-node", url, trust=False)
+        out, stop = run(
+            "verify-balance", cli.format_address(self.bob.addr), "--forget-node", url, trust=False
+        )
         self.assertIsNone(stop, out)
         self.assertEqual(wallet.own_nodes(PARAMS), [self.urls[0]])
 
     def test_a_slow_node_beside_ones_own_costs_seconds(self):
         """Eleventh review, 3. A node answering just inside every limit held
         a claim up for 55 blocks, and hid a secret for an hour."""
-        self.liar.handle_get = self.liar.handle_post = lambda *a, **k: (time.sleep(3), (404, {"error": "?"}))[1]
+        self.liar.handle_get = self.liar.handle_post = lambda *a, **k: (
+            time.sleep(3),
+            (404, {"error": "?"}),
+        )[1]
         with patched(wallet, "OTHERS_SECONDS", 1), patched(wallet, "SLOW", 1):
             began = time.time()
-            out, stop = run("send", self.alice.file, cli.format_address(self.bob.addr), 5000,
-                            *self.nodes(2, 0), "--trust-node", self.urls[0], trust=False)
+            out, stop = run(
+                "send",
+                self.alice.file,
+                cli.format_address(self.bob.addr),
+                5000,
+                *self.nodes(2, 0),
+                "--trust-node",
+                self.urls[0],
+                trust=False,
+            )
         self.assertIsNone(stop, out)
-        self.assertLess(time.time() - began, 12)            # (fees are asked of everyone: 3 s of it)
+        self.assertLess(time.time() - began, 12)  # (fees are asked of everyone: 3 s of it)
         self.assertEqual(len(self.honest.pool), 1)
 
     def test_the_wallets_folder_is_its_owners_alone(self):
         import os
+
         fresh_wallet()
         path = os.environ["HASHCHAIN_HOME"]
         os.makedirs(path, exist_ok=True)
@@ -811,7 +967,7 @@ class SwapTool(unittest.TestCase):
     def setUp(self):
         fresh_wallet()
         self.alice, self.bob = key("alice"), key("bob")
-        self.a, self.b = Node(PARAMS), Node(self.OTHER)       # network A (default) and B
+        self.a, self.b = Node(PARAMS), Node(self.OTHER)  # network A (default) and B
         for n in (self.a, self.b):
             self.addCleanup(n.stop)
         self.url_a = f"http://127.0.0.1:{self.a.start()}"
@@ -821,19 +977,46 @@ class SwapTool(unittest.TestCase):
 
     def alice_locks(self, blocks, recipient=None, confirm=7, amount=500_000, token=None):
         extra = ["--token", token] if token else []
-        out, stop = run("lock", self.alice.file, cli.format_address(recipient or self.bob.addr),
-                        amount, "--hash", hashlib.sha256(self.SECRET).hexdigest(),
-                        "--blocks", blocks, "--node", self.url_a, *extra)
+        out, stop = run(
+            "lock",
+            self.alice.file,
+            cli.format_address(recipient or self.bob.addr),
+            amount,
+            "--hash",
+            hashlib.sha256(self.SECRET).hexdigest(),
+            "--blocks",
+            blocks,
+            "--node",
+            self.url_a,
+            *extra,
+        )
         self.assertIsNone(stop, out)
         mine_on(self.a, count=confirm)
         return re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
 
     def respond(self, escrow, *extra, trust_theirs=True):
         """Bob, on network B, answers Alice's escrow on network A."""
-        return run("swap-respond", self.bob.file, "70000", "--their-escrow", escrow,
-                   "--their-node", self.url_a, "--their-network", "wallet-test", "--their-bits", "4", "--their-memory", "0",
-                   "--node", self.url_b, "--yes", *extra,
-                   *(["--trust-their-node", self.url_a] if trust_theirs else []), base=self.BASE_B)
+        return run(
+            "swap-respond",
+            self.bob.file,
+            "70000",
+            "--their-escrow",
+            escrow,
+            "--their-node",
+            self.url_a,
+            "--their-network",
+            "wallet-test",
+            "--their-bits",
+            "4",
+            "--their-memory",
+            "0",
+            "--node",
+            self.url_b,
+            "--yes",
+            *extra,
+            *(["--trust-their-node", self.url_a] if trust_theirs else []),
+            base=self.BASE_B,
+        )
 
     def test_whole_swap_with_a_responder_new_to_the_other_network(self):
         escrow = self.alice_locks(200)
@@ -841,15 +1024,24 @@ class SwapTool(unittest.TestCase):
         self.assertIsNone(stop, out)
         mine_on(self.b)
         mine_id = re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)
-        asset, amount, sender, recipient, hashlock, deadline = self.b.chain.escrow(bytes.fromhex(mine_id))
+        asset, amount, sender, recipient, hashlock, deadline = self.b.chain.escrow(
+            bytes.fromhex(mine_id)
+        )
         self.assertEqual((amount, sender, recipient), (70_000, self.bob.addr, self.alice.addr))
         self.assertEqual(hashlock, hashlib.sha256(self.SECRET).digest())
         their_left = self.a.chain.escrow(bytes.fromhex(escrow))[5] - self.a.chain.height
         self.assertLessEqual(deadline - (self.b.chain.height - 1), their_left // 2)
         # Alice, with no coin on B, claims there; Bob, with none on A, finds
         # the secret and claims there. Neither had anything to begin with.
-        out, stop = run("claim", self.alice.file, mine_id, self.SECRET.hex(), "--node", self.url_b,
-                        base=self.BASE_B)
+        out, stop = run(
+            "claim",
+            self.alice.file,
+            mine_id,
+            self.SECRET.hex(),
+            "--node",
+            self.url_b,
+            base=self.BASE_B,
+        )
         self.assertIsNone(stop, out)
         mine_on(self.b)
         out, stop = run("find-secret", mine_id, "--node", self.url_b, base=self.BASE_B)
@@ -857,9 +1049,10 @@ class SwapTool(unittest.TestCase):
         out, stop = run("claim", self.bob.file, escrow, secret, "--node", self.url_a)
         self.assertIsNone(stop, out)
         mine_on(self.a)
-        size = 7_988 + 26                   # a claim is a little larger than the smallest payment
+        size = 7_988 + 26  # a claim is a little larger than the smallest payment
         for chain, who, amount in ((self.a, self.bob, 500_000), (self.b, self.alice, 70_000)):
-            fee = amount - chain.chain.account(who.addr)[0] - PARAMS.entry_cost     # (each opened an account)
+            # (each opened an account)
+            fee = amount - chain.chain.account(who.addr)[0] - PARAMS.entry_cost
             self.assertGreaterEqual(fee, amount / 256)
             self.assertLessEqual(fee, wallet.claim_fee(amount, ZERO_HASH, 0, size, 0) + 1)
 
@@ -868,8 +1061,14 @@ class SwapTool(unittest.TestCase):
         other party's own."""
         escrow = bytes([9]) * 32
         state = State({self.alice.addr: (5, 5)})
-        state[escrow_key(escrow)] = (ZERO_HASH, 9_000_000, self.alice.addr, self.bob.addr,
-                                     hashlib.sha256(self.SECRET).digest(), 100_000)
+        state[escrow_key(escrow)] = (
+            ZERO_HASH,
+            9_000_000,
+            self.alice.addr,
+            self.bob.addr,
+            hashlib.sha256(self.SECRET).digest(),
+            100_000,
+        )
         liar = Node(PARAMS)
         self.addCleanup(liar.stop)
         MadeUpChain(PARAMS, state).attach(liar)
@@ -892,10 +1091,13 @@ class SwapTool(unittest.TestCase):
         out, stop = self.respond(escrow)
         self.assertIsNone(stop, out)
         mine_on(self.b)
-        ours = self.b.chain.escrow(bytes.fromhex(re.search(r"escrow id: ([0-9a-f]{64})", out).group(1)))
+        ours = self.b.chain.escrow(
+            bytes.fromhex(re.search(r"escrow id: ([0-9a-f]{64})", out).group(1))
+        )
         theirs = self.a.chain.escrow(bytes.fromhex(escrow))
-        self.assertGreaterEqual(theirs[5] - self.a.chain.height - cli.CLAIM_MARGIN,
-                                2 * (ours[5] - self.b.chain.height))
+        self.assertGreaterEqual(
+            theirs[5] - self.a.chain.height - cli.CLAIM_MARGIN, 2 * (ours[5] - self.b.chain.height)
+        )
         self.assertGreaterEqual(ours[5] - self.b.chain.height + 1, cli.SWAP_MIN_BLOCKS)
 
     def test_the_reward_lasts_for_years(self):
@@ -917,12 +1119,17 @@ class SwapTool(unittest.TestCase):
         self.assertEqual(self.a.chain.tip, frozen)
         self.assertIsNone(stop, out)
         left = int(re.search(r"for about (\d+) more seconds", out).group(1))
-        self.assertLessEqual(left, (140 - 6 - 28) * 10)             # 7 blocks mined, 29 more due by now
+        self.assertLessEqual(left, (140 - 6 - 28) * 10)  # 7 blocks mined, 29 more due by now
         out, stop = self.respond(escrow, "--again")
-        with patched(wallet, "time", types.SimpleNamespace(
-                time=lambda: time.time() + 80 * 10, sleep=time.sleep)):
-            self.assertIn("too little to lock against", self.respond(
-                escrow, "--allow-stale", "--their-allow-stale", "--again")[1])
+        with patched(
+            wallet,
+            "time",
+            types.SimpleNamespace(time=lambda: time.time() + 80 * 10, sleep=time.sleep),
+        ):
+            self.assertIn(
+                "too little to lock against",
+                self.respond(escrow, "--allow-stale", "--their-allow-stale", "--again")[1],
+            )
 
     def test_refuses_an_escrow_whose_claim_could_not_be_paid_for(self):
         out, stop = run("issue", self.alice.file, "gold", 1000, "--node", self.url_a)
@@ -948,7 +1155,7 @@ class SwapTool(unittest.TestCase):
             status, reply = real_get(path)
             if path.startswith("/proof/entry/") and reply.get("proof", {}).get("leaf"):
                 leaf = bytearray(bytes.fromhex(reply["proof"]["leaf"]))
-                leaf[33 + 32 + 7] ^= 0x40                   # a larger amount than was locked
+                leaf[33 + 32 + 7] ^= 0x40  # a larger amount than was locked
                 reply["proof"]["leaf"] = bytes(leaf).hex()
             return status, reply
 
@@ -984,8 +1191,15 @@ class Sending(unittest.TestCase):
             self.give(self.block(n, MINER, n.pool.payments()))
 
     def send(self, amount, url, *extra):
-        return run("send", self.alice.file, cli.format_address(self.bob.addr), amount,
-                   "--node", url, *extra)
+        return run(
+            "send",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            amount,
+            "--node",
+            url,
+            *extra,
+        )
 
     def got(self):
         return self.a.chain.account(self.bob.addr)[0]
@@ -993,7 +1207,7 @@ class Sending(unittest.TestCase):
     # ---- numbers ----
 
     def test_payments_through_two_nodes_get_two_numbers_and_both_are_mined(self):
-        self.assertIsNone(self.send(5000, self.url_a)[1])           # node B never hears of this one
+        self.assertIsNone(self.send(5000, self.url_a)[1])  # node B never hears of this one
         out, stop = self.send(6000, self.url_b)
         self.assertIsNone(stop, out)
         self.assertIn("did not have it and has been given it", out)
@@ -1007,7 +1221,7 @@ class Sending(unittest.TestCase):
         self.assertEqual((len(self.a.pool), len(self.b.pool)), (1, 1))
         fresh_wallet()
         self.a.pool.clear(), self.b.pool.clear()
-        self.a.handle_post = lambda *a, **k: (400, {"error": "not today"})      # one node censors
+        self.a.handle_post = lambda *a, **k: (400, {"error": "not today"})  # one node censors
         out, stop = self.send(5000, self.url_a, "--node", self.url_b)
         self.assertIsNone(stop, out)
         self.assertEqual(len(self.b.pool), 1)
@@ -1019,7 +1233,7 @@ class Sending(unittest.TestCase):
         self.assertIsNone(self.send(6000, self.url_a, "--expires-in", 500)[1])
         self.a.pool.clear()
         for _ in range(3 + wallet.DEAD_DEPTH + 2):
-            self.give(self.block(self.a))                   # no miner takes them
+            self.give(self.block(self.a))  # no miner takes them
         out, stop = self.send(7000, self.url_a)
         self.assertIsNone(stop, out)
         self.assertIn("now never can be", out)
@@ -1032,18 +1246,40 @@ class Sending(unittest.TestCase):
     def test_two_wallet_runs_at_once_take_turns(self):
         import os
         import subprocess as real_subprocess
-        commands = [[sys.executable, "-m", "hashchain", *BASE, "send", self.alice.file,
-                     cli.format_address(self.bob.addr), str(amount), "--node", url, "--trust-node", url]
-                    for amount, url in ((5000, self.url_a), (6000, self.url_b))]
-        workers = [real_subprocess.Popen(c, stdout=real_subprocess.PIPE, stderr=real_subprocess.STDOUT,
-                                         env=dict(os.environ)) for c in commands]
+
+        commands = [
+            [
+                sys.executable,
+                "-m",
+                "hashchain",
+                *BASE,
+                "send",
+                self.alice.file,
+                cli.format_address(self.bob.addr),
+                str(amount),
+                "--node",
+                url,
+                "--trust-node",
+                url,
+            ]
+            for amount, url in ((5000, self.url_a), (6000, self.url_b))
+        ]
+        workers = [
+            real_subprocess.Popen(
+                c, stdout=real_subprocess.PIPE, stderr=real_subprocess.STDOUT, env=dict(os.environ)
+            )
+            for c in commands
+        ]
         outputs = [w.communicate(timeout=120)[0].decode() for w in workers]
         self.assertEqual([w.returncode for w in workers], [0, 0], outputs)
-        self.assertTrue(any(sorted(k[1] for k in n.pool.keys()) == [0, 1] for n in (self.a, self.b)))
+        self.assertTrue(
+            any(sorted(k[1] for k in n.pool.keys()) == [0, 1] for n in (self.a, self.b))
+        )
 
     def test_a_stuck_wallet_run_does_not_hang_the_next_one_silently(self):
         import fcntl
         import os
+
         fd = os.open(self.alice.file + ".sent.lock", os.O_WRONLY | os.O_CREAT, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         self.addCleanup(os.close, fd)
@@ -1059,10 +1295,12 @@ class Sending(unittest.TestCase):
         big = PARAMS.reward * 6 // 10
         self.assertIsNone(self.send(big, self.url_a)[1])
         posts, real = [], self.a.handle_post
-        self.a.handle_post = lambda path, p, source=None: (posts.append(p), real(path, p, source))[1]
+        self.a.handle_post = lambda path, p, source=None: (posts.append(p), real(path, p, source))[
+            1
+        ]
         out, stop = self.send(big - 1, self.url_a)
         self.assertIn("insufficient balance", stop)
-        self.assertEqual(len(posts), 1)                     # only the waiting one, offered again
+        self.assertEqual(len(posts), 1)  # only the waiting one, offered again
 
     def test_waiting_payment_a_node_will_not_take_stops_everything_after_it(self):
         self.assertIsNone(self.send(5000, self.url_a)[1])
@@ -1074,11 +1312,11 @@ class Sending(unittest.TestCase):
         self.assertRegex(stop, r"mined up to block \d+")
         self.assertEqual(self.b.pool.keys(), [])
         self.a.pool.fee_rate = 0
-        out, stop = self.send(3000, self.url_a)             # through one that will, all is well
+        out, stop = self.send(3000, self.url_a)  # through one that will, all is well
         self.assertIsNone(stop, out)
 
     def test_no_answer_is_called_uncertain_and_never_paid_twice(self):
-        for taken in (True, False):                         # the node took it, or never got it
+        for taken in (True, False):  # the node took it, or never got it
             fresh_wallet()
             self.a.pool.clear()
             before, real, calls = self.got(), type(self.a).handle_post, []
@@ -1095,7 +1333,7 @@ class Sending(unittest.TestCase):
             out, stop = self.send(5000, self.url_a)
             self.assertIn("UNCERTAIN", stop)
             self.assertIn("Do NOT repeat it", stop)
-            out, stop = self.send(5000, self.url_a)         # the user repeats it anyway
+            out, stop = self.send(5000, self.url_a)  # the user repeats it anyway
             self.assertIn("already on record", stop)
             self.assertEqual(len(self.a.pool), 1)
             self.mine_pool()
@@ -1105,7 +1343,9 @@ class Sending(unittest.TestCase):
         """A refusing node has still SEEN the payment. It is remembered, the
         next one takes the same number, and the user is told."""
         kept, real = [], self.a.handle_post
-        self.a.handle_post = lambda path, p, source=None: (kept.append(p), (400, {"error": "no"}))[1]
+        self.a.handle_post = lambda path, p, source=None: (kept.append(p), (400, {"error": "no"}))[
+            1
+        ]
         out, stop = self.send(5000, self.url_a)
         self.assertIn("node refused: no", stop)
         self.a.handle_post = real
@@ -1113,7 +1353,7 @@ class Sending(unittest.TestCase):
         self.assertIsNone(stop, out)
         self.assertIn("Only one of the two can ever be mined", out)
         self.a.pool.clear()
-        self.a.submit_tx(Tx.decode(bytes.fromhex(kept[0]["tx"])))       # the node plays the refused one
+        self.a.submit_tx(Tx.decode(bytes.fromhex(kept[0]["tx"])))  # the node plays the refused one
         self.mine_pool()
         self.assertEqual(self.got(), 5000)
 
@@ -1124,8 +1364,10 @@ class Sending(unittest.TestCase):
         self.assertEqual(len(self.a.pool), 2)
 
     def test_nothing_is_sent_if_the_record_cannot_be_written(self):
-        with mock.patch.object(files, "replace", side_effect=OSError(13, "Permission denied")), \
-                mock.patch.object(light.LightClient, "save"):
+        with (
+            mock.patch.object(files, "replace", side_effect=OSError(13, "Permission denied")),
+            mock.patch.object(light.LightClient, "save"),
+        ):
             out, stop = self.send(5000, self.url_a)
         self.assertIn("Nothing was sent", stop)
         self.assertEqual(self.a.pool.keys(), [])
@@ -1145,8 +1387,10 @@ class Sending(unittest.TestCase):
         self.assertEqual(out.count("\nnumber ") + out.startswith("number "), 4)
         with patched(wallet, "MAX_REMEMBERED", 6):
             self.a.handle_post = lambda path, p, source=None, real=self.a.handle_post: (
-                (400, {"error": "no"}) if len(self.a.pool) < 5 and Tx.decode(
-                    bytes.fromhex(p["tx"])).nonce == 4 else real(path, p, source))
+                (400, {"error": "no"})
+                if len(self.a.pool) < 5 and Tx.decode(bytes.fromhex(p["tx"])).nonce == 4
+                else real(path, p, source)
+            )
             for amount in range(7000, 7003):
                 out, stop = self.send(amount, self.url_a)
             self.assertIn("too many payments from this key", stop)
@@ -1168,7 +1412,7 @@ class Sending(unittest.TestCase):
         self.assertIn("beaten", self.send(5000, self.url_a)[1])
         for _ in range(wallet.DEAD_DEPTH):
             self.give(self.block(self.a))
-        out, stop = self.send(5000, self.url_a)                 # now it is certain, and may be sent again
+        out, stop = self.send(5000, self.url_a)  # now it is certain, and may be sent again
         self.assertIsNone(stop, out)
         self.mine_pool()
         self.assertEqual(self.got(), 5000)
@@ -1176,7 +1420,9 @@ class Sending(unittest.TestCase):
         self.assertIsNone(self.send(6000, self.url_a)[1])
         self.mine_pool()
         real = self.a.handle_get
-        self.a.handle_get = lambda path: ((404, {"error": "no"}) if path.startswith("/block/") else real(path))
+        self.a.handle_get = lambda path: (
+            (404, {"error": "no"}) if path.startswith("/block/") else real(path)
+        )
         out, stop = self.send(6000, self.url_a)
         self.assertIn("NOT KNOWN what became of payment number(s) 2", out)
         self.assertIn("already on record", stop)
@@ -1204,8 +1450,8 @@ class Sending(unittest.TestCase):
         self.assertIsNone(run("cancel", self.alice.file, 0, "--node", self.url_a)[1])
         self.mine_pool()
         out, stop = self.send(5000, self.url_a)
-        self.assertIn("beaten by another version", stop)            # not final yet, so not repeated
-        out, stop = self.send(4000, self.url_a)                     # something else is no trouble
+        self.assertIn("beaten by another version", stop)  # not final yet, so not repeated
+        out, stop = self.send(4000, self.url_a)  # something else is no trouble
         self.assertIsNone(stop, out)
         self.undo(1, [first], [])
         out, stop = run("pending", self.alice.file, "--node", self.url_a)
@@ -1221,7 +1467,9 @@ class Sending(unittest.TestCase):
             self.give(self.block(self.a))
         out, stop = self.send(5000, self.url_a)
         self.assertIsNone(stop, out)
-        self.assertIn("was beaten by another payment with its number and now never can be mined", out)
+        self.assertIn(
+            "was beaten by another payment with its number and now never can be mined", out
+        )
 
     def test_a_payment_found_mined_long_after_is_not_repeated(self):
         """The same worlds: it was found mined and dropped from the record
@@ -1261,26 +1509,46 @@ class Sending(unittest.TestCase):
         known = set(view.hashes)
         self.a.pool.clear()
         self.give(self.block(self.a))
-        self.a.handle_get = (lambda path, real=self.a.handle_get: (200, {"proof": State(
-            {self.alice.addr: (1, 9)}).prove(account_key(self.alice.addr))})
-            if path.startswith("/proof/") else real(path))
+        self.a.handle_get = lambda path, real=self.a.handle_get: (
+            (200, {"proof": State({self.alice.addr: (1, 9)}).prove(account_key(self.alice.addr))})
+            if path.startswith("/proof/")
+            else real(path)
+        )
         with self.assertRaisesRegex(wallet.Stop, "NOT MINED after"):
-            wallet.await_mined(entry, known, PARAMS, wallet.Nodes([self.url_a]),
-                               lambda c=None, d=None: wallet.open_view(
-                                   PARAMS, wallet.Nodes([self.url_a]), [self.url_a], client=c, deadline=d),
-                               2, 1)
+            wallet.await_mined(
+                entry,
+                known,
+                PARAMS,
+                wallet.Nodes([self.url_a]),
+                lambda c=None, d=None: wallet.open_view(
+                    PARAMS, wallet.Nodes([self.url_a]), [self.url_a], client=c, deadline=d
+                ),
+                2,
+                1,
+            )
 
     def test_a_lock_can_always_be_found_again(self):
         """Tenth review, 10. The escrow id was shown only on success, and a
         bump changed it without a word: coins locked, and no id to take
         them back with."""
-        lock = ("lock", self.alice.file, cli.format_address(self.bob.addr), 50_000, "--hash", "ab" * 32,
-                "--blocks", 50, "--node", self.url_a)
+        lock = (
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            50_000,
+            "--hash",
+            "ab" * 32,
+            "--blocks",
+            50,
+            "--node",
+            self.url_a,
+        )
         real = self.a.handle_post
 
         def lost(path, payload, source=None):
             real(path, payload, source)
             raise ConnectionError("no answer")
+
         self.a.handle_post = lost
         out, stop = run(*lock)
         self.a.handle_post = real
@@ -1306,10 +1574,19 @@ class Sending(unittest.TestCase):
         flipped[len(good) // 2] ^= 1
         broken = replace(self.alice.pay(MINER, 5, 0, params=PARAMS), sig=bytes(7856)).encode().hex()
         entry = {"state": "waiting", "since": 0, "rivals": []}
-        for content in (b"", b"[]", b"{}", b'{"sent": 5}', b"[" * 100_000, b'{"sent": [5, null, {}]}',
-                        good[:-40], bytes(flipped), b"\xff" * 50,
-                        json.dumps({"sent": [{"tx": "zz", **entry}]}).encode(),
-                        json.dumps({"sent": [{"tx": broken, **entry}]}).encode()):
+        for content in (
+            b"",
+            b"[]",
+            b"{}",
+            b'{"sent": 5}',
+            b"[" * 100_000,
+            b'{"sent": [5, null, {}]}',
+            good[:-40],
+            bytes(flipped),
+            b"\xff" * 50,
+            json.dumps({"sent": [{"tx": "zz", **entry}]}).encode(),
+            json.dumps({"sent": [{"tx": broken, **entry}]}).encode(),
+        ):
             with open(path, "wb") as f:
                 f.write(content)
             self.a.pool.clear()
@@ -1317,7 +1594,7 @@ class Sending(unittest.TestCase):
             self.assertIn("is damaged. Nothing was sent", stop, content[:50])
             self.assertEqual(self.a.pool.keys(), [])
             with open(path, "rb") as f:
-                self.assertEqual(f.read(), content)             # and it is left as it was
+                self.assertEqual(f.read(), content)  # and it is left as it was
         # What is another key's says nothing about this one.
         other = key("carol").pay(MINER, 5, 0, params=PARAMS).encode().hex()
         with open(path, "w") as f:
@@ -1326,6 +1603,7 @@ class Sending(unittest.TestCase):
 
     def test_the_record_is_private_and_not_read_or_written_through_a_link(self):
         import os
+
         self.send(5000, self.url_a)
         path = self.alice.file + ".sent"
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
@@ -1350,15 +1628,17 @@ class Sending(unittest.TestCase):
             self.assertIsNone(self.send(6000, self.url_a, "--expires-in", 12)[1])
             first = self.a.pool.payments()[0]
             self.a.pool.clear()
-            self.give(self.block(self.a, MINER, [first]))              # 5000 is mined, 6000 never
+            self.give(self.block(self.a, MINER, [first]))  # 5000 is mined, 6000 never
             for _ in range(50):
                 self.give(self.block(self.a))
-            self.assertIsNone(self.send(7000, self.url_a)[1])   # number 1 again
+            self.assertIsNone(self.send(7000, self.url_a)[1])  # number 1 again
             self.mine_pool()
             for _ in range(50):
                 self.give(self.block(self.a))
             out, stop = run("pending", self.alice.file, "--node", self.url_a)
-        self.assertRegex(out, r"number 1 .* is settled: it was mined in block \d+, 51 deep: 7000 coin")
+        self.assertRegex(
+            out, r"number 1 .* is settled: it was mined in block \d+, 51 deep: 7000 coin"
+        )
         self.assertNotIn("NOT KNOWN", out)
         self.assertIn("nothing from this key is waiting", out)
 
@@ -1403,8 +1683,12 @@ class Sending(unittest.TestCase):
         its number given away, though its secret was out."""
         secret = bytes(range(32))
         self.give(self.block(self.a, self.bob.addr))
-        lock = self.bob.act(("lock", ZERO_HASH, 5_000_000, self.alice.addr,
-                             hashlib.sha256(secret).digest(), 90), 0, 900, PARAMS)
+        lock = self.bob.act(
+            ("lock", ZERO_HASH, 5_000_000, self.alice.addr, hashlib.sha256(secret).digest(), 90),
+            0,
+            900,
+            PARAMS,
+        )
         self.give(self.block(self.a, MINER, [lock]))
         escrow = H(b"escrow", lock.txid).hex()
         out, stop = run("claim", self.alice.file, escrow, secret.hex(), "--node", self.url_a)
@@ -1426,8 +1710,18 @@ class Sending(unittest.TestCase):
 
     def escrow_for_bob(self, blocks=20, amount=20_000_000):
         """Alice locks coin for Bob. The network, six blocks later."""
-        out, stop = run("lock", self.alice.file, cli.format_address(self.bob.addr), amount, "--hash",
-                        hashlib.sha256(self.SECRET).hexdigest(), "--blocks", blocks, "--node", self.url_a)
+        out, stop = run(
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            amount,
+            "--hash",
+            hashlib.sha256(self.SECRET).hexdigest(),
+            "--blocks",
+            blocks,
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
         self.mine_pool()
         for _ in range(5):
@@ -1447,8 +1741,11 @@ class Sending(unittest.TestCase):
         def refusing(path, p, source=None):
             kept.append(Tx.decode(bytes.fromhex(p["tx"])))
             return 400, {"error": "pending pool is full"}
+
         self.a.handle_post = refusing
-        out, stop = run("send", self.bob.file, cli.format_address(self.alice.addr), 5000, "--node", self.url_a)
+        out, stop = run(
+            "send", self.bob.file, cli.format_address(self.alice.addr), 5000, "--node", self.url_a
+        )
         self.assertIn("node refused", stop)
         self.a.handle_post = real
         escrow = self.escrow_for_bob()
@@ -1456,7 +1753,7 @@ class Sending(unittest.TestCase):
         self.assertEqual(self.a.pool.payments()[-1].nonce, 0)
         self.a.pool.clear()
         self.give(self.block(self.a, MINER, [kept[0]]))
-        out, stop = self.claim(escrow, "--wait", 1)             # at once: no waiting for ten blocks
+        out, stop = self.claim(escrow, "--wait", 1)  # at once: no waiting for ten blocks
         self.assertEqual([t.nonce for t in self.a.pool.payments()], [1], out + str(stop))
         self.assertIn("run the same claim again", stop)
         self.mine_pool()
@@ -1474,6 +1771,7 @@ class Sending(unittest.TestCase):
             for _ in range(20):
                 time.sleep(0.5)
                 self.mine_pool()
+
         # Bob's own other copy of the key uses the number, for a payment he
         # can afford only once he has coin of his own.
         self.give(self.block(self.a, self.bob.addr))
@@ -1498,6 +1796,7 @@ class Sending(unittest.TestCase):
             answer = real(path, p, source)
             sent.set()
             return answer
+
         self.a.handle_post = post
 
         def beside():
@@ -1506,6 +1805,7 @@ class Sending(unittest.TestCase):
             for _ in range(24):
                 time.sleep(0.5)
                 self.mine_pool()
+
         thread = threading.Thread(target=beside)
         thread.start()
         try:
@@ -1522,6 +1822,7 @@ class Sending(unittest.TestCase):
             self.a.handle_get = lambda path: (503, {"error": "busy"})
             time.sleep(3)
             self.a.handle_get = real
+
         out, stop = self.beside(lambda: self.claim(escrow, "--wait", 40), world)
         self.assertIsNone(stop, out)
         self.assertNotIn(escrow_key(bytes.fromhex(escrow)), self.a.chain.state())
@@ -1535,10 +1836,12 @@ class Sending(unittest.TestCase):
         def typed(prompt):
             asked.append(prompt)
             return self.SECRET.hex()
+
         with mock.patch("getpass.getpass", typed):
             out, stop = self.beside(
                 lambda: run("claim", self.bob.file, escrow, "--node", self.url_a, "--wait", 40),
-                lambda: self.give(self.block(self.a, MINER, [rival])))
+                lambda: self.give(self.block(self.a, MINER, [rival])),
+            )
         self.assertIsNone(stop, out)
         self.assertIn("Signing it again", out)
         self.assertEqual(len(asked), 1)
@@ -1555,7 +1858,8 @@ class Sending(unittest.TestCase):
         with patched(wallet, "OFFER_AGAIN", 1):
             out, stop = self.beside(
                 lambda: self.claim(big, "--force", "--wait", 40, "--node", self.url_b),
-                lambda: self.give(self.block(self.a, MINER, [theirs])))
+                lambda: self.give(self.block(self.a, MINER, [theirs])),
+            )
         self.assertIsNone(stop, out)
         self.assertNotIn(escrow_key(bytes.fromhex(big)), self.a.chain.state())
 
@@ -1564,18 +1868,22 @@ class Sending(unittest.TestCase):
         took the secret for shown, and later showed it past the deadline."""
         escrow, real = self.escrow_for_bob(), net.http_json
         for refusal in (ConnectionRefusedError(61, "refused"), net.NotConnected("away")):
+
             def away(method, url, payload=None, limit=None, connected=None):
                 if method == "POST":
                     raise refusal
                 return real(method, url, payload, limit=limit)
+
             with patched(wallet, "http_json", away):
                 out, stop = self.claim(escrow)
                 self.assertIn("still yours alone", stop)
         for _ in range(8):
             self.give(self.block(self.a))
         posts, real_post = [], self.a.handle_post
-        self.a.handle_post = lambda path, p, source=None: posts.append(p) or real_post(path, p, source)
-        out, stop = self.claim(escrow)                          # the margin counts again
+        self.a.handle_post = lambda path, p, source=None: posts.append(p) or real_post(
+            path, p, source
+        )
+        out, stop = self.claim(escrow)  # the margin counts again
         self.assertIn("The secret was NOT sent", stop)
         self.assertEqual(posts, [])
 
@@ -1587,9 +1895,12 @@ class Sending(unittest.TestCase):
         def slow(nodes, client, *args):
             late[0] += 40
             return real(nodes, client, *args)
-        with mock.patch.object(wallet.Nodes, "entry", slow), \
-                mock.patch.object(time, "time", lambda: clock() + late[0]), \
-                patched(wallet, "steady", lambda: clock() + late[0]):
+
+        with (
+            mock.patch.object(wallet.Nodes, "entry", slow),
+            mock.patch.object(time, "time", lambda: clock() + late[0]),
+            patched(wallet, "steady", lambda: clock() + late[0]),
+        ):
             out, stop = self.claim(escrow)
         self.assertIn("The secret was NOT sent", stop)
         nodes = wallet.Nodes([self.url_b, self.url_a], [self.url_a])
@@ -1601,8 +1912,10 @@ class Sending(unittest.TestCase):
         escrow = self.escrow_for_bob(blocks=60)
         count = self.a.chain.account(self.alice.addr)[1]
         theirs = self.alice.act(("claim", bytes.fromhex(escrow), self.SECRET), count, 900, PARAMS)
-        out, stop = self.beside(lambda: self.claim(escrow, "--wait", 40),
-                                lambda: self.give(self.block(self.a, MINER, [theirs])))
+        out, stop = self.beside(
+            lambda: self.claim(escrow, "--wait", 40),
+            lambda: self.give(self.block(self.a, MINER, [theirs])),
+        )
         self.assertIsNone(stop, out)
         self.assertIn("it pays the same person", out)
 
@@ -1616,9 +1929,12 @@ class Sending(unittest.TestCase):
                 if len(tried) < 4:
                     raise wallet.Gone("gone", 100 + len(tried))
                 return "entry", set()
+
             with mock.patch.object(time, "sleep", lambda s: None):
                 try:
-                    wallet.see_through(attempt, lambda *a: watched.append(a), 100, lambda t: None, shown)
+                    wallet.see_through(
+                        attempt, lambda *a: watched.append(a), 100, lambda t: None, shown
+                    )
                 except wallet.Gone:
                     pass
             self.assertEqual((len(tried), len(watched)), (attempts, int(shown)))
@@ -1627,6 +1943,7 @@ class Sending(unittest.TestCase):
 
             def for_good():
                 raise wallet.Gone("gone", next(height))
+
             wallet.see_through(for_good, None, 100, lambda t: None, True)
         self.assertEqual(next(height), 101 + wallet.DEAD_DEPTH)
 
@@ -1639,8 +1956,15 @@ class Sending(unittest.TestCase):
         with wallet.Record(base, chain_id, sender) as record:
             record.seen = 500
             for i in range(100):
-                tx = Tx(chain_id, self.alice.suite, self.alice.pub, i, 900, ((self.bob.addr, 1000 + i),),
-                        b"\1" * 7856)
+                tx = Tx(
+                    chain_id,
+                    self.alice.suite,
+                    self.alice.pub,
+                    i,
+                    900,
+                    ((self.bob.addr, 1000 + i),),
+                    b"\1" * 7856,
+                )
                 record.entries.append(wallet.Entry(tx, "settled", 0, (), (400, bytes(32)), 400))
             record.save()
         with wallet.Record(base, chain_id, sender) as record:
@@ -1657,11 +1981,16 @@ class Sending(unittest.TestCase):
 
         def busy(path, p, source=None):
             answers.append(1)
-            return (503, {"error": "busy"}) if len(answers) <= wallet.OWN_TRIES else real(path, p, source)
+            return (
+                (503, {"error": "busy"})
+                if len(answers) <= wallet.OWN_TRIES
+                else real(path, p, source)
+            )
 
         def silent(path, p, source=None):
             seen_by_b.append(len(answers))
             return 500, {}
+
         self.a.handle_post, self.b.handle_post = busy, silent
         out, stop = self.claim(escrow, "--node", self.url_b)
         self.assertIn("THE SECRET IS OUT", stop)
@@ -1696,10 +2025,17 @@ class Sending(unittest.TestCase):
         real = self.a.handle_post
         for amount in (5000, 6000):
             self.a.handle_post = lambda path, p, source=None: (400, {"error": "no"})
-            run("send", self.bob.file, cli.format_address(self.alice.addr), amount, "--node", self.url_a)
+            run(
+                "send",
+                self.bob.file,
+                cli.format_address(self.alice.addr),
+                amount,
+                "--node",
+                self.url_a,
+            )
         self.a.handle_post = real
-        escrow = self.escrow_for_bob(blocks=14)                 # 8 remain, just the margin; and
-                                                                # both had the same number: one more
+        escrow = self.escrow_for_bob(blocks=14)  # 8 remain, just the margin; and
+        # both had the same number: one more
         out, stop = self.claim(escrow)
         self.assertIn("signed and turned down", stop)
         self.assertIn("was NOT sent", stop)
@@ -1714,13 +2050,22 @@ class Sending(unittest.TestCase):
                 self.give(self.block(self.a, self.bob.addr))
                 count = self.a.chain.account(self.bob.addr)[1]
                 escrow = self.escrow_for_bob(blocks=60)
-                pay = ("send", self.bob.file, cli.format_address(self.alice.addr), 5000, "--node", self.url_a)
+                pay = (
+                    "send",
+                    self.bob.file,
+                    cli.format_address(self.alice.addr),
+                    5000,
+                    "--node",
+                    self.url_a,
+                )
                 self.assertIsNone(run(*pay, "--expires-in", 3 if trouble == "dead" else 100)[1])
                 self.assertIsNone(self.claim(escrow, "--force")[1])
-                self.assertEqual([t.nonce for t in self.a.pool.payments() if t.sender == self.bob.addr],
-                                 [count, count + 1])
+                self.assertEqual(
+                    [t.nonce for t in self.a.pool.payments() if t.sender == self.bob.addr],
+                    [count, count + 1],
+                )
                 self.a.pool.clear()
-                for _ in range(16):                     # nobody mined them, and the first ran out
+                for _ in range(16):  # nobody mined them, and the first ran out
                     self.give(self.block(self.a))
                 real = self.a.handle_post
 
@@ -1728,6 +2073,7 @@ class Sending(unittest.TestCase):
                     if Tx.decode(bytes.fromhex(p["tx"])).kind is None:
                         return 400, {"error": "pending pool is full"}
                     return real(path, p, source)
+
                 self.a.handle_post = choosy
                 out, stop = self.claim(escrow)
                 self.a.handle_post = real
@@ -1736,8 +2082,10 @@ class Sending(unittest.TestCase):
                 self.assertNotIn(escrow_key(bytes.fromhex(escrow)), self.a.chain.state())
                 if trouble == "refused":
                     self.assertIn("is in the way of a claim", out)
-                    self.assertIn("1 other version(s) of it lost", run("pending", self.bob.file,
-                                                                      "--node", self.url_a)[0])
+                    self.assertIn(
+                        "1 other version(s) of it lost",
+                        run("pending", self.bob.file, "--node", self.url_a)[0],
+                    )
 
     def test_a_number_that_stands_empty_is_pointed_out(self):
         self.assertIsNone(self.send(5000, self.url_a, "--expires-in", 3)[1])
@@ -1760,7 +2108,7 @@ class Sending(unittest.TestCase):
                 for _ in range(5):
                     self.give(self.block(self.a))
                 self.assertIn("already on record", self.send(5000, self.url_a)[1])
-            for _ in range(8):                              # and the trying has stopped for a while
+            for _ in range(8):  # and the trying has stopped for a while
                 self.give(self.block(self.a))
             self.assertIsNone(self.send(5000, self.url_a)[1])
 
@@ -1778,6 +2126,7 @@ class Sending(unittest.TestCase):
                     raise wallet.Stop("error: out of time")
                 read.append(header.height)
                 return real(nodes, params, header, None)
+
             with mock.patch.object(wallet.Nodes, "block", slow):
                 for turn in range(4):
                     before = len(read)
@@ -1791,21 +2140,23 @@ class Sending(unittest.TestCase):
 
     def test_one_key_under_two_names_has_one_record(self):
         import os
+
         link = self.alice.file + ".link"
         os.symlink(self.alice.file, link)
         self.addCleanup(os.unlink, link)
         self.assertIsNone(self.send(5000, self.url_a)[1])
         out, stop = run("send", link, cli.format_address(self.bob.addr), 5000, "--node", self.url_a)
         self.assertIn("already on record", stop)
-        with open(link + ".sent", "w") as f:                # as older versions of the wallet left it
+        with open(link + ".sent", "w") as f:  # as older versions of the wallet left it
             f.write("{}")
         self.addCleanup(os.unlink, link + ".sent")
         self.assertIn("beside the link", run("pending", link, "--node", self.url_a)[1])
 
     def test_slow_strangers_share_one_time_limit(self):
         """8 of the review: five seconds for each of them and each payment."""
-        nodes = wallet.Nodes(["http://127.0.0.1:1", "http://10.0.0.1:1", "http://10.0.0.2:1"],
-                             ["http://127.0.0.1:1"])
+        nodes = wallet.Nodes(
+            ["http://127.0.0.1:1", "http://10.0.0.1:1", "http://10.0.0.2:1"], ["http://127.0.0.1:1"]
+        )
         clock, asked = [0.0], []
 
         def http(method, url, path, payload=None, limit=None, connected=None):
@@ -1814,10 +2165,13 @@ class Sending(unittest.TestCase):
                 return 200, {}
             clock[0] += min(limit, 20)
             raise OSError("too slow")
+
         tx = self.alice.pay(self.bob.addr, 1, 0, params=PARAMS)
-        with mock.patch.object(nodes, "_http", http), \
-                patched(wallet, "steady", lambda: clock[0]), \
-                patched(wallet, "time", mock.Mock(time=lambda: clock[0])):
+        with (
+            mock.patch.object(nodes, "_http", http),
+            patched(wallet, "steady", lambda: clock[0]),
+            patched(wallet, "time", mock.Mock(time=lambda: clock[0])),
+        ):
             for _ in range(9):
                 self.assertEqual(nodes.offer(tx)[0], "taken")
         self.assertLessEqual(clock[0], wallet.OTHERS_SECONDS)
@@ -1827,8 +2181,18 @@ class Sending(unittest.TestCase):
         """Found by a random world, seed 35: after its deadline no block can
         take a lock, but the wallet waited behind it until its last block,
         120 on. Nothing else could be sent."""
-        out, stop = run("lock", self.alice.file, cli.format_address(self.bob.addr), 50_000, "--hash",
-                        "ab" * 32, "--blocks", 14, "--node", self.url_a)
+        out, stop = run(
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            50_000,
+            "--hash",
+            "ab" * 32,
+            "--blocks",
+            14,
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(stop, out)
         self.assertEqual(self.a.pool.payments()[0].expires, self.a.chain.height + 13)
         out, stop = run("bump", self.alice.file, 0, "--node", self.url_a)
@@ -1851,8 +2215,18 @@ class Sending(unittest.TestCase):
         """Eleventh review, 4. Its deadline is counted from the newest
         block, so a block later it was "another payment": three escrows
         behind one hash, all opened by one secret."""
-        lock = ("lock", self.alice.file, cli.format_address(self.bob.addr), 50_000, "--hash", "ab" * 32,
-                "--blocks", 50, "--node", self.url_a)
+        lock = (
+            "lock",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            50_000,
+            "--hash",
+            "ab" * 32,
+            "--blocks",
+            50,
+            "--node",
+            self.url_a,
+        )
         self.assertIsNone(run(*lock)[1])
         self.give(self.block(self.a))
         self.assertIn("already on record", run(*lock)[1])
@@ -1866,8 +2240,15 @@ class Sending(unittest.TestCase):
         self.addCleanup(c.stop)
         url_c = f"http://127.0.0.1:{c.start()}"
         mine_on(c, self.alice.addr)
-        out, stop = run("send", self.alice.file, cli.format_address(self.bob.addr), 7000, "--node",
-                        url_c, base=SwapTool.BASE_B)
+        out, stop = run(
+            "send",
+            self.alice.file,
+            cli.format_address(self.bob.addr),
+            7000,
+            "--node",
+            url_c,
+            base=SwapTool.BASE_B,
+        )
         self.assertIsNone(stop, out)
         self.assertIsNone(self.send(6000, self.url_b)[1])
         self.assertEqual(sorted(k[1] for k in self.b.pool.keys()), [0, 1])
@@ -1901,11 +2282,18 @@ class Sending(unittest.TestCase):
         self.assertIn("fee 20", out)
 
     def test_a_claim_cannot_be_cancelled(self):
-        with mock.patch.object(wallet.Sender, "_drop_settled_escrows"), \
-                self.assertRaisesRegex(wallet.Stop, "already shown its secret"):
-            sender = cli.Sender(self.alice.file, None, PARAMS, wallet.Nodes([self.url_a]),
-                                lambda *a: wallet.open_view(PARAMS, wallet.Nodes([self.url_a]),
-                                                            [self.url_a]), 0)
+        with (
+            mock.patch.object(wallet.Sender, "_drop_settled_escrows"),
+            self.assertRaisesRegex(wallet.Stop, "already shown its secret"),
+        ):
+            sender = cli.Sender(
+                self.alice.file,
+                None,
+                PARAMS,
+                wallet.Nodes([self.url_a]),
+                lambda *a: wallet.open_view(PARAMS, wallet.Nodes([self.url_a]), [self.url_a]),
+                0,
+            )
             with sender.record() as record:
                 tx = self.alice.act((cli.CLAIM, bytes(32), bytes(32)), 0, params=PARAMS)
                 record.put(wallet.Entry(tx))
@@ -1921,19 +2309,24 @@ class Sending(unittest.TestCase):
         self.assertEqual(wallet.choose_fee(9000, None, (rate, 3 * rate), rate, False, print), 27000)
         said = []
         for lie in (10**9, 2**49):
-            self.assertEqual(wallet.choose_fee(9000, None, (rate, lie), rate, False, said.append),
-                             9000 * wallet.CONGESTED_FACTOR)
+            self.assertEqual(
+                wallet.choose_fee(9000, None, (rate, lie), rate, False, said.append),
+                9000 * wallet.CONGESTED_FACTOR,
+            )
         self.assertEqual(len(said), 2)
         # Nor by calling a high fee the least there is (it used to count twice).
         for given in ((10**9, 10**9), (10**9, 2**49), (rate * 19, 10**9)):
-            self.assertLessEqual(wallet.choose_fee(9000, None, given, rate, False, said.append),
-                                 9000 * wallet.CONGESTED_FACTOR)
+            self.assertLessEqual(
+                wallet.choose_fee(9000, None, given, rate, False, said.append),
+                9000 * wallet.CONGESTED_FACTOR,
+            )
         with self.assertRaisesRegex(wallet.Stop, "allow-high-fee"):
             wallet.choose_fee(9000, 9000 * 101, (10**9, 10**9), rate, False, print)
         with self.assertRaisesRegex(wallet.Stop, "allow-high-fee"):
             wallet.choose_fee(9000, 10**7, (rate, rate), rate, False, print)
         self.a.handle_get = lambda path, real=self.a.handle_get: (
-            (200, {"least": "x", "now": None}) if path == "/fees" else real(path))
+            (200, {"least": "x", "now": None}) if path == "/fees" else real(path)
+        )
         self.assertEqual(wallet.Nodes([self.url_a]).fee_rates(), (0, 0))
 
 
@@ -1953,8 +2346,11 @@ class Waiting(unittest.TestCase):
                 return inner(*args, **kwargs)
             finally:
                 sent.set()
+
         self.a.handle_post = post
-        threading.Thread(target=lambda: (sent.wait(30), time.sleep(delay), work()), daemon=True).start()
+        threading.Thread(
+            target=lambda: (sent.wait(30), time.sleep(delay), work()), daemon=True
+        ).start()
 
     def test_without_wait_accepted_is_not_called_mined(self):
         self.assertIn("NOT yet mined", self.send(5000, self.url_a)[0])
@@ -1980,14 +2376,20 @@ class Waiting(unittest.TestCase):
         def ignore_it():
             for _ in range(3 + wallet.DEAD_DEPTH + 1):
                 self.give(self.block(self.a))
+
         self.later(ignore_it)
         out, stop = self.send(5000, self.url_a, "--wait", 25, "--expires-in", 3)
         self.assertRegex(stop, r"never will be: its last block was \d+")
 
     def test_another_payment_took_its_number(self):
         rival = self.alice.pay(key("carol").addr, 7000, 0, fee=50, params=PARAMS)
-        self.later(lambda: (self.a.pool.clear(), self.give(self.block(self.a, MINER, [rival])),
-                            self.give(self.block(self.a))))
+        self.later(
+            lambda: (
+                self.a.pool.clear(),
+                self.give(self.block(self.a, MINER, [rival])),
+                self.give(self.block(self.a)),
+            )
+        )
         out, stop = self.send(5000, self.url_a, "--wait", 20)
         self.assertRegex(stop, r"block 2 holds another payment from this key with number 0")
         self.assertEqual(self.got(), 0)
@@ -2011,7 +2413,7 @@ class Waiting(unittest.TestCase):
     def test_found_after_a_reorganisation_at_the_same_height(self):
         chain = self.a.chain
         fork_point = chain.tip
-        self.give(self.block(self.a))                           # height 2: the wallet's tip
+        self.give(self.block(self.a))  # height 2: the wallet's tip
 
         def reorganise():
             pending, rival = self.a.pool.payments(), Chain(PARAMS)
@@ -2020,6 +2422,7 @@ class Waiting(unittest.TestCase):
                 block = mine(rival.build_block(bytes([9]) * 32, txs), 0, 10**7)
                 rival.add_block(block)
                 self.give(block)
+
         self.later(reorganise)
         out, stop = self.send(5000, self.url_a, "--wait", 20)
         self.assertRegex(out, r"mined: this payment is in block 2, 3 blocks deep")
@@ -2074,13 +2477,15 @@ class Waiting(unittest.TestCase):
 
     def test_odd_arguments_end_in_plain_words(self):
         to = cli.format_address(self.bob.addr)
-        for argv in (("send", self.alice.file, to, 5, "--wait", "9" * 30),
-                     ("send", self.alice.file, to, 5, "--wait", -1),
-                     ("send", self.alice.file, to, 5, "--expires-in", 0),
-                     ("find-secret", "ab" * 32, "--back", -50),
-                     ("lock", self.alice.file, to, 5, "--hash", "ab" * 32, "--blocks", 2**62),
-                     ("verify-balance", to, "--confirmations", -1),
-                     ("claim", self.alice.file, "ab" * 32, "cd" * 32, "--margin", -5)):
+        for argv in (
+            ("send", self.alice.file, to, 5, "--wait", "9" * 30),
+            ("send", self.alice.file, to, 5, "--wait", -1),
+            ("send", self.alice.file, to, 5, "--expires-in", 0),
+            ("find-secret", "ab" * 32, "--back", -50),
+            ("lock", self.alice.file, to, 5, "--hash", "ab" * 32, "--blocks", 2**62),
+            ("verify-balance", to, "--confirmations", -1),
+            ("claim", self.alice.file, "ab" * 32, "cd" * 32, "--margin", -5),
+        ):
             out, stop = run(*argv, "--node", self.url_a)
             self.assertIsNotNone(stop)
             self.assertNotIn("Traceback", out + stop)
@@ -2092,8 +2497,11 @@ class Waiting(unittest.TestCase):
         real_get = self.a.handle_get
         for junk in ([5], 5, [[]], None, {"a": 1}, ["zz"]):
             self.a.handle_get = lambda path, junk=junk: (
-                (200, {"headers": junk}) if path.startswith("/headers/") else real_get(path))
-            out, stop = run("verify-balance", cli.format_address(self.alice.addr), "--node", self.url_a)
+                (200, {"headers": junk}) if path.startswith("/headers/") else real_get(path)
+            )
+            out, stop = run(
+                "verify-balance", cli.format_address(self.alice.addr), "--node", self.url_a
+            )
             self.assertIn("error", stop)
             self.assertNotIn("Traceback", out + stop)
 

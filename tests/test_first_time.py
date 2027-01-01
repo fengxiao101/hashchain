@@ -52,8 +52,10 @@ class FirstTime(Lab):
 
     def test_too_few_tokens_is_said_before_signing(self):
         token = self.token().hex()
-        for argv in (("send", self.key("me"), self.other, 1001, "--token", token),
-                     ("pool-deposit", self.key("me"), token, 10**6, 1001, "--open")):
+        for argv in (
+            ("send", self.key("me"), self.other, 1001, "--token", token),
+            ("pool-deposit", self.key("me"), token, 10**6, 1001, "--open"),
+        ):
             stop = self.refused_unsent(*argv)
             self.assertIn("this needs 1001 of that token, and the account holds 1000", stop)
 
@@ -64,12 +66,19 @@ class FirstTime(Lab):
         self.assertIn("holds 1000, of which 600 are in payments still waiting", stop)
         self.assertIsNone(self.run_it("send", self.key("me"), self.other, 400, "--token", token)[1])
         self.block(self.nodes[0].pool.payments())
-        self.assertEqual(self.chain.state()[cli.token_balance_key(bytes.fromhex(token), self.addr("other"))], 1000)
+        self.assertEqual(
+            self.chain.state()[cli.token_balance_key(bytes.fromhex(token), self.addr("other"))],
+            1000,
+        )
 
     def test_what_goes_to_oneself_is_not_gone(self):
         token = self.token().hex()
         for to, amount in ((self.addr("me"), 600), (self.addr("other"), 600)):
-            self.assertIsNone(self.run_it("send", self.key("me"), cli.format_address(to), amount, "--token", token)[1])
+            self.assertIsNone(
+                self.run_it(
+                    "send", self.key("me"), cli.format_address(to), amount, "--token", token
+                )[1]
+            )
         self.assertEqual(len(self.nodes[0].pool.payments()), 2)
 
     def test_the_mark_stands_beside_the_balance_asked_for(self):
@@ -79,11 +88,13 @@ class FirstTime(Lab):
         self.assertIn("NOT VOUCHED FOR", line)
 
     def test_own_node_away_is_named(self):
-        self.assertIsNone(self.run_it("send", self.key("me"), self.other, 5000)[1])     # it is remembered now
+        # it is remembered now
+        self.assertIsNone(self.run_it("send", self.key("me"), self.other, 5000)[1])
         self.block(self.nodes[0].pool.payments())
 
         def away(method, path, payload):
             raise OSError("[Errno 61] Connection refused")
+
         self.mood = [away, None]
         _, stop = self.run_it("send", self.key("me"), self.other, 5001, stranger=True)
         self.assertIn("your own node", stop)
@@ -102,14 +113,18 @@ class FirstTime(Lab):
         stop = self.refused_unsent("send", self.key("me"), fresh, least - 1)
         self.assertIn(f"must be at least {least} coin", stop)
         self.assertIsNone(self.run_it("send", self.key("me"), fresh, least)[1])
-        self.assertIsNone(self.run_it("send", self.key("me"), fresh, 1)[1])       # opened by the one before
+        # opened by the one before
+        self.assertIsNone(self.run_it("send", self.key("me"), fresh, 1)[1])
 
 
 class NamedOpenSSL(unittest.TestCase):
     def test_one_that_was_named_and_will_not_do_is_an_error(self):
         for named in ("/no/such/openssl", "/bin/echo"):
-            with mock.patch.dict(os.environ, HASHCHAIN_OPENSSL=named), mock.patch.object(sig, "_openssl_path", None), \
-                    self.assertRaisesRegex(sig.SignatureError, named):
+            with (
+                mock.patch.dict(os.environ, HASHCHAIN_OPENSSL=named),
+                mock.patch.object(sig, "_openssl_path", None),
+                self.assertRaisesRegex(sig.SignatureError, named),
+            ):
                 sig.openssl()
 
 

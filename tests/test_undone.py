@@ -86,9 +86,11 @@ class Undone(unittest.TestCase):
         self.take(*self.grow(self.rival, nodes.UNDONE_LATE))
         said, _ = self.said()
         self.assertIn("have not been mined again so far: " + onward.txid.hex(), said)
-        self.take(*self.grow(self.rival, 1, [self.thief.pay(customer.addr, 5000, 1)]),
-                  *self.grow(self.rival, 1, [onward]))
-        said, undone = self.said()                  # it was, in the end
+        self.take(
+            *self.grow(self.rival, 1, [self.thief.pay(customer.addr, 5000, 1)]),
+            *self.grow(self.rival, 1, [onward]),
+        )
+        said, undone = self.said()  # it was, in the end
         self.assertNotIn(onward.txid.hex(), said)
         self.assertEqual(undone, {first.txid.hex(): 4})
 
@@ -96,7 +98,7 @@ class Undone(unittest.TestCase):
         first = self.thief.act((), 0, outputs=[(self.shop, 5000)], expires=9)
         self.take(*self.grow(self.honest, 3, [first]))
         self.take(*self.grow(self.rival, 4))
-        self.assertIsNone(self.said()[0])           # it waits again
+        self.assertIsNone(self.said()[0])  # it waits again
         self.take(*self.grow(self.rival, 4))
         self.assertEqual(self.said()[1], {first.txid.hex(): 3})
 
@@ -117,7 +119,7 @@ class Undone(unittest.TestCase):
 
     def test_a_small_one_does_not_hide_a_worse_one(self):
         first = self.paid_twice(7)
-        fork = self.rival                           # (now the best chain; two more go their own ways from here)
+        fork = self.rival  # (now the best chain; two more go their own ways from here)
         self.honest = new_chain()
         for h in fork.main[1:]:
             self.honest.add_block(fork.blocks[h])
@@ -140,10 +142,24 @@ class CheapWork(unittest.TestCase):
     def test_said_where_others_can_reach_it(self):
         def args(host="127.0.0.1", peer=(), discover=False):
             return SimpleNamespace(host=host, peer=list(peer), discover=discover)
-        for here in (args(), args("localhost"), args("::1"), args(peer=["http://127.0.0.1:8001", "http://localhost:1"])):
+
+        for here in (
+            args(),
+            args("localhost"),
+            args("::1"),
+            args(peer=["http://127.0.0.1:8001", "http://localhost:1"]),
+        ):
             self.assertFalse(cli._reachable(here), here)
-        for far in (args("0.0.0.0"), args("192.168.1.4"), args(""), args("my-machine"), args(discover=True), args("::"),
-                    args(peer=["http://127.0.0.1:8001", "http://example.test:8001"]), args(peer=["http://10.0.0.1:1"])):
+        for far in (
+            args("0.0.0.0"),
+            args("192.168.1.4"),
+            args(""),
+            args("my-machine"),
+            args(discover=True),
+            args("::"),
+            args(peer=["http://127.0.0.1:8001", "http://example.test:8001"]),
+            args(peer=["http://10.0.0.1:1"]),
+        ):
             self.assertTrue(cli._reachable(far), far)
 
 

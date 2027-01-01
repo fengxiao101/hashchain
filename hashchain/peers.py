@@ -27,15 +27,15 @@ import re
 
 from .light import steady
 
-MAX_KNOWN = 1000            # addresses remembered in all
-MAX_PER_SOURCE = 16         # of those, how many one informant may have supplied
-MAX_PER_RANGE = 16          # and how many may sit in one network range
-MAX_HEARSAY_PER_RANGE = 8   # of those, how many may be untried addresses that only others vouch for
-MAX_OUTBOUND = 8            # peers a node syncs from at once
+MAX_KNOWN = 1000  # addresses remembered in all
+MAX_PER_SOURCE = 16  # of those, how many one informant may have supplied
+MAX_PER_RANGE = 16  # and how many may sit in one network range
+MAX_HEARSAY_PER_RANGE = 8  # of those, how many may be untried addresses that only others vouch for
+MAX_OUTBOUND = 8  # peers a node syncs from at once
 MAX_OUTBOUND_PER_RANGE = 1  # learned peers chosen from one network range at a time
-MAX_SHARED = 32             # addresses given out in one reply
-MAX_FAILURES = 5            # failures in a row before a peer that never answered is forgotten
-GOOD_PEER_GRACE = 24 * 3600 # a peer that has answered is kept this long while failing
+MAX_SHARED = 32  # addresses given out in one reply
+MAX_FAILURES = 5  # failures in a row before a peer that never answered is forgotten
+GOOD_PEER_GRACE = 24 * 3600  # a peer that has answered is kept this long while failing
 _URL = re.compile(r"http://(\d{1,3}(?:\.\d{1,3}){3}):([1-9]\d{3,4})", re.ASCII)
 
 
@@ -51,7 +51,7 @@ def parse_peer(url, allow_private: bool = False):
     except ValueError:
         return None
     port = int(match.group(2))
-    if not 1024 <= port <= 65535 or str(ip) != match.group(1):      # no leading zeros either
+    if not 1024 <= port <= 65535 or str(ip) != match.group(1):  # no leading zeros either
         return None
     if ip.is_multicast or ip.is_unspecified or ip.is_reserved:
         return None
@@ -88,11 +88,11 @@ class AddressBook:
         self.allow_private = allow_private
         self._rng = rng or random.SystemRandom()
         self._clock = clock
-        self._entries = {}          # url -> _Entry, learned peers only
-        self._by_source = {}        # informant -> how many entries it supplied
-        self._by_range = {}         # network range -> how many entries sit in it
-        self._untried = {}          # url -> None, oldest first: never answered yet
-        self._ips = set()           # machines that hold a place
+        self._entries = {}  # url -> _Entry, learned peers only
+        self._by_source = {}  # informant -> how many entries it supplied
+        self._by_range = {}  # network range -> how many entries sit in it
+        self._untried = {}  # url -> None, oldest first: never answered yet
+        self._ips = set()  # machines that hold a place
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -139,8 +139,11 @@ class AddressBook:
             self._remove(holder.url)
         if self._by_source.get(source, 0) >= MAX_PER_SOURCE:
             return False
-        in_range = [e for e in self._entries.values() if network_range(e.url) == group] \
-            if self._by_range.get(group, 0) else []
+        in_range = (
+            [e for e in self._entries.values() if network_range(e.url) == group]
+            if self._by_range.get(group, 0)
+            else []
+        )
         hearsay = [e for e in in_range if self._hearsay(e)]
         if not announced and len(hearsay) >= MAX_HEARSAY_PER_RANGE:
             return False
@@ -192,9 +195,11 @@ class AddressBook:
     def _expire(self) -> None:
         """Forget peers that answered once but have been failing for a day."""
         now = self._clock()
-        for entry in [e for e in self._entries.values()
-                      if e.good and e.failing_since is not None
-                      and now - e.failing_since > GOOD_PEER_GRACE]:
+        for entry in [
+            e
+            for e in self._entries.values()
+            if e.good and e.failing_since is not None and now - e.failing_since > GOOD_PEER_GRACE
+        ]:
             self._remove(entry.url)
 
     def outbound(self) -> list:
@@ -215,9 +220,11 @@ class AddressBook:
         for url in chosen:
             if parse_peer(url, True):
                 per_range[network_range(url)] = per_range.get(network_range(url), 0) + 1
-        kinds = {"working": [e.url for e in self._entries.values() if e.good and not e.failures],
-                 "failing": [e.url for e in self._entries.values() if e.good and e.failures],
-                 "untried": [e.url for e in self._entries.values() if not e.good]}
+        kinds = {
+            "working": [e.url for e in self._entries.values() if e.good and not e.failures],
+            "failing": [e.url for e in self._entries.values() if e.good and e.failures],
+            "untried": [e.url for e in self._entries.values() if not e.good],
+        }
         for group in kinds.values():
             self._rng.shuffle(group)
         places = max(MAX_OUTBOUND, len(self.anchors)) - len(self.anchors)
@@ -236,7 +243,7 @@ class AddressBook:
             coin = self._rng.randrange(2)
             share = {"failing": coin, "untried": 1 - coin}
         else:
-            turn = self._rng.randrange(4)   # working, failing, working, untried
+            turn = self._rng.randrange(4)  # working, failing, working, untried
             share = {"failing": int(turn == 1), "untried": int(turn == 3)}
         share["working"] = max(0, places - share["failing"] - share["untried"])
 
@@ -247,7 +254,9 @@ class AddressBook:
                 where = network_range(url)
                 # (Private ranges are exempt, as in `add`: a test network on
                 # one machine is all one range.)
-                if per_range.get(where, 0) >= MAX_OUTBOUND_PER_RANGE and not _private(self._ip(url)):
+                if per_range.get(where, 0) >= MAX_OUTBOUND_PER_RANGE and not _private(
+                    self._ip(url)
+                ):
                     continue
                 chosen.append(url)
                 per_range[where] = per_range.get(where, 0) + 1
@@ -257,7 +266,7 @@ class AddressBook:
         # range (which anyone can make up) cannot take a working peer's place.
         for kind in ("working", "failing", "untried"):
             take(kind, share[kind])
-        for kind in ("working", "failing", "untried"):      # places a kind could not fill
+        for kind in ("working", "failing", "untried"):  # places a kind could not fill
             take(kind, places)
         return chosen
 

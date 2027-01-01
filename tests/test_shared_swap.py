@@ -31,13 +31,33 @@ class SharedSwap(test_wallet.SwapTool):
         self.addCleanup(folder.cleanup)
         self.draft = os.path.join(folder.name, "swap.json")
         mine_on(self.b, self.shared)
-        mine_on(self.a, self.bob.addr)              # Bob's everyday key has a little coin there
-        self.assertIsNone(run("network-keep", base=test_wallet.BASE)[1])        # (he asked somebody on it for its name and number)
+        mine_on(self.a, self.bob.addr)  # Bob's everyday key has a little coin there
+        # (he asked somebody on it for its name and number)
+        self.assertIsNone(run("network-keep", base=test_wallet.BASE)[1])
 
     def drafted(self, escrow, *extra):
-        return run("multisig-swap", self.policy, self.draft, 70_000, "--claim-key", self.bob.file,
-                   "--their-escrow", escrow, "--trust-their-node", self.url_a, "--their-network", "wallet-test",
-                   "--their-bits", "4", "--their-memory", "0", "--node", self.url_b, *extra, base=self.BASE_B)
+        return run(
+            "multisig-swap",
+            self.policy,
+            self.draft,
+            70_000,
+            "--claim-key",
+            self.bob.file,
+            "--their-escrow",
+            escrow,
+            "--trust-their-node",
+            self.url_a,
+            "--their-network",
+            "wallet-test",
+            "--their-bits",
+            "4",
+            "--their-memory",
+            "0",
+            "--node",
+            self.url_b,
+            *extra,
+            base=self.BASE_B,
+        )
 
     def signed(self):
         for k in self.owners:
@@ -60,8 +80,17 @@ class SharedSwap(test_wallet.SwapTool):
         ours = re.search(r"escrow id ([0-9a-f]{64})", out).group(1)
         found = self.b.chain.escrow(bytes.fromhex(ours))
         self.assertEqual((found[1], found[2], found[3]), (70_000, self.shared, self.alice.addr))
-        self.assertIsNone(run("claim", self.alice.file, ours, self.SECRET.hex(), "--node", self.url_b,
-                              base=self.BASE_B)[1])
+        self.assertIsNone(
+            run(
+                "claim",
+                self.alice.file,
+                ours,
+                self.SECRET.hex(),
+                "--node",
+                self.url_b,
+                base=self.BASE_B,
+            )[1]
+        )
         mine_on(self.b)
         out, stop = run("find-secret", ours, "--node", self.url_b, base=self.BASE_B)
         secret = re.search(r"secret: ([0-9a-f]{64})", out).group(1)
@@ -74,10 +103,10 @@ class SharedSwap(test_wallet.SwapTool):
         escrow = self.alice_locks(76, recipient=self.shared)
         self.assertIsNone(self.drafted(escrow)[1])
         self.signed()
-        mine_on(self.a, count=25)                   # their blocks came quicker than ours
+        mine_on(self.a, count=25)  # their blocks came quicker than ours
         out, stop = self.sent()
         self.assertIn("too little would be left", stop)
-        mine_on(self.a, count=46)                   # and now it can be refunded
+        mine_on(self.a, count=46)  # and now it can be refunded
         self.assertIsNone(run("refund", self.alice.file, escrow, "--node", self.url_a)[1])
         mine_on(self.a, count=7)
         out, stop = self.sent()
@@ -96,7 +125,7 @@ class SharedSwap(test_wallet.SwapTool):
         """Theirs pays the shared account, so it does not pay for its own
         claim: the everyday key must."""
         escrow = self.alice_locks(200, recipient=self.shared)
-        self.bob = key("eve")                       # who has nothing there
+        self.bob = key("eve")  # who has nothing there
         out, stop = self.drafted(escrow)
         self.assertIn("a swap you have lost", stop)
         self.assertFalse(os.path.exists(self.draft))
@@ -118,11 +147,18 @@ class SharedSwap(test_wallet.SwapTool):
         real, self.SECRET = self.SECRET, b"y" * 32
         other = self.alice_locks(200, recipient=self.shared, amount=500_001)
         self.SECRET = real
-        for change, answer in (({"escrow": other}, "opens with another secret"), ({"escrow": "zz"}, "cannot be read"),
-                               ({"bits": -1}, "cannot be read"), ({"bits": 10**6}, "cannot be read"),
-                               ({"spacing": 10**6}, "cannot be read"), ({"memory": 3}, "cannot be read"),
-                               ({"memory": "x"}, "cannot be read"), ({"claimer": []}, "cannot be read"),
-                               ({"claimer": [77, "00"]}, "cannot be read"), ({"escrow": "ab" * 32}, "no such escrow")):
+        for change, answer in (
+            ({"escrow": other}, "opens with another secret"),
+            ({"escrow": "zz"}, "cannot be read"),
+            ({"bits": -1}, "cannot be read"),
+            ({"bits": 10**6}, "cannot be read"),
+            ({"spacing": 10**6}, "cannot be read"),
+            ({"memory": 3}, "cannot be read"),
+            ({"memory": "x"}, "cannot be read"),
+            ({"claimer": []}, "cannot be read"),
+            ({"claimer": [77, "00"]}, "cannot be read"),
+            ({"escrow": "ab" * 32}, "no such escrow"),
+        ):
             with open(self.draft, "w") as f:
                 json.dump(dict(good, swap=dict(good["swap"], **change)), f)
             out, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000)
@@ -159,8 +195,11 @@ class SharedSwap(test_wallet.SwapTool):
         mine_on(self.a, count=7)
         eve = key("eve")
         suite, public = sig.public_key(eve.file)
-        self.altered(escrow=self.alice_locks(200, recipient=eve.addr, amount=500_010), claimer=[suite, public.hex()],
-                     confirmations=1)
+        self.altered(
+            escrow=self.alice_locks(200, recipient=eve.addr, amount=500_010),
+            claimer=[suite, public.hex()],
+            confirmations=1,
+        )
         if ours:
             out, stop = self.sent()
             self.assertIn("Somebody changed it", out)
@@ -183,9 +222,9 @@ class SharedSwap(test_wallet.SwapTool):
             open(self.draft, "w").write(good)
             self.altered(**change)
             _, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
-            (key_, value), = change.items()
+            ((key_, value),) = change.items()
             self.assertIn(f"the draft says --their-{key_} {value}", stop)
-        for name in ("theirs\r\x1b[2J", "caf\u00e9"):                       # (it could wipe the true number away)
+        for name in ("theirs\r\x1b[2J", "caf\u00e9"):  # (it could wipe the true number away)
             open(self.draft, "w").write(good)
             self.altered(network=name)
             _, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
@@ -195,9 +234,14 @@ class SharedSwap(test_wallet.SwapTool):
         note = json.loads(good)["swap"]
         tx = mock.Mock(txid=b"x", action=(0,) * 6)
         args = mock.Mock(network="here", bits=4, spacing=10, memory=0, rules=4, aggregate=False)
-        self.assertNotIn("--bits 4 --spacing 10 --memory 0 --rules 4)", cli._next_in_swap(args, tx, note))      # its name is enough
+        # its name is enough
+        self.assertNotIn(
+            "--bits 4 --spacing 10 --memory 0 --rules 4)", cli._next_in_swap(args, tx, note)
+        )
         self.assertIsNone(run("network-forget", base=test_wallet.BASE[:2])[1])
-        self.assertIn("--bits 4 --spacing 10 --memory 0 --rules 4)", cli._next_in_swap(args, tx, note))
+        self.assertIn(
+            "--bits 4 --spacing 10 --memory 0 --rules 4)", cli._next_in_swap(args, tx, note)
+        )
         for change in ({}, {"bits": 5}):
             self.altered(**change)
             _, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
@@ -243,6 +287,7 @@ class SharedSwap(test_wallet.SwapTool):
                 gone.append(True)
                 raise OSError("no answer")
             return reply
+
         with patched(wallet, "http_json", http):
             out, stop = self.sent()
         self.assertIn("UNCERTAIN", stop)
@@ -252,12 +297,15 @@ class SharedSwap(test_wallet.SwapTool):
                 draft = json.load(f)
             with open(self.draft, "w") as f:
                 json.dump(dict(draft, swap=junk), f)
-            record = next(n for n in os.listdir(wallet.home())
-                          if n.startswith("shared-") and not n.endswith(".lock"))
+            record = next(
+                n
+                for n in os.listdir(wallet.home())
+                if n.startswith("shared-") and not n.endswith(".lock")
+            )
             path = os.path.join(wallet.home(), record)
             with open(path) as f:
                 whole = json.load(f)
-            whole.pop("sum", None)                        # as on a co-owner's machine, which sent it too
+            whole.pop("sum", None)  # as on a co-owner's machine, which sent it too
             for item in whole["sent"]:
                 item.pop("swap", None)
             with open(path, "w") as f:
@@ -275,15 +323,18 @@ class SharedSwap(test_wallet.SwapTool):
         del draft["swap"]
         with open(self.draft, "w") as f:
             json.dump(draft, f)
-        saved = {name: open(os.path.join(wallet.home(), name)).read() for name in os.listdir(wallet.home())
-                 if name.startswith("shared-") and not name.endswith(".lock")}
+        saved = {
+            name: open(os.path.join(wallet.home(), name)).read()
+            for name in os.listdir(wallet.home())
+            if name.startswith("shared-") and not name.endswith(".lock")
+        }
         self.forget()
-        with mock.patch("builtins.input", side_effect=EOFError):    # nobody there to say yes
+        with mock.patch("builtins.input", side_effect=EOFError):  # nobody there to say yes
             out, stop = self.sent()
         self.assertIn("NOT CHECKED", out)
         self.assertIn("Nothing was sent", stop)
         self.assertEqual(self.b.pool.keys(), [])
-        for name, text in saved.items():            # and where it was drafted, its record knows better
+        for name, text in saved.items():  # and where it was drafted, its record knows better
             with open(os.path.join(wallet.home(), name), "w") as f:
                 f.write(text)
         mine_on(self.a, count=40)
@@ -297,7 +348,7 @@ class SharedSwap(test_wallet.SwapTool):
         self.signed()
         out, stop = self.sent()
         self.assertIsNone(stop, out)
-        self.assertIn("find-secret", out)           # 10: nobody was told what to do next
+        self.assertIn("find-secret", out)  # 10: nobody was told what to do next
         mine_on(self.a, count=40)
         for _ in range(2):
             out, stop = self.sent()
@@ -312,11 +363,13 @@ class SharedSwap(test_wallet.SwapTool):
         self.assertIsNone(self.drafted(self.alice_locks(76, recipient=self.shared))[1])
         self.signed()
         home = wallet.home()
-        self.assertTrue(os.path.realpath(home).startswith(os.path.realpath(tempfile.gettempdir())), home)
+        self.assertTrue(
+            os.path.realpath(home).startswith(os.path.realpath(tempfile.gettempdir())), home
+        )
         shutil.copytree(home, home + "-mine")
         for name in os.listdir(home):
             if name.startswith("shared-"):
-                os.unlink(os.path.join(home, name))         # now this is the other machine
+                os.unlink(os.path.join(home, name))  # now this is the other machine
         out, stop = self.sent("--claim-key", self.bob.file, "--their-amount", 500_000, "--yes")
         self.assertIsNone(stop, out)
         mine_on(self.b, count=2)
@@ -330,7 +383,7 @@ class SharedSwap(test_wallet.SwapTool):
 
 for _name in [n for n in dir(test_wallet.SwapTool) if n.startswith("test_")]:
     if _name not in vars(SharedSwap):
-        setattr(SharedSwap, _name, None)            # (those run where they were written)
+        setattr(SharedSwap, _name, None)  # (those run where they were written)
 
 
 if __name__ == "__main__":

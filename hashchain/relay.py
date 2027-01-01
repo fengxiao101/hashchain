@@ -25,15 +25,15 @@ from . import net
 from .encoding import HASH_LEN, H
 from .net import http_json
 
-OFFER_MAX = 200                 # payments offered in one message
-BATCH_BYTES = 400_000           # at most about so much is sent in one message: a slow line has 10 s for it
-BATCH_FIRST = 100_000           # and so much in the first
-QUICK = 2.0                     # seconds: after a message that took less, the next may be twice as large
-RECENT_BYTES = 32 * 1024 * 1024     # payments kept to put blocks together from
-AGAIN = 0.3                     # seconds before a block whose connection broke is sent once more
-AHEAD_BLOCKS = 256              # blocks asked for in one message, far behind the tip
-AHEAD_FIRST, AHEAD_BYTES, AHEAD_LEAST = 250_000, 1_500_000, 10_000      # and how much they may come to
-PLAIN_SECONDS = 600             # how long a neighbour that does not know this is sent everything whole
+OFFER_MAX = 200  # payments offered in one message
+BATCH_BYTES = 400_000  # at most about so much is sent in one message: a slow line has 10 s for it
+BATCH_FIRST = 100_000  # and so much in the first
+QUICK = 2.0  # seconds: after a message that took less, the next may be twice as large
+RECENT_BYTES = 32 * 1024 * 1024  # payments kept to put blocks together from
+AGAIN = 0.3  # seconds before a block whose connection broke is sent once more
+AHEAD_BLOCKS = 256  # blocks asked for in one message, far behind the tip
+AHEAD_FIRST, AHEAD_BYTES, AHEAD_LEAST = 250_000, 1_500_000, 10_000  # and how much they may come to
+PLAIN_SECONDS = 600  # how long a neighbour that does not know this is sent everything whole
 
 
 def mark(raw: bytes) -> bytes:
@@ -88,9 +88,12 @@ class Parcel(dict):
     def __init__(self, block):
         super().__init__(block=block.encode().hex())
         self.short = None
-        if not block.agg:           # (one whose signatures were merged is small as it is)
+        if not block.agg:  # (one whose signatures were merged is small as it is)
             self.parts = [tx.encode() for tx in block.txs]
-            self.short = {"header": block.header.encode().hex(), "marks": [mark(raw).hex() for raw in self.parts]}
+            self.short = {
+                "header": block.header.encode().hex(),
+                "marks": [mark(raw).hex() for raw in self.parts],
+            }
 
 
 def fetch(ask, header, recent: Recent, decode, most: int):
@@ -109,7 +112,7 @@ def fetch(ask, header, recent: Recent, decode, most: int):
         places = lacking[:some]
         try:
             status, reply = ask("POST", "/parts", {"block": header.hash.hex(), "places": places})
-        except (OSError, ValueError):       # (half an answer is not one either)
+        except (OSError, ValueError):  # (half an answer is not one either)
             if some == 1:
                 raise
             some = max(1, len(places) // 2)
@@ -140,20 +143,22 @@ class Ahead:
         """The bytes of that block, or None: then ask for it by itself."""
         while self.known and block_hash not in self._held:
             while self._next < len(self._hashes) and self._hashes[self._next] != block_hash:
-                self._next += 1             # (it came another way)
+                self._next += 1  # (it came another way)
             self._held.clear()
-            wish, begun = self._hashes[self._next:self._next + AHEAD_BLOCKS], time.monotonic()
+            wish, begun = self._hashes[self._next : self._next + AHEAD_BLOCKS], time.monotonic()
             if not wish:
                 return None
             try:
-                status, reply = self._ask("POST", "/blocks", {"hashes": [h.hex() for h in wish], "most": self._most})
+                status, reply = self._ask(
+                    "POST", "/blocks", {"hashes": [h.hex() for h in wish], "most": self._most}
+                )
                 came = [unpack(text) for text in reply["blocks"]] if status == 200 else []
             except (OSError, ValueError, KeyError, TypeError):
                 self._most //= 4
-                if self._most < AHEAD_LEAST:        # too narrow for this, or it breaks each time
+                if self._most < AHEAD_LEAST:  # too narrow for this, or it breaks each time
                     self.known = False
                 continue
-            if status == 404:                       # an older release
+            if status == 404:  # an older release
                 self.known = False
             if not came or len(came) > len(wish):
                 return None
@@ -178,7 +183,11 @@ def wanted(reply: dict, count: int):
     """Which of `count` things the other side asks for, or None if it does
     not answer as one that knows this."""
     want = reply.get("want")
-    if not isinstance(want, list) or len(want) > count or not all(type(i) is int and 0 <= i < count for i in want):
+    if (
+        not isinstance(want, list)
+        or len(want) > count
+        or not all(type(i) is int and 0 <= i < count for i in want)
+    ):
         return None
     return sorted(set(want))
 
@@ -201,8 +210,9 @@ def put_together(marks: list, sent: dict, recent: Recent, decode) -> tuple:
 
 class Courier(net.Outbox):
     """The queue of one neighbour, sent as said above."""
+
     _plain_until = 0.0
-    _batch = BATCH_FIRST            # what gets through on this line
+    _batch = BATCH_FIRST  # what gets through on this line
 
     def _plain(self) -> bool:
         return time.monotonic() < self._plain_until
@@ -219,7 +229,7 @@ class Courier(net.Outbox):
         elif path == "/block" and getattr(payload, "short", None) and not self._plain():
             try:
                 self._send_block(payload)
-            except OSError:         # what is mined while a block is late is lost, and lines do break
+            except OSError:  # what is mined while a block is late is lost, and lines do break
                 time.sleep(AGAIN)
                 if not self._blocks and not self._closed:
                     self._send_block(payload)
@@ -232,12 +242,16 @@ class Courier(net.Outbox):
         if status == 404:
             self._plain_until = time.monotonic() + PLAIN_SECONDS
         elif want:
-            status, reply = http_json("POST", self.url + "/short", {
-                **parcel.short, "txs": {str(i): pack(parcel.parts[i]) for i in want}})
+            status, reply = http_json(
+                "POST",
+                self.url + "/short",
+                {**parcel.short, "txs": {str(i): pack(parcel.parts[i]) for i in want}},
+            )
         if status == 409 and self._apart:
             self._apart()
         elif status == 404 or want is None or status == 200 and "want" in reply:
-            super()._give("/block", dict(parcel))       # it does not know this, or cannot say what it lacks
+            # it does not know this, or cannot say what it lacks
+            super()._give("/block", dict(parcel))
 
     def _offer(self, payloads: list) -> None:
         raws = []
@@ -246,10 +260,13 @@ class Courier(net.Outbox):
                 raws.append(bytes.fromhex(payload["tx"]))
             except (KeyError, TypeError, ValueError):
                 raws.append(b"")
-        status, reply = http_json("POST", self.url + "/have", {"txs": [mark(raw).hex() for raw in raws]})
+        status, reply = http_json(
+            "POST", self.url + "/have", {"txs": [mark(raw).hex() for raw in raws]}
+        )
         want = wanted(reply, len(raws)) if status == 200 else None
         if want is None:
-            if status in (200, 404):            # an older one. (Else it is busy: they are offered again later)
+            # an older one. (Else it is busy: they are offered again later)
+            if status in (200, 404):
                 self._plain_until = time.monotonic() + PLAIN_SECONDS
                 self._put_back(payloads)
             return
@@ -260,7 +277,7 @@ class Courier(net.Outbox):
         broken line loses is offered again later by the node's re-send."""
         want, failed, shrunk = list(want), 0, False
         while want and not self._closed:
-            if self._blocks:                    # a block does not wait for payments
+            if self._blocks:  # a block does not wait for payments
                 self._put_back([payloads[i] for i in want])
                 return
             batch, size, begun = [], 0, time.monotonic()
@@ -275,7 +292,7 @@ class Courier(net.Outbox):
                 return
             except OSError:
                 status = 408
-            if status == 408:                   # too much for this line, or it broke: the same in less
+            if status == 408:  # too much for this line, or it broke: the same in less
                 failed = failed + 1 if len(batch) == 1 else 0
                 if failed == 3:
                     return
@@ -286,7 +303,7 @@ class Courier(net.Outbox):
                 if status != 200:
                     return
                 seen = len(batch)
-            if seen < len(batch):               # it takes a few at a time: send no more than those
+            if seen < len(batch):  # it takes a few at a time: send no more than those
                 self._batch, shrunk = max(1, sum(len(raws[i]) for i in want[:seen])), True
             elif not shrunk and time.monotonic() - begun < QUICK:
                 self._batch = min(BATCH_BYTES, 2 * max(size, self._batch))

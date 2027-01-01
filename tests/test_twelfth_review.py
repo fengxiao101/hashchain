@@ -39,8 +39,10 @@ class LongSplit(Base):
         clock = Clock()
         ours, theirs = self.grown(50, MINER, clock), self.grown(60, addr(9), clock)
         url = f"http://127.0.0.1:{theirs.start()}"
-        with mock.patch.object(node_module, "SYNC_MAX_BLOCKS", 8), \
-                mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 7):
+        with (
+            mock.patch.object(node_module, "SYNC_MAX_BLOCKS", 8),
+            mock.patch.object(node_module, "MAX_HEADERS_PER_REPLY", 7),
+        ):
             for turn in range(8):
                 before = len(ours.chain.blocks)
                 self.assertNotEqual(ours._sync_from(url), "short")
@@ -55,6 +57,7 @@ class LongSplit(Base):
         def boasting(path):
             status, reply = real(path)
             return status, dict(reply, work=str(10**30)) if path == "/status" else reply
+
         theirs.handle_get = boasting
         url = f"http://127.0.0.1:{theirs.start()}"
         before = len(ours.chain.blocks)
@@ -65,11 +68,14 @@ class LongSplit(Base):
         def noted(peer, tally):
             asked.append(time.monotonic())
             return sync(peer, tally)
+
         ours._running = True
-        with mock.patch.object(ours, "_sync_from", noted), \
-                mock.patch.object(node_module, "SYNC_FREE_HEADERS", 10), \
-                mock.patch.object(node_module, "SYNC_INTERVAL", 0.02), \
-                mock.patch.object(node_module, "SYNC_PAUSE_MAX", 0.4):
+        with (
+            mock.patch.object(ours, "_sync_from", noted),
+            mock.patch.object(node_module, "SYNC_FREE_HEADERS", 10),
+            mock.patch.object(node_module, "SYNC_INTERVAL", 0.02),
+            mock.patch.object(node_module, "SYNC_PAUSE_MAX", 0.4),
+        ):
             thread = threading.Thread(target=ours._sync_loop, args=(url,))
             thread.start()
             time.sleep(1.5)
@@ -87,6 +93,7 @@ class LongSplit(Base):
             if "headers" in reply and len(reply["headers"]) > 8:
                 del reply["headers"][5]
             return status, reply
+
         theirs.handle_get = skipping
         before = len(ours.chain.blocks)
         ours._sync_from(f"http://127.0.0.1:{theirs.start()}")
@@ -97,9 +104,11 @@ class Memory(Base):
     def test_full_blocks_cannot_fill_the_memory(self):
         """2 of the review: 320 snapshots of full blocks took 0.9 GB."""
         n = self.node(6)
-        with mock.patch.object(chain_module, "STATE_BUDGET", 100), \
-                mock.patch.object(chain_module, "STATE_ALWAYS", 5), \
-                mock.patch.object(node_module, "STATE_ALWAYS", 5):
+        with (
+            mock.patch.object(chain_module, "STATE_BUDGET", 100),
+            mock.patch.object(chain_module, "STATE_ALWAYS", 5),
+            mock.patch.object(node_module, "STATE_ALWAYS", 5),
+        ):
             for i in range(40):
                 self.block(n, [self.pay(who, number=i, fee=2000) for who in range(1, 5)])
                 chain = n.chain
@@ -111,14 +120,16 @@ class Memory(Base):
                 self.assertIsNotNone(chain.held(chain.main[-1 - back]))
             old = next(h for h in reversed(chain.main[:-5]) if chain.held(h) is None)
             # Nobody can have the node replay blocks by asking,
-            with mock.patch.object(chain_module, "_apply_block", side_effect=AssertionError("replayed")):
+            with mock.patch.object(
+                chain_module, "_apply_block", side_effect=AssertionError("replayed")
+            ):
                 status, _ = n.handle_get(f"/proof/account/{addr(1).hex()}/{old.hex()}")
                 self.assertEqual(status, 404)
                 status, _ = n.handle_get(f"/proof/account/{addr(1).hex()}/{chain.tip.hex()}")
                 self.assertEqual(status, 200)
             # nor by pushing a block on an old one: that comes through sync,
             other = Chain(PARAMS, chain._clock)
-            for h in chain.main[1:chain.headers[old].height + 1]:
+            for h in chain.main[1 : chain.headers[old].height + 1]:
                 other.add_block(chain.blocks[h])
             branch = mine(other.build_block(addr(9)), 0, 10**7)
             with self.assertRaisesRegex(Invalid, "only through sync"):
@@ -146,8 +157,10 @@ class DamagedDisk(Base):
         """3 of the review: the heights of old snapshots were read from disk
         between storing a block and moving the tip. The next block was then
         "already known", and the node stayed where it was for good."""
-        with mock.patch.object(chain_module, "STATE_CHECKPOINT", 4), \
-                mock.patch.object(store_module, "HEADERS_IN_MEMORY", 5):
+        with (
+            mock.patch.object(chain_module, "STATE_CHECKPOINT", 4),
+            mock.patch.object(store_module, "HEADERS_IN_MEMORY", 5),
+        ):
             n = self.node(0, self.tmp.name)
             for _ in range(30):
                 self.block(n)
@@ -174,7 +187,7 @@ class DamagedDisk(Base):
             n._store._cache.clear()
             rival = [self.block(other) for _ in range(3)]
             for _ in range(2):
-                self.block(n)                       # so that taking the rivals switches branches
+                self.block(n)  # so that taking the rivals switches branches
             for block in rival[:2]:
                 n.submit_block(block, relay=False)
             real_read, real_write, failed = os.pread, os.pwrite, 0
@@ -187,11 +200,15 @@ class DamagedDisk(Base):
                         if touched[0] == fail_at + 1:
                             raise OSError(5, "the disk failed")
                         return real(*args)
+
                     return call
+
                 n._store._cache.clear(), n.chain.headers._recent.clear()
                 before = n.chain.tip
-                with mock.patch.object(os, "pread", touch(real_read)), \
-                        mock.patch.object(os, "pwrite", touch(real_write)):
+                with (
+                    mock.patch.object(os, "pread", touch(real_read)),
+                    mock.patch.object(os, "pwrite", touch(real_write)),
+                ):
                     try:
                         n.chain.add_block(rival[2])
                     except OSError:
@@ -213,7 +230,7 @@ class DamagedDisk(Base):
         with open(self.path, "rb") as f:
             whole = f.read()
         for where in list(range(store_module.START)) + [None]:
-            if where is None:                       # the lot
+            if where is None:  # the lot
                 with open(self.path, "r+b") as f:
                     f.write(bytes(store_module.START))
             else:
@@ -238,7 +255,7 @@ class DamagedDisk(Base):
         n = self.node(0, self.tmp.name)
         self.assertEqual((n.chain.height, n._store.repaired), (6, None))
         n.stop()
-        self.flip(12)                               # and the kept copy is the new file's now
+        self.flip(12)  # and the kept copy is the new file's now
         self.assertEqual(self.node(0, self.tmp.name).chain.height, 6)
 
     def test_zeros_where_the_first_block_was_to_be(self):
@@ -268,16 +285,20 @@ class DamagedDisk(Base):
             n = self.node(0, self.tmp.name)
             self.assertGreaterEqual(len(n.pool), 5 if where < 24 else 4, where)
             n.stop()
-        old = b"".join(struct.pack(">I", size - 20) + whole[24 + i * size + 20:24 + (i + 1) * size]
-                       for i in range(5))
-        with open(path, "wb") as f:                 # as it was written before this
+        old = b"".join(
+            struct.pack(">I", size - 20) + whole[24 + i * size + 20 : 24 + (i + 1) * size]
+            for i in range(5)
+        )
+        with open(path, "wb") as f:  # as it was written before this
             f.write(old)
         n = self.node(0, self.tmp.name)
         self.assertEqual(len(n.pool), 5)
 
     def test_a_full_disk_does_not_stop_a_start(self):
         self.node(1, self.tmp.name).stop()
-        with mock.patch.object(node_module.files, "replace", side_effect=OSError(28, "No space left")):
+        with mock.patch.object(
+            node_module.files, "replace", side_effect=OSError(28, "No space left")
+        ):
             n = self.node(0, self.tmp.name)
         self.assertIn("No space left", n.handle_get("/status")[1]["disk_error"])
 
@@ -301,25 +322,49 @@ class DamagedDisk(Base):
 
 class Stopping(unittest.TestCase):
     def test_a_signal_at_any_moment_of_the_wait(self):
-        """Once in some 1,600 tests a node did not stop: the signal came while the wait held the lock that it needed."""
-        code = ("import random, signal, time\nfrom hashchain.commands.running import Told\nend = time.time() + 4\n"
-                "while time.time() < end:\n"
-                "    told = Told()\n    signal.signal(signal.SIGALRM, told.now)\n"
-                "    signal.setitimer(signal.ITIMER_REAL, random.uniform(1e-6, 6e-5))\n"
-                "    while not told.wait(0.00002): pass\n"
-                "print('all')")
-        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        """Once in some 1,600 tests a node did not stop: the signal came while the wait held the
+        lock that it needed."""
+        code = (
+            "import random, signal, time\nfrom hashchain.commands.running import Told\nend = "
+            "time.time() + 4\n"
+            "while time.time() < end:\n"
+            "    told = Told()\n    signal.signal(signal.SIGALRM, told.now)\n"
+            "    signal.setitimer(signal.ITIMER_REAL, random.uniform(1e-6, 6e-5))\n"
+            "    while not told.wait(0.00002): pass\n"
+            "print('all')"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60
+        )
         self.assertEqual(done.stdout, "all\n", done.stderr)
-        self.assertNotIn("Event", "".join(cli.cmd_node.__code__.co_names))      # (and the node goes by that)
+        # (and the node goes by that)
+        self.assertNotIn("Event", "".join(cli.cmd_node.__code__.co_names))
 
     def test_a_node_started_by_a_script_stops_when_told(self):
         """Found by the soak: started with `&`, a node ignored Ctrl-C."""
         for number in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(number), tempfile.TemporaryDirectory() as folder:
                 node = subprocess.Popen(
-                    [sys.executable, "-m", "hashchain", "--network", "stopping", "--bits", "8", "--memory", "0", "node",
-                     "--port", "0", "--data", folder], stdout=subprocess.PIPE, text=True,
-                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+                    [
+                        sys.executable,
+                        "-m",
+                        "hashchain",
+                        "--network",
+                        "stopping",
+                        "--bits",
+                        "8",
+                        "--memory",
+                        "0",
+                        "node",
+                        "--port",
+                        "0",
+                        "--data",
+                        folder,
+                    ],
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN),
+                )
                 try:
                     self.assertIn("node on http://", node.stdout.readline())
                     node.send_signal(number)
@@ -329,14 +374,15 @@ class Stopping(unittest.TestCase):
                     node.stdout.close()
                     node.wait()
 
-
     def test_whenever_it_is_told(self):
         """Seen on Linux, one time in three: told in the moment after it says
         that it runs, it ended where it stood."""
         for number in (signal.SIGINT, signal.SIGTERM):
             for when in ("start", "say"):
                 with self.subTest(number=number, when=when):
-                    old, stopped = {n: signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)}, []
+                    old, stopped = {
+                        n: signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)
+                    }, []
                     real_start, real_stop = Node.start, Node.stop
 
                     def start(node, *args):
@@ -347,11 +393,28 @@ class Stopping(unittest.TestCase):
                     def say(*words, **more):
                         if when == "say" and words[0].startswith("node on"):
                             os.kill(os.getpid(), number)
-                    argv = ["hashchain", "--network", "stopping", "--bits", "8", "--memory", "0", "node", "--port", "0"]
+
+                    argv = [
+                        "hashchain",
+                        "--network",
+                        "stopping",
+                        "--bits",
+                        "8",
+                        "--memory",
+                        "0",
+                        "node",
+                        "--port",
+                        "0",
+                    ]
                     try:
-                        with mock.patch.object(Node, "start", start), mock.patch("builtins.print", say), \
-                                mock.patch.object(Node, "stop", lambda node: stopped.append(real_stop(node))), \
-                                mock.patch.object(sys, "argv", argv):
+                        with (
+                            mock.patch.object(Node, "start", start),
+                            mock.patch("builtins.print", say),
+                            mock.patch.object(
+                                Node, "stop", lambda node: stopped.append(real_stop(node))
+                            ),
+                            mock.patch.object(sys, "argv", argv),
+                        ):
                             cli.main()
                     finally:
                         for n, handler in old.items():
@@ -371,6 +434,7 @@ class FreeQuestions(Base):
         def counting(walk, tx):
             steps[0] += 1
             return real(walk, tx)
+
         with mock.patch.object(Walk, "step", counting):
             for i in range(20):
                 with self.assertRaisesRegex(Invalid, "insufficient"):
@@ -390,7 +454,9 @@ class FreeQuestions(Base):
                 n.handle_post("/tx", {"tx": junk.encode().hex()}, "10.0.0.1")
             self.assertEqual(len(naps), 1, "the lock was not left free for others")
             # It is slowed, not shut out: a good payment still goes in.
-            status, _ = n.handle_post("/tx", {"tx": self.pay(2, fee=2000).encode().hex()}, "10.0.0.1")
+            status, _ = n.handle_post(
+                "/tx", {"tx": self.pay(2, fee=2000).encode().hex()}, "10.0.0.1"
+            )
             self.assertEqual(status, 200)
 
     def test_a_signed_payment_refused_is_not_checked_again(self):
@@ -398,7 +464,9 @@ class FreeQuestions(Base):
         for i in range(3):
             n.submit_tx(self.pay(1, number=i, fee=2000))
         # It leaves nothing for the ones behind it, and does not pay for them.
-        greedy = self.pay(1, number=0, fee=5000, amount=n.chain.account(addr(1))[0] - 5000 - PARAMS.entry_cost)
+        greedy = self.pay(
+            1, number=0, fee=5000, amount=n.chain.account(addr(1))[0] - 5000 - PARAMS.entry_cost
+        )
         checked, real = [], n._good
         n._good = lambda tx: checked.append(1) or real(tx)
         for _ in range(5):
@@ -407,8 +475,10 @@ class FreeQuestions(Base):
         self.assertEqual(len(checked), 1)
 
     def test_old_blocks_and_headers_are_served_without_the_lock(self):
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(store_module, "HEADERS_IN_MEMORY", 2):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(store_module, "HEADERS_IN_MEMORY", 2),
+        ):
             n = self.node(0, folder)
             for _ in range(12):
                 self.block(n)
@@ -420,11 +490,14 @@ class FreeQuestions(Base):
                 with n.lock:
                     held.set()
                     free.wait(20)
+
             holder = threading.Thread(target=hold)
             holder.start()
             held.wait()
-            ask = threading.Thread(target=lambda: answers.append(
-                n.handle_get(f"/block/raw/{n.chain.main[3].hex()}")), daemon=True)
+            ask = threading.Thread(
+                target=lambda: answers.append(n.handle_get(f"/block/raw/{n.chain.main[3].hex()}")),
+                daemon=True,
+            )
             ask.start()
             ask.join(10)
             free.set()

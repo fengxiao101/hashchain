@@ -10,22 +10,23 @@ from ..net import NotConnected, http_json
 from .told import node_secrets
 from .words import Stop, safe, same_url
 
-OTHERS_SECONDS = 5          # longest spent on other nodes, in all, once the user's own has answered
-OWN_TRIES = 3               # times a claim is given to the user's own node before others see its secret
-SLOW = 2                    # a node that took longer than this is asked last from then on
-OWN_SECONDS = 20            # longest spent, in all those times, on the user's own nodes
+OTHERS_SECONDS = 5  # longest spent on other nodes, in all, once the user's own has answered
+OWN_TRIES = 3  # times a claim is given to the user's own node before others see its secret
+SLOW = 2  # a node that took longer than this is asked last from then on
+OWN_SECONDS = 20  # longest spent, in all those times, on the user's own nodes
 
 
 class Nodes:
-    own_said = None         # what the user's own nodes answered to the last offer, if clearly
-    own_reason = ""         # and if they refused, why
-    exposed = True          # whether some node has it now, or somebody else's was sent it
-    asked = False           # whether a node of the user's own was sent it and gave no answer
+    own_said = None  # what the user's own nodes answered to the last offer, if clearly
+    own_reason = ""  # and if they refused, why
+    exposed = True  # whether some node has it now, or somebody else's was sent it
+    asked = False  # whether a node of the user's own was sent it and gave no answer
 
     def __init__(self, urls: list, own: list = ()):
         self.urls = list(dict.fromkeys(same_url(u) for u in urls))
         self.own = [u for u in self.urls if u in own]
-        net.SECRETS = node_secrets()            # (here, because nobody asks a node anything without one of these)
+        # (here, because nobody asks a node anything without one of these)
+        net.SECRETS = node_secrets()
         self._slow = set()
         self.rested()
 
@@ -39,12 +40,22 @@ class Nodes:
         cost that much again for every question."""
         return sorted(self.urls, key=lambda u: (u not in self.own, u in self._slow))
 
-    def _http(self, method: str, url: str, path: str, payload=None, limit: float = None, connected=None):
+    def _http(
+        self, method: str, url: str, path: str, payload=None, limit: float = None, connected=None
+    ):
         began = steady()
         try:
-            return http_json(method, url + path, payload, limit=limit,
-                             **({} if connected is None else {"connected": connected})) if payload is not None else \
-                http_json(method, url + path, limit=limit)
+            return (
+                http_json(
+                    method,
+                    url + path,
+                    payload,
+                    limit=limit,
+                    **({} if connected is None else {"connected": connected}),
+                )
+                if payload is not None
+                else http_json(method, url + path, limit=limit)
+            )
         finally:
             (self._slow.add if steady() - began > SLOW else self._slow.discard)(url)
 
@@ -55,7 +66,10 @@ class Nodes:
             try:
                 status, reply = self._http("GET", url, path, limit=limit)
             except (OSError, ValueError) as error:
-                problem = problem or f"error: {url} does not answer ({safe(str(error))}). Is that node running?"
+                problem = (
+                    problem
+                    or f"error: {url} does not answer ({safe(str(error))}). Is that node running?"
+                )
                 continue
             if status == 200:
                 return reply
@@ -79,12 +93,22 @@ class Nodes:
         raise Stop(f"error: no node gave a proof that holds: {problem}")
 
     def account(self, client: LightClient, addr: bytes, confirmations: int = 0) -> tuple:
-        return self.prove(client, "account", addr, confirmations,
-                          lambda proof: client.balance(addr, proof, confirmations))
+        return self.prove(
+            client,
+            "account",
+            addr,
+            confirmations,
+            lambda proof: client.balance(addr, proof, confirmations),
+        )
 
     def entry(self, client: LightClient, key: bytes, confirmations: int = 0):
-        return self.prove(client, "entry", key, confirmations,
-                          lambda proof: client.entry(key, proof, confirmations))
+        return self.prove(
+            client,
+            "entry",
+            key,
+            confirmations,
+            lambda proof: client.entry(key, proof, confirmations),
+        )
 
     def offer(self, tx: Tx, limit: float = None, showing=None, sending=None) -> tuple:
         """Give a payment to every node. Returns (outcome, reason):
@@ -128,8 +152,10 @@ class Nodes:
         payload = {"tx": tx.encode().hex()}
         for url in urls:
             own = url in self.own
-            extra = not own and (self.own_said is not None or bool({"taken", "held"} & set(answers)))
-            if extra:                                   # no long waits for these, however many
+            extra = not own and (
+                self.own_said is not None or bool({"taken", "held"} & set(answers))
+            )
+            if extra:  # no long waits for these, however many
                 if self._spare < 0.2:
                     break
                 limit = self._spare if limit is None else min(limit, self._spare)
@@ -146,11 +172,14 @@ class Nodes:
                     self.asked = True
                 else:
                     self.exposed = True
+
             try:
-                status, reply = self._http("POST", url, "/tx", payload, limit=limit, connected=connected)
+                status, reply = self._http(
+                    "POST", url, "/tx", payload, limit=limit, connected=connected
+                )
                 if status == 429 and tx.kind == CLAIM:
-                    status = 503            # too busy to look at it is not a no
-            except Stop:                        # from `sending`: it was not sent
+                    status = 503  # too busy to look at it is not a no
+            except Stop:  # from `sending`: it was not sent
                 self.exposed, self.asked = before
                 raise
             except (NotConnected, ConnectionRefusedError):
@@ -175,7 +204,9 @@ class Nodes:
                 self.asked = before[1]
                 # The user's own keeps nothing that it refuses, or is too
                 # busy or too broken to check.
-                self.exposed = before[0] or status == 200 or 400 <= status < 500 and reason == pool.SAME
+                self.exposed = (
+                    before[0] or status == 200 or 400 <= status < 500 and reason == pool.SAME
+                )
         return answers
 
     def block(self, params: Params, header, limit: float = None) -> Block:
@@ -191,16 +222,23 @@ class Nodes:
             try:
                 # Without the signatures, which we would not check: a
                 # fiftieth of the bytes. (Older nodes do not know of that.)
-                status, reply = (404, {}) if params.aggregation else \
-                    self._http("GET", url, f"/block/slim/{header.hash.hex()}", limit=left)
+                status, reply = (
+                    (404, {})
+                    if params.aggregation
+                    else self._http("GET", url, f"/block/slim/{header.hash.hex()}", limit=left)
+                )
                 if status == 200:
                     block = Block.read_slim(bytes.fromhex(reply["slim"]), params.max_txs)
                 else:
                     left = None if deadline is None else max(0.05, deadline - steady())
-                    status, reply = self._http("GET", url, f"/block/raw/{header.hash.hex()}", limit=left)
+                    status, reply = self._http(
+                        "GET", url, f"/block/raw/{header.hash.hex()}", limit=left
+                    )
                     if status != 200:
                         continue
-                    block = Block.decode(bytes.fromhex(reply["block"]), params.max_txs, params.aggregation)
+                    block = Block.decode(
+                        bytes.fromhex(reply["block"]), params.max_txs, params.aggregation
+                    )
                 if block.hash == header.hash and tx_root(block.txs) == header.tx_root:
                     return block
             except (OSError, ValueError, KeyError, TypeError, Invalid):
@@ -217,10 +255,16 @@ class Nodes:
                 break
             try:
                 status, reply = self._http("GET", url, f"/headers/from/{low}", limit=left)
-                batch = [decode_header(bytes.fromhex(h)) for h in reply["headers"]][:high - low + 1]
-                if status == 200 and len(batch) == high - low + 1 and batch[-1].hash == top \
-                        and all(h.height == low + i for i, h in enumerate(batch)) \
-                        and all(b.prev == a.hash for a, b in zip(batch, batch[1:])):
+                batch = [decode_header(bytes.fromhex(h)) for h in reply["headers"]][
+                    : high - low + 1
+                ]
+                if (
+                    status == 200
+                    and len(batch) == high - low + 1
+                    and batch[-1].hash == top
+                    and all(h.height == low + i for i, h in enumerate(batch))
+                    and all(b.prev == a.hash for a, b in zip(batch, batch[1:]))
+                ):
                     return {h.height: h for h in batch}
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue

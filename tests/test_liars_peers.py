@@ -29,7 +29,7 @@ class Liars(unittest.TestCase):
         hearsay = Counter(network_range(e.url) for e in entries if book._hearsay(e))
         self.assertLessEqual(max(hearsay.values(), default=0), peers.MAX_HEARSAY_PER_RANGE, where)
         chosen = book.outbound()
-        self.assertEqual(chosen[:len(book.anchors)], book.anchors, where)
+        self.assertEqual(chosen[: len(book.anchors)], book.anchors, where)
         self.assertLessEqual(len(chosen), max(peers.MAX_OUTBOUND, len(book.anchors)), where)
         self.assertEqual(len(chosen), len(set(chosen)), where)
         learned = Counter(network_range(url) for url in chosen if url not in book.anchors)
@@ -46,29 +46,59 @@ class Liars(unittest.TestCase):
         # The honest ones answer, and are found again and again, each in a range of its own.
         honest = [f"http://45.{i}.7.7:9000" for i in range(12)]
         ranges = [f"{a}.{b}" for a in (45, 80, 91) for b in range(rng.choice((2, 30)))]
-        junk = (None, 7, [], "", "http://1.2.3.4", "http://1.2.3.4:99999", "http://127.0.0.1:9000", "http://10.0.0.1:9000",
-                "http://045.1.1.1:9000", "http://45.1.1.1:9000/x", "http://a@45.1.1.1:9000", "http://224.1.1.1:9000",
-                "http://\u0664\u0665.1.1.1:9000", "http://45.1.1.1:9000\n")
+        junk = (
+            None,
+            7,
+            [],
+            "",
+            "http://1.2.3.4",
+            "http://1.2.3.4:99999",
+            "http://127.0.0.1:9000",
+            "http://10.0.0.1:9000",
+            "http://045.1.1.1:9000",
+            "http://45.1.1.1:9000/x",
+            "http://a@45.1.1.1:9000",
+            "http://224.1.1.1:9000",
+            "http://\u0664\u0665.1.1.1:9000",
+            "http://45.1.1.1:9000\n",
+        )
 
         def made_up():
-            return f"http://{rng.choice(ranges)}.{rng.randrange(9)}.{rng.randrange(1, 250)}:{rng.randrange(1024, 65536)}"
+            host = f"{rng.choice(ranges)}.{rng.randrange(9)}.{rng.randrange(1, 250)}"
+            return f"http://{host}:{rng.randrange(1024, 65536)}"
+
         for step in range(900):
             now[0] += rng.choice((0, 1, 60, 3600))
             what = rng.randrange(10)
-            if what < 4:                # a peer lists what it likes, also false ports of honest nodes
+            if what < 4:  # a peer lists what it likes, also false ports of honest nodes
                 source = rng.choice([made_up(), "http://80.1.1.1:9000", *book.outbound()[:3]])
                 for _ in range(peers.MAX_SHARED):
-                    book.add(rng.choice((made_up(), made_up(), rng.choice(junk), rng.choice(honest)[:-4] + "6666")), source)
-            elif what < 6:              # a machine of the attacker announces itself, on some port
+                    book.add(
+                        rng.choice(
+                            (
+                                made_up(),
+                                made_up(),
+                                rng.choice(junk),
+                                rng.choice(honest)[:-4] + "6666",
+                            )
+                        ),
+                        source,
+                    )
+            elif what < 6:  # a machine of the attacker announces itself, on some port
                 url = made_up()
                 book.add(url, "hello:" + book._ip(url))
-            elif what < 8:              # those that are visited answer, or do not: the attacker's always do
+            elif what < 8:  # those that are visited answer, or do not: the attacker's always do
                 for url in book.outbound():
-                    if url in honest and rng.random() < .3 or url not in honest and rng.random() < .5:
+                    if (
+                        url in honest
+                        and rng.random() < 0.3
+                        or url not in honest
+                        and rng.random() < 0.5
+                    ):
                         book.mark_bad(url)
                     else:
                         book.mark_good(url)
-            else:                       # an honest node announces itself, as each does now and then
+            else:  # an honest node announces itself, as each does now and then
                 url = rng.choice(honest)
                 book.add(url, "hello:" + book._ip(url))
             if step % 50 == 0:
@@ -82,8 +112,8 @@ class Liars(unittest.TestCase):
             there, size = self.world(seed)
             kept.append(there)
             sizes.append(size)
-        self.assertGreater(max(sizes), 150, sizes)              # (the attackers did fill it)
-        self.assertGreaterEqual(min(kept), 6, kept)             # most of the honest ones have a place
+        self.assertGreater(max(sizes), 150, sizes)  # (the attackers did fill it)
+        self.assertGreaterEqual(min(kept), 6, kept)  # most of the honest ones have a place
         self.assertGreater(sum(kept), 9 * len(kept), kept)
 
 

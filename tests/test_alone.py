@@ -38,13 +38,19 @@ class Alone(unittest.TestCase):
     def node(self, params=P, peers=()):
         n = Node(params, peers=list(peers))
         self.addCleanup(n.stop)
-        with mock.patch.object(n, "_sync_loop", lambda peer: None):     # (looked at here when the test says so)
+        # (looked at here when the test says so)
+        with mock.patch.object(n, "_sync_loop", lambda peer: None):
             n.url = f"http://127.0.0.1:{n.start()}"
         return n
 
     def test_two_with_other_rules_or_options_say_so(self):
         """Each mined on by itself, and neither said a word."""
-        for other in (replace(P, memory_mb=1), replace(P, max_new=3), replace(P, difficulty_bits=5), replace(P, name="b")):
+        for other in (
+            replace(P, memory_mb=1),
+            replace(P, max_new=3),
+            replace(P, difficulty_bits=5),
+            replace(P, name="b"),
+        ):
             with self.subTest(other=other):
                 a = self.node()
                 b = self.node(other, [a.url])
@@ -52,7 +58,9 @@ class Alone(unittest.TestCase):
                 b.sync_once()
                 said = b.handle_get("/status")[1]
                 self.assertIs(said["alone"], True)
-                self.assertIn(f"{a.url}, named with --peer, is of another network", said["peer_error"])
+                self.assertIn(
+                    f"{a.url}, named with --peer, is of another network", said["peer_error"]
+                )
                 self.assertIn("this node is alone", said["peer_error"])
 
     def test_one_of_two_is_of_another_network(self):
@@ -63,7 +71,7 @@ class Alone(unittest.TestCase):
         self.assertIn(b.url, c.troubles()["peer_error"])
         self.assertNotIn(a.url, c.troubles()["peer_error"])
         self.assertNotIn("alone", c.troubles()["peer_error"])
-        c._others.clear()                       # it was started anew, as it should be
+        c._others.clear()  # it was started anew, as it should be
         c.peers.remove(b.url)
         self.assertIsNone(c.troubles()["peer_error"])
 
@@ -82,7 +90,7 @@ class Alone(unittest.TestCase):
     def test_nobody_ever_answered(self):
         b = self.node(P, ["http://127.0.0.1:9"])
         b.sync_once()
-        self.assertFalse(b.alone())                                     # not known yet
+        self.assertFalse(b.alone())  # not known yet
         self.now += node_module.HEARD_SECONDS + 1
         self.assertIn("since the start", b.troubles()["peer_error"])
 
@@ -96,14 +104,29 @@ class Alone(unittest.TestCase):
         b = self.node(P, [a.url])
         mine_on(b, MINER, count=8)
         b.sync_once()
-        argv = ["hashchain", "--network", "alone", "--bits", "4", "--memory", "0", "verify-balance", cli.format_address(MINER),
-                "--trust-node", b.url, "--allow-stale"]
+        argv = [
+            "hashchain",
+            "--network",
+            "alone",
+            "--bits",
+            "4",
+            "--memory",
+            "0",
+            "verify-balance",
+            cli.format_address(MINER),
+            "--trust-node",
+            b.url,
+            "--allow-stale",
+        ]
         for alone in (True, False):
             wallet._told.clear()
             b.peers = [a.url] if alone else []
             out = io.StringIO()
-            with patched(cli, "_params", lambda args: P), mock.patch.object(sys, "argv", argv), \
-                    contextlib.redirect_stdout(out):
+            with (
+                patched(cli, "_params", lambda args: P),
+                mock.patch.object(sys, "argv", argv),
+                contextlib.redirect_stdout(out),
+            ):
                 cli.main()
             self.assertIn("balance:", out.getvalue())
             self.assertEqual(out.getvalue().count("your own node is alone"), int(alone))
@@ -111,7 +134,8 @@ class Alone(unittest.TestCase):
     def test_a_folder_of_an_earlier_version(self):
         """It was said to check the options, and none of them could help."""
         new = cli.cli_params("hashchain-dev", None, 10, memory=cli.MEMORY)
-        # What the version of December 27, 2026 called this network and wrote into its folders, with nothing asked for:
+        # What the version of December 27, 2026 called this network and wrote into its folders, with
+        # nothing asked for:
         was = bytes.fromhex("5992938d6eab64a6f503a91af569f398735eed0b28ae07883c3943a852cd2e9c")
         # (and with --bits 12)
         for old in (was, replace(new, memory_mb=0, max_new=0, rules=3)._id(4)):
@@ -134,9 +158,13 @@ class Names(unittest.TestCase):
 
     def said(self, *argv):
         said = []
-        with mock.patch.object(sys, "argv", ["hashchain", *argv]), mock.patch("builtins.print", lambda *a, **k: said.append(a[0])), \
-                mock.patch.object(Node, "start", lambda *a: 1), mock.patch.object(cli.Told, "wait", lambda *a: True), \
-                mock.patch.object(cli.signal, "signal"):
+        with (
+            mock.patch.object(sys, "argv", ["hashchain", *argv]),
+            mock.patch("builtins.print", lambda *a, **k: said.append(a[0])),
+            mock.patch.object(Node, "start", lambda *a: 1),
+            mock.patch.object(cli.Told, "wait", lambda *a: True),
+            mock.patch.object(cli.signal, "signal"),
+        ):
             cli.main()
         return "\n".join(said)
 
@@ -149,9 +177,22 @@ class Names(unittest.TestCase):
                 self.assertNotIn("can be guessed", self.said("--network", name, "node", *reach))
 
     def test_one_that_can_be_guessed_is_named_if_others_can_reach_it(self):
-        for name in ("mine", "hashchain-dev", "shop-2026", "shop-5F0C1D9A77E2B346", "5f0c1d9a77e2b346"):
-            self.assertIn("can be guessed", self.said("--network", name, "node", "--peer", "http://192.0.2.1:1"), name)
-            self.assertNotIn("can be guessed", self.said("--network", name, "node", "--peer", "http://127.0.0.1:1"))
+        for name in (
+            "mine",
+            "hashchain-dev",
+            "shop-2026",
+            "shop-5F0C1D9A77E2B346",
+            "5f0c1d9a77e2b346",
+        ):
+            self.assertIn(
+                "can be guessed",
+                self.said("--network", name, "node", "--peer", "http://192.0.2.1:1"),
+                name,
+            )
+            self.assertNotIn(
+                "can be guessed",
+                self.said("--network", name, "node", "--peer", "http://127.0.0.1:1"),
+            )
 
 
 class Lane(unittest.TestCase):
@@ -167,6 +208,7 @@ class Lane(unittest.TestCase):
         def wait(name):
             begun = time.monotonic()
             out.append((name, lane.enter(name, 20), time.monotonic() - begun))
+
         for i in range(72):
             threads.append(threading.Thread(target=wait, args=(f"10.0.0.{i % 6}",), daemon=True))
             threads[-1].start()
@@ -189,7 +231,6 @@ class Lane(unittest.TestCase):
         self.assertLess(order.index("honest"), 7)
         self.assertEqual((lane._taken, len(lane._waiting)), (False, 0))
 
-
     def test_a_second_of_one_name_pushes_out_nobody(self):
         lane = net.Turns()
         lane.enter("first", 1)
@@ -210,13 +251,16 @@ class Room(unittest.TestCase):
 
     def setUp(self):
         self.calls, self.taken = [], {}
-        self.server = net.make_server("127.0.0.1", 0, lambda path: self.answer(path), lambda *a: (200, {}))
+        self.server = net.make_server(
+            "127.0.0.1", 0, lambda path: self.answer(path), lambda *a: (200, {})
+        )
         real, self.address = self.server.get_request, "10.9.9.9"
 
         def get_request():
             sock, (_, port) = real()
             self.taken[port] = sock
             return sock, (self.address, port)
+
         self.server.get_request = get_request
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -251,7 +295,9 @@ class Room(unittest.TestCase):
 
     def ask(self, address="10.9.9.9", path="/status"):
         self.address = address
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.server.server_address[1]}{path}", timeout=5) as reply:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{self.server.server_address[1]}{path}", timeout=5
+        ) as reply:
             return reply.status
 
     def test_an_honest_request_is_always_heard(self):
@@ -260,7 +306,7 @@ class Room(unittest.TestCase):
         self.assertEqual(len(self.server._places), net.MAX_CONNECTIONS)
         for i in range(30):
             self.assertEqual(self.ask(), 200)
-            self.connect(f"10.0.0.{i % 7}")             # they come back at once
+            self.connect(f"10.0.0.{i % 7}")  # they come back at once
         self.assertLessEqual(len(self.server._places), net.MAX_CONNECTIONS)
 
     def test_also_from_as_many_machines_as_there_are_places(self):
@@ -291,9 +337,11 @@ class Room(unittest.TestCase):
         self.assertEqual([there(s) for s in many], [False, True, True])
         self.connect("10.8.8.2")
         self.assertEqual([there(s) for s in many], [False, False, True])
-        self.connect("10.8.8.3")                        # now all have one: the oldest of all goes
+        self.connect("10.8.8.3")  # now all have one: the oldest of all goes
         self.assertTrue(there(many[2]))
-        self.assertEqual([there(self.taken[s.getsockname()[1]]) for s in self.open[:2]], [False, True])
+        self.assertEqual(
+            [there(self.taken[s.getsockname()[1]]) for s in self.open[:2]], [False, True]
+        )
 
     def test_one_with_work_going_on_does_not_push_out_those_with_less(self):
         self.busy, self.go = threading.Semaphore(0), threading.Event()
@@ -301,7 +349,9 @@ class Room(unittest.TestCase):
         for i in range(net.MAX_CONNECTIONS - 3):
             self.connect(f"10.0.{i}.1")
         for _ in range(3):
-            self.connect("10.9.9.1", b"GET /work HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            self.connect(
+                "10.9.9.1", b"GET /work HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+            )
             self.assertTrue(self.busy.acquire(timeout=5))
         self.assertFalse(self.connect("10.9.9.1"))
         self.assertTrue(self.connect("10.8.8.1"))
@@ -322,6 +372,7 @@ class Room(unittest.TestCase):
             @waits_since.setter
             def waits_since(self, value):
                 pass
+
         with mock.patch.object(net, "_Place", Fickle):
             for i in range(net.MAX_CONNECTIONS):
                 self.connect(f"10.0.{i}.1")
@@ -334,7 +385,7 @@ class Room(unittest.TestCase):
         for i in range(net.MAX_CONNECTIONS):
             self.assertTrue(self.connect(f"10.0.0.{i % 7}", ask))
             self.assertTrue(self.busy.acquire(timeout=5))
-        self.assertFalse(self.connect("10.9.9.9", ask))                 # nobody is keeping us waiting: no room
+        self.assertFalse(self.connect("10.9.9.9", ask))  # nobody is keeping us waiting: no room
         self.go.set()
         for sock in self.open[:-1]:
             self.assertIn(b"200 OK", sock.recv(100))

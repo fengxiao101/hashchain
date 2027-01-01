@@ -1,4 +1,5 @@
-"""A new machine: what the old wallet was told comes along, and nobody else can say it in its place."""
+"""A new machine: what the old wallet was told comes along, and nobody else can say it in its
+place."""
 
 import json
 import os
@@ -64,7 +65,10 @@ class KeepTests(unittest.TestCase):
         wallet.remember_secrets(["http://10.1.2.3:9000"], b"\x5a" * 32)
         people.add("shop", self.shop, False)
         people.learn([self.shop, self.friend])
-        files.replace(os.path.join(wallet.home(), release.SEEN), json.dumps({"by": self.publisher, "number": 7, "list": "ab" * 32}).encode())
+        files.replace(
+            os.path.join(wallet.home(), release.SEEN),
+            json.dumps({"by": self.publisher, "number": 7, "list": "ab" * 32}).encode(),
+        )
 
     def say(self, *words, base=()):
         out, stop = run(*words, base=list(base), trust=False)
@@ -79,7 +83,11 @@ class KeepTests(unittest.TestCase):
         """Every file there, but for the locks."""
         if not os.path.isdir(home):
             return {}
-        return {name: whole(os.path.join(home, name)) for name in os.listdir(home) if not name.endswith(".lock")}
+        return {
+            name: whole(os.path.join(home, name))
+            for name in os.listdir(home)
+            if not name.endswith(".lock")
+        }
 
     def test_all_of_it_comes_along(self):
         self.make()
@@ -88,20 +96,33 @@ class KeepTests(unittest.TestCase):
         new = self.at("new")
         out, good = self.say("take-copy", self.file, self.key)
         self.assertTrue(good, out)
-        for shown in (NAME, "@shop", show_address(self.shop), "3 of these 4", *map(show_address, self.notaries[0]), "77:", self.publisher, "Nothing was changed"):
+        for shown in (
+            NAME,
+            "@shop",
+            show_address(self.shop),
+            "3 of these 4",
+            *map(show_address, self.notaries[0]),
+            "77:",
+            self.publisher,
+            "Nothing was changed",
+        ):
             self.assertIn(shown, out)
         self.assertEqual(self.look(new), {})
         out, good = self.say("take-copy", self.file, self.key, "--take")
         self.assertTrue(good, out)
         self.assertEqual(keep.here(), before)
-        self.assertEqual((wallet.notaries_of(self.params), wallet.anchor_of(self.params)), (self.notaries, (77, bytes(range(32)))))
+        self.assertEqual(
+            (wallet.notaries_of(self.params), wallet.anchor_of(self.params)),
+            (self.notaries, (77, bytes(range(32)))),
+        )
         self.assertEqual(release.seen()[1], 7)
         again = self.look(new)
-        out, good = self.say("take-copy", self.file, self.key, "--take")        # (twice does no harm)
+        out, good = self.say("take-copy", self.file, self.key, "--take")  # (twice does no harm)
         self.assertEqual((good, self.look(new)), (True, again))
 
     def test_commands_go_by_it(self):
-        """The first command on the new machine names nothing, and is protected as on the old one."""
+        """The first command on the new machine names nothing, and is protected as on the old
+        one."""
         self.make()
         self.at("new")
         self.say("take-copy", self.file, self.key, "--take")
@@ -109,7 +130,10 @@ class KeepTests(unittest.TestCase):
         with patched(cli, "cmd_status", lambda args: seen.append(cli._params(args))):
             out, good = self.say("status")
         self.assertTrue(good, out)
-        self.assertEqual((seen[0].chain_id, seen[0].notaries, seen[0].anchor), (self.params.chain_id, self.notaries, (77, bytes(range(32)))))
+        self.assertEqual(
+            (seen[0].chain_id, seen[0].notaries, seen[0].anchor),
+            (self.params.chain_id, self.notaries, (77, bytes(range(32)))),
+        )
 
     def test_what_is_not_in_it(self):
         out = self.make()
@@ -125,10 +149,20 @@ class KeepTests(unittest.TestCase):
         self.make()
         outer = json.loads(whole(self.file))
         mine, theirs = json.loads(outer["kept"]), key("bob")
-        for part, value in (("notaries", {self.params.chain_id.hex(): {"who": [theirs.addr.hex()], "needed": 1}}), ("anchors", {}), ("names", {"shop": show_address(self.false)}),
-                            ("used", None), ("made", mine["made"] + 1)):
+        for part, value in (
+            ("notaries", {self.params.chain_id.hex(): {"who": [theirs.addr.hex()], "needed": 1}}),
+            ("anchors", {}),
+            ("names", {"shop": show_address(self.false)}),
+            ("used", None),
+            ("made", mine["made"] + 1),
+        ):
             text = json.dumps({**mine, part: value}, sort_keys=True)
-            for signature in (outer["sig"], sig.sign(theirs.file, keep._message(text)).hex(), "", "00" * 7856):
+            for signature in (
+                outer["sig"],
+                sig.sign(theirs.file, keep._message(text)).hex(),
+                "",
+                "00" * 7856,
+            ):
                 with open(self.file, "w") as f:
                     json.dump({"kept": text, "sig": signature}, f)
                 new = self.at("new")
@@ -140,27 +174,43 @@ class KeepTests(unittest.TestCase):
     def test_another_key_of_the_users_is_told_so(self):
         self.make()
         self.at("new")
-        self.assertIn("If you made it with another key of yours, name that one", self.say("take-copy", self.file, key("bob").file, "--take")[0])
+        self.assertIn(
+            "If you made it with another key of yours, name that one",
+            self.say("take-copy", self.file, key("bob").file, "--take")[0],
+        )
 
     def test_where_the_two_differ_nothing_is_taken(self):
         self.make()
         other = tuple(sorted(os.urandom(32) for _ in range(4))), 3
 
         def seen(**how):
-            files.replace(os.path.join(wallet.home(), release.SEEN), json.dumps({"by": self.publisher, "number": 7, "list": "ab" * 32, **how}).encode())
+            files.replace(
+                os.path.join(wallet.home(), release.SEEN),
+                json.dumps({"by": self.publisher, "number": 7, "list": "ab" * 32, **how}).encode(),
+            )
 
         def settings():
             with networks.changing():
                 networks.save(None, {NAME: {**SHOP, "bits": 5}})
-        for i, (tell, about) in enumerate((
+
+        for i, (tell, about) in enumerate(
+            (
                 (settings, "the settings of the network"),
                 (lambda: wallet.remember_notaries(self.params, other), "the notaries of"),
-                (lambda: wallet.remember_notaries(self.params, (self.notaries[0], 4)), "the notaries of"),
+                (
+                    lambda: wallet.remember_notaries(self.params, (self.notaries[0], 4)),
+                    "the notaries of",
+                ),
                 (lambda: wallet.remember_anchor(self.params, (77, bytes(32))), "the anchors of"),
                 (lambda: people.add("shop", self.friend, True), "who is called @shop"),
                 (lambda: people.add("market", self.shop, True), "@shop there, @market here"),
                 (lambda: seen(list="cd" * 32), "whose releases"),
-                (lambda: seen(by=release.show_key(key("alice").suite, key("alice").pub)), "whose releases"))):
+                (
+                    lambda: seen(by=release.show_key(key("alice").suite, key("alice").pub)),
+                    "whose releases",
+                ),
+            )
+        ):
             new = self.at(f"new{i}")
             tell()
             before = self.look(new)
@@ -175,7 +225,10 @@ class KeepTests(unittest.TestCase):
         with networks.changing():
             networks.save("mine", {"mine": networks.fill({"bits": 6})})
         people.add("bob", key("bob").addr, False)
-        files.replace(os.path.join(wallet.home(), release.SEEN), json.dumps({"by": self.publisher, "number": 9, "list": "cd" * 32}).encode())
+        files.replace(
+            os.path.join(wallet.home(), release.SEEN),
+            json.dumps({"by": self.publisher, "number": 9, "list": "cd" * 32}).encode(),
+        )
         out, good = self.say("take-copy", self.file, self.key, "--take")
         self.assertTrue(good, out)
         used, kept = networks.load()
@@ -195,6 +248,7 @@ class KeepTests(unittest.TestCase):
                 if count[0] > cut:
                     raise OSError(28, "No space left on device")
                 real(path, data)
+
             with mock.patch.object(files, "replace", failing):
                 out, good = self.say("take-copy", self.file, self.key, "--take")
             self.assertFalse(good)
@@ -219,7 +273,9 @@ class KeepTests(unittest.TestCase):
         self.make()
         self.at("new")
         people.learn([], hoped={key("alice").addr: [self.false]})
-        self.assertIn(show_address(self.false), self.say("take-copy", self.file, self.key, "--take")[0])
+        self.assertIn(
+            show_address(self.false), self.say("take-copy", self.file, self.key, "--take")[0]
+        )
 
     def test_a_payment_on_its_way_is_in_the_copy(self):
         people.learn([], hoped={key("alice").addr: [key("carol").addr]})
@@ -229,7 +285,8 @@ class KeepTests(unittest.TestCase):
         self.assertTrue(people.known(key("carol").addr)[1])
 
     def test_a_lookalike_that_got_a_name_before_the_copy_came(self):
-        """A reviewer's: a name silences every doubt, and on an empty machine nothing spoke against it."""
+        """A reviewer's: a name silences every doubt, and on an empty machine nothing spoke against
+        it."""
         self.make()
         new = self.at("new")
         people.add("shopnew", self.false, False)
@@ -239,21 +296,26 @@ class KeepTests(unittest.TestCase):
         self.assertIn(f"@shopnew here {show_address(self.false)}", out)
         self.assertIn(f"{show_address(self.shop)}, @shop in the copy", out)
         self.assertEqual(self.look(new), before)
-        out, stop = run("take-copy", self.file, self.key, "--take", base=["--compared"], trust=False)
+        out, stop = run(
+            "take-copy", self.file, self.key, "--take", base=["--compared"], trust=False
+        )
         self.assertEqual((stop, set(people.load()[0])), (None, {"shop", "shopnew"}))
         self.assertIn("was paid or named on this machine", out)
         self.assertIn(f"{show_address(self.false)} (@shopnew)", out)
         new = self.at("new2")
         people.add("shopnew", self.false, False)
         self.assertTrue(self.say("name-forget", "shopnew")[1])
-        out, good = self.say("take-copy", self.file, self.key, "--take")            # (and what it was stays doubtful)
+        # (and what it was stays doubtful)
+        out, good = self.say("take-copy", self.file, self.key, "--take")
         self.assertTrue(good, out)
         self.assertIn("STOPPED", self.say("name-add", "x", show_address(self.false))[0])
 
     def test_the_way_out_that_is_offered_works(self):
         self.make()
-        for part, tell in (("notary", lambda: wallet.remember_notaries(self.params, (self.notaries[0], 4))),
-                           ("anchor", lambda: wallet.remember_anchor(self.params, (76, bytes(32))))):
+        for part, tell in (
+            ("notary", lambda: wallet.remember_notaries(self.params, (self.notaries[0], 4))),
+            ("anchor", lambda: wallet.remember_anchor(self.params, (76, bytes(32)))),
+        ):
             for kept in (False, True):
                 self.at(f"new{part}{kept}")
                 if kept:
@@ -268,10 +330,14 @@ class KeepTests(unittest.TestCase):
                 self.assertIn("any more for the network", out)
                 out, good = self.say("take-copy", self.file, self.key, "--take")
                 self.assertTrue(good, out)
-                self.assertEqual((wallet.notaries_of(self.params), wallet.anchor_of(self.params)), (self.notaries, (77, bytes(range(32)))))
+                self.assertEqual(
+                    (wallet.notaries_of(self.params), wallet.anchor_of(self.params)),
+                    (self.notaries, (77, bytes(range(32)))),
+                )
 
     def test_a_later_anchor_is_not_a_better_one(self):
-        """A reviewer's: a thief had given it to the user on the new machine, and the true one of the copy was dropped without a word."""
+        """A reviewer's: a thief had given it to the user on the new machine, and the true one of
+        the copy was dropped without a word."""
         self.make()
         for height in (5, 900):
             self.at(f"new{height}")
@@ -287,8 +353,15 @@ class KeepTests(unittest.TestCase):
         self.at("new")
         people.add("a", self.false, False)
         people.add("b", false, False)
-        self.assertTrue(all(show_address(a) in self.say("take-copy", self.file, self.key, "--take")[0] for a in (self.false, false)))
-        out, stop = run("take-copy", self.file, self.key, "--take", base=["--compared"], trust=False)
+        self.assertTrue(
+            all(
+                show_address(a) in self.say("take-copy", self.file, self.key, "--take")[0]
+                for a in (self.false, false)
+            )
+        )
+        out, stop = run(
+            "take-copy", self.file, self.key, "--take", base=["--compared"], trust=False
+        )
         self.assertTrue(all(show_address(a) in out for a in (self.false, false)))
 
     def test_what_is_said_about_what_is_missing(self):
@@ -305,7 +378,10 @@ class KeepTests(unittest.TestCase):
         self.at("new")
         with networks.changing():
             networks.save("mine", {"mine": networks.fill({"bits": 6})})
-        self.assertIn(f"speak of 'mine', as before, and not of '{NAME}'", self.say("take-copy", self.file, self.key, "--take")[0])
+        self.assertIn(
+            f"speak of 'mine', as before, and not of '{NAME}'",
+            self.say("take-copy", self.file, self.key, "--take")[0],
+        )
 
     def test_a_long_name_hides_nothing(self):
         name = "n" * 190
@@ -329,6 +405,7 @@ class KeepTests(unittest.TestCase):
                     wallet.remember_notaries(networks.params("two", SHOP), self.notaries)
             said.append(1)
             return real(found, now)
+
         with mock.patch.object(keep, "_differences", between):
             self.assertTrue(self.say("take-copy", self.file, self.key, "--take")[1])
         self.assertEqual(said, [1])
@@ -352,17 +429,27 @@ class KeepTests(unittest.TestCase):
         self.assertIn("already", self.say("keep-copy", self.file, self.key)[0])
         os.symlink(os.path.join(self.folder, "nowhere"), self.file + "2")
         self.assertIn("already", self.say("keep-copy", self.file + "2", self.key)[0])
-        self.assertEqual((whole(self.file), os.path.lexists(os.path.join(self.folder, "nowhere"))), (before, False))
+        self.assertEqual(
+            (whole(self.file), os.path.lexists(os.path.join(self.folder, "nowhere"))),
+            (before, False),
+        )
 
     def test_check_reminds_of_it(self):
-        """A copy that nobody makes protects nobody. And a reminder that always comes is not read."""
+        """A copy that nobody makes protects nobody. And a reminder that always comes is not
+        read."""
+
         def line(words=()):
             out = self.say("check")[0]
-            found = [text for text in out.split("\n") if "on this machine only" in text or "changed since" in text]
+            found = [
+                text
+                for text in out.split("\n")
+                if "on this machine only" in text or "changed since" in text
+            ]
             self.assertLessEqual(len(found), 1, out)
             return found[0] if found else ""
+
         self.assertIn("LOOK  your networks, notaries and names are on this machine only", line())
-        self.assertIn("on the same disk", self.make())          # (as this test's files are)
+        self.assertIn("on the same disk", self.make())  # (as this test's files are)
         self.assertIn("LOOK  the copy of your networks", self.say("check")[0])
         os.unlink(self.file)
         patch = mock.patch.object(keep, "same_disk", lambda path: False)
@@ -370,12 +457,17 @@ class KeepTests(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.make()
         self.assertIn("good  a copy", line())
-        people.learn([os.urandom(32)])                      # (a payment is no change)
+        people.learn([os.urandom(32)])  # (a payment is no change)
         self.assertIn("good  a copy", line())
-        for change in (lambda: people.add("new", os.urandom(32), False), lambda: wallet.remember_notaries(self.params, None),
-                       lambda: wallet.remember_anchor(self.params, None)):
+        for change in (
+            lambda: people.add("new", os.urandom(32), False),
+            lambda: wallet.remember_notaries(self.params, None),
+            lambda: wallet.remember_anchor(self.params, None),
+        ):
             change()
-            self.assertIn("LOOK  your networks, notaries or names changed since the copy of", line())
+            self.assertIn(
+                "LOOK  your networks, notaries or names changed since the copy of", line()
+            )
             os.unlink(self.file)
             self.make()
             self.assertIn("good  a copy", line())
@@ -385,21 +477,29 @@ class KeepTests(unittest.TestCase):
             f.write(kept[:-5])
         self.assertIn("BAD   error: " + path, self.say("check")[0])
         home = self.at("new")
-        self.assertEqual(line(), "")                        # (nothing told: nothing to copy)
+        self.assertEqual(line(), "")  # (nothing told: nothing to copy)
         self.say("take-copy", self.file, self.key, "--take")
         self.assertIn("good  a copy", line())
-        for data in (b"", b"[" * 9000, b"{}", b'{"made": 1e99, "told": "ab"}', b'{"made": "x", "told": 5}'):
+        for data in (
+            b"",
+            b"[" * 9000,
+            b"{}",
+            b'{"made": 1e99, "told": "ab"}',
+            b'{"made": "x", "told": 5}',
+        ):
             with open(os.path.join(home, keep.NOTED), "wb") as f:
                 f.write(data)
             self.assertIn("on this machine only", line())
         home = self.at("nameless")
         wallet.remember_anchor(networks.params("never-kept", SHOP), (5, bytes(32)))
         self.say("keep-copy", self.file + "3", self.key)
-        self.assertIn("LOOK  notaries or an anchor are kept for a network whose name", self.say("check")[0])
+        self.assertIn(
+            "LOOK  notaries or an anchor are kept for a network whose name", self.say("check")[0]
+        )
         home = self.at("other")
         people.add("mine", os.urandom(32), False)
         self.say("take-copy", self.file, self.key, "--take")
-        self.assertIn("on this machine only", line())       # (more is kept here than the copy holds)
+        self.assertIn("on this machine only", line())  # (more is kept here than the copy holds)
 
     def test_no_place_for_the_note(self):
         real = files.replace
@@ -408,6 +508,7 @@ class KeepTests(unittest.TestCase):
             if path.endswith(keep.NOTED):
                 raise OSError(28, "No space left on device")
             real(path, data)
+
         with mock.patch.object(files, "replace", failing):
             self.make()
         self.assertTrue(os.path.exists(self.file))
@@ -416,21 +517,36 @@ class KeepTests(unittest.TestCase):
         self.make()
         copy, rng, new = whole(self.file), random.Random(3), self.at("new")
         inner = json.loads(json.loads(copy)["kept"])
-        cases = [b"", b"{}", b"[]", b"null", b"[" * 100_000, b'{"kept": 1, "sig": ""}', copy[:-1], copy[:200], b"\xff" + copy]
+        cases = [
+            b"",
+            b"{}",
+            b"[]",
+            b"null",
+            b"[" * 100_000,
+            b'{"kept": 1, "sig": ""}',
+            copy[:-1],
+            copy[:200],
+            b"\xff" + copy,
+        ]
         for _ in range(20):
             at = rng.randrange(len(copy))
-            cases.append(copy[:at] + bytes([copy[at] ^ 1 << rng.randrange(7)]) + copy[at + 1:])
-        for part in inner:                          # (signed with the right key, and still nothing that can be taken: a later release's, say)
+            cases.append(copy[:at] + bytes([copy[at] ^ 1 << rng.randrange(7)]) + copy[at + 1 :])
+        # (signed with the right key, and still nothing that can be taken: a later release's, say)
+        for part in inner:
             for value in rng.sample((None, 5, "x", [1], {"x": 1}, {"x": None}), 2):
                 if (part, value) in (("used", None), ("release", None), ("made", 5)):
                     continue
                 text = json.dumps({**inner, part: value})
-                cases.append(json.dumps({"kept": text, "sig": sig.sign(self.key, keep._message(text)).hex()}).encode())
+                cases.append(
+                    json.dumps(
+                        {"kept": text, "sig": sig.sign(self.key, keep._message(text)).hex()}
+                    ).encode()
+                )
         for data in cases:
             with open(self.file, "wb") as f:
                 f.write(data)
             out, good = self.say("take-copy", self.file, self.key, "--take")
-            if good:                                # (a letter of what holds the two together: nothing that was signed)
+            if good:  # (a letter of what holds the two together: nothing that was signed)
                 self.assertEqual(json.loads(json.loads(data)["kept"]), inner)
                 shutil.rmtree(new)
                 continue

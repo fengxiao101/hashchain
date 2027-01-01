@@ -26,11 +26,16 @@ def full_disk(*args, **kwargs):
 WAYS = {
     "temp folder full": lambda: mock.patch.object(sig.tempfile, "TemporaryDirectory", full_disk),
     "OpenSSL hangs": lambda: mock.patch.object(
-        sig, "_run", mock.Mock(side_effect=subprocess.TimeoutExpired("openssl", 30))),
+        sig, "_run", mock.Mock(side_effect=subprocess.TimeoutExpired("openssl", 30))
+    ),
     "OpenSSL is gone": lambda: mock.patch.object(
-        sig, "_run", mock.Mock(side_effect=FileNotFoundError(2, "gone"))),
+        sig, "_run", mock.Mock(side_effect=FileNotFoundError(2, "gone"))
+    ),
     "OpenSSL fails for its own reasons": lambda: mock.patch.object(
-        sig, "_run", mock.Mock(return_value=subprocess.CompletedProcess([], 1, b"", b"cannot allocate"))),
+        sig,
+        "_run",
+        mock.Mock(return_value=subprocess.CompletedProcess([], 1, b"", b"cannot allocate")),
+    ),
 }
 
 
@@ -44,7 +49,7 @@ class CannotCheck(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.clock = Clock()
-        self.other = Node(PARAMS, clock=self.clock)         # the honest rest of the network
+        self.other = Node(PARAMS, clock=self.clock)  # the honest rest of the network
         self.other.submit_block(self.block(), relay=False)
         self.addCleanup(self.other.stop)
         sig._verified.clear()
@@ -70,14 +75,20 @@ class CannotCheck(unittest.TestCase):
             with self.subTest(way):
                 sig._verified.clear()
                 with broken():
-                    status, reply = node.handle_post("/block", {"block": block.encode().hex()}, "10.0.0.1")
+                    status, reply = node.handle_post(
+                        "/block", {"block": block.encode().hex()}, "10.0.0.1"
+                    )
                 self.assertEqual(status, 503, reply)
                 self.assertIn("cannot check", reply["error"])
                 self.assertEqual(node.chain.height, 1, "refused all the same")
-                self.assertIsNotNone(node.handle_get("/status")[1]["check_error"], "the operator is not told")
+                self.assertIsNotNone(
+                    node.handle_get("/status")[1]["check_error"], "the operator is not told"
+                )
                 self.assertFalse(node._bad_blocks, "remembered as bad")
         # The moment the machine is well again the block is taken.
-        self.assertEqual(node.handle_post("/block", {"block": block.encode().hex()}, "10.0.0.1")[0], 200)
+        self.assertEqual(
+            node.handle_post("/block", {"block": block.encode().hex()}, "10.0.0.1")[0], 200
+        )
         self.assertEqual(node.chain.tip, self.other.chain.tip)
         self.assertIsNone(node.handle_get("/status")[1]["check_error"])
 
@@ -102,12 +113,16 @@ class CannotCheck(unittest.TestCase):
             sig._verified.clear()
             real, calls = sig._run, []
 
-            def later(args, *rest, **kwargs):               # it passes the self-test, and then breaks
+            def later(args, *rest, **kwargs):  # it passes the self-test, and then breaks
                 calls.append(args[1])
                 if calls.count("-verify") > 1:
                     raise subprocess.TimeoutExpired("openssl", 30)
                 return real(args, *rest, **kwargs)
-            with mock.patch.object(sig, "_run", later), self.assertRaisesRegex(RuntimeError, "cannot check"):
+
+            with (
+                mock.patch.object(sig, "_run", later),
+                self.assertRaisesRegex(RuntimeError, "cannot check"),
+            ):
                 Node(PARAMS, folder, clock=self.clock)
             with open(os.path.join(folder, "pool.dat"), "rb") as f:
                 self.assertEqual(f.read(), before)
@@ -131,7 +146,11 @@ class CannotCheck(unittest.TestCase):
                 if calls.count("-verify") == 3:
                     raise subprocess.TimeoutExpired("openssl", 30)
                 return real(args, *rest, **kwargs)
-            with mock.patch.object(sig, "_run", later), self.assertRaisesRegex(RuntimeError, "cannot check"):
+
+            with (
+                mock.patch.object(sig, "_run", later),
+                self.assertRaisesRegex(RuntimeError, "cannot check"),
+            ):
                 Node(PARAMS, folder, clock=self.clock, full_check=True)
             again = Node(PARAMS, folder, clock=self.clock, full_check=True)
             self.addCleanup(again.stop)
@@ -141,9 +160,19 @@ class CannotCheck(unittest.TestCase):
         """Or junk would be free: neither remembered nor held against them."""
         suite, good = sig.SUITES[self.alice.suite], sig.sign(self.alice.file, b"m")
         size = suite.sig_len
-        for pubkey in (self.alice.pub, bytes(suite.pk_len), b"\xff" * suite.pk_len, os.urandom(suite.pk_len)):
-            for signature in (bytes(size), b"\xff" * size, os.urandom(size), good[::-1],
-                              good[:-1] + bytes([good[-1] ^ 1])):
+        for pubkey in (
+            self.alice.pub,
+            bytes(suite.pk_len),
+            b"\xff" * suite.pk_len,
+            os.urandom(suite.pk_len),
+        ):
+            for signature in (
+                bytes(size),
+                b"\xff" * size,
+                os.urandom(size),
+                good[::-1],
+                good[:-1] + bytes([good[-1] ^ 1]),
+            ):
                 for message in (b"", b"m", bytes(5000)):
                     self.assertFalse(sig.verify(self.alice.suite, pubkey, message, signature))
 
